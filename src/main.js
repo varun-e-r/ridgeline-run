@@ -1,0 +1,796 @@
+// Game entry point: sets up the renderer, reads input, runs the loop, drives the camera and HUD.
+import * as THREE from 'three';
+import { buildTrack } from './track.js';
+import { buildWorld } from './world.js';
+import { createCar } from './car.js';
+import { CARS, PAINTS, buildCarModel } from './carModel.js';
+import { loadCarAssets } from './carAssets.js';
+import { createRace } from './race.js';
+import { createTraffic } from './traffic.js';
+import { createRain } from './weather.js';
+import { ROUTES } from './track.js';
+import { createEffects } from './effects.js';
+import { createAudio } from './audio.js';
+
+const canvas = document.getElementById('world');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.85;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(62, 1, 0.3, 3000);
+
+const ROUTE_KEY = 'ridgeline-run.route';
+const route = Number(localStorage.getItem(ROUTE_KEY)) === 1 ? 1 : 0; // changing route reloads the page
+const track = buildTrack(route);
+const world = await buildWorld(scene, track, renderer); // waits for the sky and textures to load
+await loadCarAssets(world.envMap, CARS);                 // the three car models
+document.getElementById('loading').remove();
+const CAR_KEY = 'ridgeline-run.car';
+const car = createCar(track, world.envMap, Number(localStorage.getItem(CAR_KEY)) || 0, world.colliders);
+scene.add(car.mesh);
+const effects = createEffects(scene);
+const race = createRace(scene, track, world.info, world.envMap);
+const traffic = createTraffic(scene, track, world.info, world.envMap);
+const rain = createRain(scene);
+const audio = createAudio();
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------- input ----------
+const keys = new Set();
+const GAME_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
+let cameraMode = 0; // 0 chase, 1 bonnet
+window.addEventListener('keydown', (e) => {
+  if (GAME_KEYS.has(e.code)) e.preventDefault();
+  if (e.repeat) return;
+  audio.start();
+  if (e.code === 'Escape' || e.code === 'KeyP') { setMenu(!menuOpen); return; }
+  if (replay.playing) { if (e.code === 'Escape' || e.code === 'Enter') replay.stop(); return; }
+  if (resultsOpen) { if (e.code === 'Enter') startSession(); return; }
+  if (menuOpen) { if (e.code === 'Enter') go(); return; }
+  keys.add(e.code);
+  if (e.code === 'KeyR') { car.reset(); lap.running = false; note('Back on the road'); }
+  if (e.code === 'KeyC') { cameraMode = (cameraMode + 1) % 3; note(['Chase camera', 'Bonnet camera', 'Driver\'s seat'][cameraMode]); }
+  if (e.code === 'KeyL') { car.headlights = !car.headlights; note(car.headlights ? 'Headlights on' : 'Headlights off'); }
+  if (e.code === 'KeyN') setTime((time + 1) % 3);
+  if (e.code === 'KeyH') el('help').style.display = el('help').style.display === 'none' ? '' : 'none';
+  // Garage: G steps to the next car, 1 / 2 / 3 pick one directly.
+  const pick = { Digit1: 0, Digit2: 1, Digit3: 2 }[e.code];
+  if (e.code === 'KeyG' || pick !== undefined) chooseCar(pick !== undefined ? pick : car.index + 1);
+  if (e.code === 'KeyM') note(audio.toggle() ? 'Sound on' : 'Sound off');
+  if (e.code === 'KeyB') note(audio.toggleMusic() ? 'Music on' : 'Music off');
+});
+window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('blur', () => keys.clear());
+
+// Touch screens: on-screen pedals and steering, shown after the first touch.
+window.addEventListener('touchstart', () => document.body.classList.add('touch'), { once: true, passive: true });
+for (const b of document.querySelectorAll('#touch [data-k]')) {
+  const code = b.dataset.k;
+  const press = (e) => {
+    e.preventDefault(); audio.start();
+    if (code === 'Escape') { setMenu(!menuOpen); return; }
+    if (b.dataset.tap) { window.dispatchEvent(new KeyboardEvent('keydown', { code })); keys.delete(code); return; }
+    keys.add(code); b.classList.add('down');
+  };
+  const release = (e) => { e.preventDefault(); keys.delete(code); b.classList.remove('down'); };
+  b.addEventListener('pointerdown', press);
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, release);
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+const input = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+function readInput() {
+  const k = (a, b) => (keys.has(a) || keys.has(b) ? 1 : 0);
+  input.throttle = k('KeyW', 'ArrowUp');
+  input.brake = k('KeyS', 'ArrowDown');
+  input.steer = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft');
+  input.handbrake = keys.has('Space');
+  // Gamepad, if one is plugged in: left stick, triggers, bottom face button.
+  const pad = navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) : null;
+  if (pad) {
+    const sx = pad.axes[0] || 0;
+    if (Math.abs(sx) > 0.12) input.steer = sx;
+    input.throttle = Math.max(input.throttle, pad.buttons[7]?.value || 0);
+    input.brake = Math.max(input.brake, pad.buttons[6]?.value || 0);
+    input.handbrake = input.handbrake || !!pad.buttons[0]?.pressed;
+  }
+  return input;
+}
+
+// ---------- lap timer ----------
+const bestKey = () => `ridgeline-run.best.v3.r${route}.car${car.index}`; // one best lap per car and route
+const lap = { running: false, time: 0, best: Number(localStorage.getItem(bestKey())) || 0, lastIdx: car.state.idx };
+const fmt = (t) => {
+  if (!t) return '--:--.--';
+  const m = Math.floor(t / 60), s = t - m * 60;
+  return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`;
+};
+function updateLap(dt) {
+  const i = car.state.idx, N = track.N;
+  // crossing the start line forwards = index wraps from the end of the loop to the start
+  if (lap.lastIdx > N * 0.9 && i < N * 0.1 && car.state.speed > 0) {
+    if (lap.running) {
+      if (!lap.best || lap.time < lap.best) {
+        lap.best = lap.time;
+        localStorage.setItem(bestKey(), String(lap.best));
+        ghost.save(); // this lap becomes the ghost to beat
+        note(`New best lap ${fmt(lap.best)}`);
+      } else {
+        note(`Lap ${fmt(lap.time)}`);
+      }
+    }
+    lap.running = true;
+    lap.time = 0;
+    ghost.begin();
+  } else if (lap.lastIdx < N * 0.1 && i > N * 0.9) {
+    lap.running = false; // went backwards over the line
+  }
+  lap.lastIdx = i;
+  if (lap.running) { lap.time += dt; ghost.record(); }
+}
+
+// ---------- ghost: a see-through copy of the car replaying your best lap ----------
+const ghost = (() => {
+  const key = () => `ridgeline-run.ghost.v2.r${route}.car${car.index}`;
+  const RATE = 6;             // one sample every 6 physics steps = 10 a second
+  let rec = [], tickCount = 0, data = null, mesh = null, cursor = 0;
+  const mat = new THREE.MeshBasicMaterial({ color: '#bfe6ff', transparent: true, opacity: 0.22, depthWrite: false });
+  function load() {
+    try { data = JSON.parse(localStorage.getItem(key())); } catch { data = null; }
+    if (!Array.isArray(data) || data.length < 50) data = null;
+    if (mesh) { scene.remove(mesh); mesh.traverse((o) => o.geometry?.dispose()); }
+    const model = buildCarModel(null, car.spec).car;
+    const drop = [];
+    model.traverse((o) => { if (o.isMesh) { o.material = mat; o.castShadow = false; } else if (o.isSprite || o.isLight) drop.push(o); });
+    for (const o of drop) o.parent.remove(o);
+    mesh = new THREE.Group();
+    mesh.add(model);
+    mesh.rotation.order = 'YXZ';
+    mesh.visible = false;
+    scene.add(mesh);
+  }
+  return {
+    load,
+    begin() { rec = []; tickCount = 0; cursor = 0; },
+    record() {
+      if (tickCount++ % RATE) return;
+      const s = car.state;
+      rec.push(+s.x.toFixed(2), +s.y.toFixed(2), +s.z.toFixed(2), +s.yaw.toFixed(3), s.idx);
+    },
+    save() {
+      data = rec.slice();
+      try { localStorage.setItem(key(), JSON.stringify(data)); } catch { /* storage full: the ghost just is not kept */ }
+    },
+    // moves the ghost to where the best lap was at this moment; returns seconds ahead (-) or behind (+)
+    update() {
+      if (!data || !lap.running || race.active) { mesh.visible = false; return null; }
+      const f = lap.time * (60 / RATE), i = Math.floor(f), n = data.length / 5;
+      if (i >= n - 1) { mesh.visible = false; return null; }
+      const a = i * 5, b = a + 5, k = f - i;
+      let dy = data[b + 3] - data[a + 3];
+      dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      mesh.position.set(data[a] + (data[b] - data[a]) * k, data[a + 1] + (data[b + 1] - data[a + 1]) * k, data[a + 2] + (data[b + 2] - data[a + 2]) * k);
+      mesh.rotation.y = data[a + 3] + dy * k;
+      mesh.visible = mesh.position.distanceTo(car.mesh.position) > 3; // hide it when it would sit on top of you
+      // when did the best lap reach the point of the road we are at now?
+      while (cursor < n - 1 && data[cursor * 5 + 4] < car.state.idx) cursor++;
+      return lap.time - cursor * (RATE / 60);
+    },
+  };
+})();
+
+// ---------- garage ----------
+function chooseCar(index) {
+  index = ((index % CARS.length) + CARS.length) % CARS.length;
+  if (!profile.cars[index]) { // locked: buy it if you can afford it
+    const price = CAR_PRICE[index];
+    if (profile.credits < price) { note(`${CARS[index].name} costs ${price} credits — you have ${profile.credits}`); return; }
+    profile.credits -= price; profile.cars[index] = true; saveProfile();
+    note(`${CARS[index].name} bought`);
+  }
+  const spec = car.setCar(index);
+  localStorage.setItem(CAR_KEY, String(car.index));
+  lap.running = false; // a lap must be driven in one car
+  lap.best = Number(localStorage.getItem(bestKey())) || 0;
+  ghost.load();
+  if (mode < 2) dirty = true; // rivals are chosen around your car
+  syncMenu();
+  note(`${spec.name} — ${spec.blurb}, top speed ${Math.round(spec.handling.vmax * 3.6)} km/h`);
+}
+
+// ---------- HUD ----------
+const el = (id) => document.getElementById(id);
+const hud = { lap: el('lapTime'), best: el('bestTime'), note: el('note'), dist: el('dist'), delta: el('delta') };
+let noteTimer = 0;
+function note(text) {
+  hud.note.textContent = text;
+  hud.note.classList.add('show');
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => hud.note.classList.remove('show'), 2200);
+}
+// ---------- minimap ----------
+const mapCanvas = el('map');
+const mapCtx = mapCanvas.getContext('2d');
+const MAP = { size: mapCanvas.width, base: document.createElement('canvas') };
+(() => {
+  // draw the route once; each frame we only add the car marker on top
+  const { N, px, pz } = track;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < N; i++) {
+    minX = Math.min(minX, px[i]); maxX = Math.max(maxX, px[i]);
+    minZ = Math.min(minZ, pz[i]); maxZ = Math.max(maxZ, pz[i]);
+  }
+  const pad = 14;
+  MAP.scale = (MAP.size - pad * 2) / Math.max(maxX - minX, maxZ - minZ);
+  MAP.ox = MAP.size / 2 - ((minX + maxX) / 2) * MAP.scale;
+  MAP.oz = MAP.size / 2 - ((minZ + maxZ) / 2) * MAP.scale;
+  MAP.base.width = MAP.base.height = MAP.size;
+  const g = MAP.base.getContext('2d');
+  g.lineJoin = 'round';
+  for (const [w, c] of [[9, 'rgba(0,0,0,0.55)'], [5, '#f2f2ee']]) {
+    g.lineWidth = w; g.strokeStyle = c;
+    g.beginPath();
+    for (let i = 0; i <= N; i += 4) {
+      const k = i % N;
+      g[i ? 'lineTo' : 'moveTo'](MAP.ox + px[k] * MAP.scale, MAP.oz + pz[k] * MAP.scale);
+    }
+    g.closePath(); g.stroke();
+  }
+  g.fillStyle = '#ffb347'; // start line
+  g.fillRect(MAP.ox + px[0] * MAP.scale - 7, MAP.oz + pz[0] * MAP.scale - 7, 14, 14);
+})();
+function updateMap() {
+  const s = car.state;
+  mapCtx.clearRect(0, 0, MAP.size, MAP.size);
+  mapCtx.drawImage(MAP.base, 0, 0);
+  for (const r of [...race.rivals, ...traffic.cars]) {
+    mapCtx.fillStyle = '#5ec8ff'; mapCtx.strokeStyle = '#06202e'; mapCtx.lineWidth = 3;
+    mapCtx.beginPath(); mapCtx.arc(MAP.ox + r.x * MAP.scale, MAP.oz + r.z * MAP.scale, 9, 0, Math.PI * 2); mapCtx.stroke(); mapCtx.fill();
+  }
+  mapCtx.save();
+  mapCtx.translate(MAP.ox + s.x * MAP.scale, MAP.oz + s.z * MAP.scale);
+  mapCtx.rotate(Math.atan2(Math.cos(s.yaw), Math.sin(s.yaw)) + Math.PI / 2); // arrow points the way the car faces
+  mapCtx.fillStyle = '#ff4a2a'; mapCtx.strokeStyle = '#fff'; mapCtx.lineWidth = 4;
+  mapCtx.beginPath(); mapCtx.moveTo(0, -20); mapCtx.lineTo(13, 14); mapCtx.lineTo(-13, 14); mapCtx.closePath();
+  mapCtx.stroke(); mapCtx.fill();
+  mapCtx.restore();
+}
+
+// ---------- rev counter and speed dial ----------
+const dial = el('dial').getContext('2d');
+function drawDial() {
+  const s = car.state, g = dial, S = 380, c = S / 2, r = 160;
+  const A0 = Math.PI * 0.75, SWEEP = Math.PI * 1.5, RED = 0.86;
+  const rev = Math.min(1, Math.max(0, (s.rpm - 900) / 6100));
+  g.clearRect(0, 0, S, S);
+  g.lineCap = 'butt';
+  g.lineWidth = 14;
+  g.strokeStyle = 'rgba(255,255,255,0.14)'; g.beginPath(); g.arc(c, c, r, A0, A0 + SWEEP * RED); g.stroke();
+  g.strokeStyle = 'rgba(255,70,50,0.45)'; g.beginPath(); g.arc(c, c, r, A0 + SWEEP * RED, A0 + SWEEP); g.stroke();
+  g.strokeStyle = rev > RED ? '#ff4632' : '#ffb347';
+  g.beginPath(); g.arc(c, c, r, A0, A0 + SWEEP * rev); g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,0.55)'; g.lineWidth = 3;
+  for (let k = 0; k <= 7; k++) { // one tick per 1000 rpm
+    const a = A0 + SWEEP * (k / 7);
+    g.beginPath(); g.moveTo(c + Math.cos(a) * (r - 24), c + Math.sin(a) * (r - 24)); g.lineTo(c + Math.cos(a) * (r - 12), c + Math.sin(a) * (r - 12)); g.stroke();
+  }
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = '700 104px ui-sans-serif, system-ui, sans-serif';
+  g.fillText(String(Math.round(Math.abs(s.speed) * 3.6)), c, c - 8);
+  g.font = '500 22px ui-sans-serif, system-ui, sans-serif';
+  g.fillStyle = 'rgba(255,255,255,0.7)';
+  g.fillText('KM/H', c, c + 58);
+  g.fillText(car.spec.name, c, c - 92);
+  g.font = '700 40px ui-sans-serif, system-ui, sans-serif';
+  g.fillStyle = '#fff';
+  g.fillText(s.gear < 0 ? 'R' : Math.abs(s.speed) < 0.3 ? 'N' : String(s.gear), c, c + 118);
+}
+
+let ghostDelta = null;
+function updateHud() {
+  const s = car.state;
+  updateMap();
+  hud.dist.textContent = `${(lap.running ? (s.idx * track.spacing) / 1000 : 0).toFixed(1)} / ${(track.length / 1000).toFixed(1)} km`;
+  drawDial();
+  hud.delta.textContent = ghostDelta === null ? '' : `${ghostDelta < 0 ? '−' : '+'}${Math.abs(ghostDelta).toFixed(2)}`;
+  hud.delta.className = ghostDelta === null ? '' : ghostDelta < 0 ? 'ahead' : 'behind';
+  hud.lap.textContent = lap.running ? fmt(lap.time) : '--:--.--';
+  hud.best.textContent = fmt(lap.best);
+  const health = Math.round((1 - car.damage) * 100);
+  el('damage').textContent = `Car ${health}%`;
+  el('damage').style.color = health < 40 ? '#ff7a5c' : health < 75 ? '#ffd27a' : '';
+  document.body.classList.toggle('race', race.active);
+  if (race.active) {
+    const p = race.position;
+    el('posText').textContent = `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
+    el('posOf').textContent = `of ${race.total}`;
+    el('raceLap').textContent = `Lap ${race.lap} / ${race.laps} · ${fmt(race.time)}`;
+  }
+  const c = race.count, countEl = el('count');
+  if (c > 0) { countEl.textContent = String(c); countEl.classList.add('show'); goShown = 0; }
+  else if (race.state === 'racing' && goShown < 1) { countEl.textContent = 'GO'; countEl.classList.add('show'); goShown += 1 / 60; }
+  else countEl.classList.remove('show');
+}
+let goShown = 1;
+
+// ---------- camera ----------
+const camPos = new THREE.Vector3();
+const camLook = new THREE.Vector3();
+const wantPos = new THREE.Vector3();
+const wantLook = new THREE.Vector3();
+let camReady = false;
+function updateCamera(dt) {
+  const s = car.view; // the smoothed position that is actually drawn
+  const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
+  if (menuOpen && !window.__game?.orbit) { // slow turn round the car while the menu is up
+    showAngle += dt * 0.22;
+    const a = s.yaw + 2.4 + showAngle;
+    camera.position.set(s.x + Math.sin(a) * 8.4, s.y + 1.55, s.z + Math.cos(a) * 8.4);
+    // on a wide screen, look a little to one side so the car sits to the right of the menu
+    const shift = camera.aspect > 1.15 ? 1.9 : 0;
+    camera.lookAt(s.x + Math.cos(a) * shift, s.y + 0.55, s.z - Math.sin(a) * shift);
+    camera.fov = 38;
+    camera.updateProjectionMatrix();
+    camReady = false;
+    return;
+  }
+  const orbit = window.__game?.orbit; // debug: { angle, dist, height } looks at the car from any side
+  if (orbit) {
+    const a = s.yaw + orbit.angle;
+    camera.position.set(s.x + Math.sin(a) * orbit.dist, s.y + orbit.height, s.z + Math.cos(a) * orbit.dist);
+    camera.lookAt(s.x, s.y + 0.6, s.z);
+    camera.fov = 40;
+    camera.updateProjectionMatrix();
+    return;
+  }
+  const speed = Math.abs(car.state.speed);
+  if (cameraMode === 0) {
+    // Chase camera. Only the direction it looks from is smoothed; the distance is fixed,
+    // so the car stays the same size on screen however fast it goes.
+    let d = s.yaw - camYaw;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    camYaw += d * (camReady ? 1 - Math.exp(-5.5 * dt) : 1);
+    const cx = Math.sin(camYaw), cz = Math.cos(camYaw);
+    const back = 6.3 - Math.min(0.9, speed * 0.016); // creeps a touch closer as the view widens
+    wantPos.set(s.x - cx * back, s.y + 2.35, s.z - cz * back);
+    wantLook.set(s.x + fx * 4, s.y + 1.0, s.z + fz * 4);
+    camPos.x = wantPos.x; camPos.z = wantPos.z;
+    camPos.y += (wantPos.y - camPos.y) * (camReady ? 1 - Math.exp(-8 * dt) : 1); // soften bumps only
+    camLook.lerp(wantLook, camReady ? 1 - Math.exp(-14 * dt) : 1);
+  } else if (cameraMode === 2 && car.spec.seat) {
+    camYaw = s.yaw;
+    const [sx, sy, sz] = car.spec.seat; // driver's eye point inside the cabin
+    camPos.set(s.x + fx * sz + fz * sx, s.y + sy, s.z + fz * sz - fx * sx);
+    camLook.set(camPos.x + fx * 20, camPos.y - 0.6 + Math.sin(s.pitch) * 20, camPos.z + fz * 20);
+  } else {
+    camYaw = s.yaw;
+    const cab = car.spec.cabin[0]; // sits on the bonnet just ahead of the windscreen
+    camPos.set(s.x + fx * (cab[0] + 0.3), s.y + cab[3] + 0.24, s.z + fz * (cab[0] + 0.3));
+    camLook.set(s.x + fx * 22, s.y + cab[3] - 0.1 + Math.sin(s.pitch) * 22, s.z + fz * 22);
+  }
+  camReady = true;
+  const floor = track.groundHeight(camPos.x, camPos.z) + 0.9;
+  if (camPos.y < floor) camPos.y = floor;
+  camera.position.copy(camPos);
+  // a little shake at high speed and a jolt on impact
+  shake = Math.max(shake * Math.exp(-7 * dt), 0);
+  const jitter = shake * 0.12; // only a knock shakes the view; a steady picture at speed
+  camera.position.x += (Math.random() - 0.5) * jitter;
+  camera.position.y += (Math.random() - 0.5) * jitter;
+  camera.lookAt(camLook);
+  camera.fov = 60 + Math.min(9, speed * 0.14);
+  camera.updateProjectionMatrix();
+}
+let shake = 0;
+let camYaw = 0;
+let showAngle = 0;
+
+// ---------- settings: time of day, weather and graphics quality ----------
+let time = Number(localStorage.getItem('ridgeline-run.time')) || 0;        // 0 day, 1 evening, 2 night
+let weather = Number(localStorage.getItem('ridgeline-run.weather')) || 0;  // 0 clear, 1 rain, 2 fog
+let look = { time: 0, weather: 0 };  // what is on screen now (a championship round can differ from your settings)
+function applyLook(t, w) {
+  look = { time: t, weather: w };
+  world.setLook(t, w);
+  renderer.toneMappingExposure = [0.85, 1.3, 1.5][t];
+  const dark = t > 0 || w > 0;
+  car.headlights = dark;
+  car.beamPower = t ? 1700 : 500;
+  car.envLevel = [1, 0.1, 0.05][t] * (w ? 0.7 : 1);
+  car.mods.grip = w === 1 ? 0.78 : 1;       // a wet road has less grip
+  race.setGrip(w === 1 ? 0.8 : 1);
+  race.setLights(dark, car.envLevel);
+  traffic.setLights(dark, car.envLevel);
+  rain.set(w === 1);
+}
+function setTime(t, quiet) {
+  time = t;
+  localStorage.setItem('ridgeline-run.time', String(t));
+  applyLook(time, weather);
+  syncMenu();
+  if (!quiet) note(['Daytime', 'Evening — headlights on', 'Night — headlights on'][t]);
+}
+function setWeather(w) {
+  weather = w;
+  localStorage.setItem('ridgeline-run.weather', String(w));
+  applyLook(time, weather);
+  if (mode < 2) dirty = true; // rivals drive to the conditions
+  syncMenu();
+}
+const setEvening = (on, quiet) => setTime(on ? 1 : 0, quiet);
+let quality = Number(localStorage.getItem('ridgeline-run.quality') ?? 2);
+function setQuality(q) {
+  quality = q;
+  localStorage.setItem('ridgeline-run.quality', String(q));
+  renderer.setPixelRatio(q === 0 ? 1 : Math.min(window.devicePixelRatio, q === 1 ? 1.5 : 2));
+  world.sun.castShadow = q > 0;
+  const size = q === 2 ? 2048 : 1024;
+  if (world.sun.shadow.mapSize.x !== size) {
+    world.sun.shadow.mapSize.set(size, size);
+    world.sun.shadow.map?.dispose();
+    world.sun.shadow.map = null;
+  }
+  world.grass.visible = q > 0;
+  resize();
+  syncMenu();
+}
+
+// ---------- your progress: credits, and the cars and routes you own ----------
+const CAR_PRICE = [0, 6000, 2000];
+const ROUTE_PRICE = [0, 1500];
+const PROFILE_KEY = 'ridgeline-run.profile';
+const profile = (() => {
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem(PROFILE_KEY)); } catch { /* start afresh */ }
+  if (!p || !Array.isArray(p.cars)) p = { credits: 500, cars: [true, false, false], routes: [true, false] };
+  p.cars[0] = true; p.routes[0] = true;
+  return p;
+})();
+function saveProfile() { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); }
+if (!profile.cars[car.index]) { car.setCar(0); localStorage.setItem(CAR_KEY, '0'); lap.best = Number(localStorage.getItem(bestKey())) || 0; }
+
+// ---------- championship: three rounds, points for each finishing place ----------
+const ROUNDS = [
+  { route: 0, time: 0, weather: 0, laps: 1, name: 'Ridgeline, clear day' },
+  { route: 1, time: 1, weather: 0, laps: 2, name: 'Lakeside, evening' },
+  { route: 0, time: 0, weather: 1, laps: 1, name: 'Ridgeline, rain' },
+];
+const POINTS = [10, 6, 3, 1];
+const CHAMP_KEY = 'ridgeline-run.champ';
+let champ = null;
+try { champ = JSON.parse(localStorage.getItem(CHAMP_KEY)); } catch { champ = null; }
+const saveChamp = () => (champ ? localStorage.setItem(CHAMP_KEY, JSON.stringify(champ)) : localStorage.removeItem(CHAMP_KEY));
+const champTable = () => Object.entries(champ.points).sort((a, b) => b[1] - a[1]);
+
+// ---------- menu and pause ----------
+let menuOpen = true;
+let started = false;
+let dirty = false; // an event setting changed, so the next press starts afresh
+let mode = Number(localStorage.getItem('ridgeline-run.mode2') ?? 0);    // 0 race, 1 championship, 2 time trial, 3 free drive
+let raceLaps = Number(localStorage.getItem('ridgeline-run.laps') ?? 1);
+let level = Number(localStorage.getItem('ridgeline-run.level') ?? 1);   // 0 easy, 1 normal, 2 hard
+const carRow = el('carRow');
+CARS.forEach((spec, i) => { const b = document.createElement('button'); b.dataset.v = String(i); carRow.append(b); });
+const routeRow = el('routeRow');
+ROUTES.forEach((r, i) => { const b = document.createElement('button'); b.dataset.v = String(i); routeRow.append(b); });
+const wire = (rowId, fn) => el(rowId).addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b) { audio.start(); fn(Number(b.dataset.v)); }
+});
+wire('carRow', (v) => chooseCar(v));
+const paintRow = el('paintRow');
+PAINTS.forEach((p, i) => {
+  const b = document.createElement('button');
+  b.dataset.v = String(i); b.title = p.name;
+  b.innerHTML = i ? `<i style="display:block;width:100%;height:16px;border-radius:4px;background:${p.css}"></i>` : 'Original';
+  paintRow.append(b);
+});
+wire('paintRow', (v) => { car.setPaint(v); localStorage.setItem('ridgeline-run.paint', String(v)); syncMenu(); });
+wire('timeRow', (v) => setTime(v, true));
+wire('weatherRow', (v) => setWeather(v));
+wire('qualityRow', (v) => setQuality(v));
+wire('modeRow', (v) => { mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
+wire('lapsRow', (v) => { raceLaps = v; localStorage.setItem('ridgeline-run.laps', String(v)); dirty = true; syncMenu(); });
+wire('levelRow', (v) => { level = v; localStorage.setItem('ridgeline-run.level', String(v)); dirty = true; syncMenu(); });
+wire('routeRow', (v) => {
+  if (!profile.routes[v]) {
+    if (profile.credits < ROUTE_PRICE[v]) { note(`${ROUTES[v].name} costs ${ROUTE_PRICE[v]} credits — you have ${profile.credits}`); return; }
+    profile.credits -= ROUTE_PRICE[v]; profile.routes[v] = true; saveProfile();
+  }
+  if (v !== route) changeRoute(v);
+});
+function changeRoute(v, autoStart) {
+  localStorage.setItem(ROUTE_KEY, String(v));
+  if (autoStart) localStorage.setItem('ridgeline-run.autostart', '1');
+  el('menuSub').textContent = 'Loading the route…';
+  location.reload(); // the whole landscape is built around the road, so a new route starts afresh
+}
+// The big button: start a new event, or carry on with the one in progress.
+function go() { if (!started || dirty) startSession(); else setMenu(false); }
+el('go').addEventListener('click', () => { audio.start(); go(); });
+el('go2').addEventListener('click', () => { audio.start(); startSession(); });
+el('resAgain').addEventListener('click', () => startSession());
+el('resMenu').addEventListener('click', () => { showResults(false); dirty = true; setMenu(true); });
+el('resReplay').addEventListener('click', () => replay.play());
+
+// Puts everything on the start line for a fresh race, championship round, time trial or free drive.
+function startSession() {
+  showResults(false);
+  replay.clear();
+  lap.running = false; lap.time = 0;
+  car.damage = 0; // repaired before every start
+  let L = { time, weather }, laps = raceLaps;
+  if (mode === 1) {
+    if (!champ || champ.round >= ROUNDS.length) champ = { round: 0, points: {} };
+    const R = ROUNDS[champ.round];
+    saveChamp();
+    if (R.route !== route) { changeRoute(R.route, true); return; }
+    L = R; laps = R.laps;
+  }
+  dirty = false;
+  applyLook(L.time, L.weather);
+  traffic.stop();
+  if (mode < 2) {
+    const slot = race.start({ laps, level, playerCar: car.index });
+    car.placeOnRoad(slot.index, slot.side);
+  } else {
+    race.stop();
+    car.placeOnRoad(track.N - 14);
+    if (mode === 3) traffic.start(12, track.N - 14);
+  }
+  lap.lastIdx = car.state.idx;
+  setMenu(false);
+  if (mode === 1) note(`Round ${champ.round + 1} of ${ROUNDS.length}: ${ROUNDS[champ.round].name}`);
+  if (mode === 3) note('Free drive — watch for traffic');
+}
+const nth = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
+let resultsOpen = false;
+// Called once when you cross the line: prize money, championship points.
+function settleRace() {
+  const res = race.results, mine = res.find((r) => r.you);
+  const prize = Math.round(([1000, 600, 350, 150][mine.place - 1] || 100) * race.laps * [0.7, 1, 1.4][level] / 10) * 10;
+  profile.credits += prize;
+  let extra = '';
+  if (mode === 1 && champ) {
+    for (const r of res) champ.points[r.name] = (champ.points[r.name] || 0) + (POINTS[r.place - 1] || 0);
+    champ.round++;
+    if (champ.round >= ROUNDS.length && champTable()[0][0] === 'You') { profile.credits += 3000; extra = ' · champion bonus +3000'; }
+    saveChamp();
+  }
+  saveProfile();
+  settled = `+${prize} credits${extra}`;
+}
+let settled = '';
+function showResults(open) {
+  resultsOpen = open;
+  el('results').classList.toggle('show', open);
+  if (!open || !race.results) return;
+  const res = race.results, mine = res.find((r) => r.you);
+  el('resTitle').textContent = mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
+  el('resSub').textContent = `${race.laps} lap${race.laps > 1 ? 's' : ''} · ${['Easy', 'Normal', 'Hard'][level]} rivals · ${car.spec.name} · ${settled}`;
+  let html = res.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.place}</td><td>${r.name}${r.car ? ` <small style="opacity:.6">${r.car}</small>` : ''}</td><td>${fmt(r.time)}</td></tr>`).join('');
+  let again = 'Race again';
+  if (mode === 1 && champ) {
+    const over = champ.round >= ROUNDS.length;
+    html += `<tr><td colspan="3" style="padding-top:14px;opacity:.7">${over ? 'Final championship table' : `Championship after round ${champ.round} of ${ROUNDS.length}`}</td></tr>`;
+    html += champTable().map(([name, pts], i) => `<tr class="${name === 'You' ? 'you' : ''}"><td>${i + 1}</td><td>${name}</td><td>${pts} pts</td></tr>`).join('');
+    again = over ? 'New championship' : 'Next round';
+    if (over) el('resTitle').textContent = champTable()[0][0] === 'You' ? 'Champion!' : `Championship: ${nth(champTable().findIndex((e) => e[0] === 'You') + 1)}`;
+  }
+  el('resTable').innerHTML = html;
+  el('resAgain').textContent = again;
+  keys.clear();
+}
+function syncMenu() {
+  const mark = (rowId, v) => { for (const b of el(rowId).children) b.classList.toggle('on', Number(b.dataset.v) === v); };
+  [...carRow.children].forEach((b, i) => {
+    const spec = CARS[i];
+    b.innerHTML = `${spec.name}<small>${profile.cars[i] ? `${spec.blurb} · ${Math.round(spec.handling.vmax * 3.6)} km/h` : `Locked · ${CAR_PRICE[i]} credits`}</small>`;
+    b.style.opacity = profile.cars[i] ? '' : '0.6';
+  });
+  [...routeRow.children].forEach((b, i) => {
+    b.innerHTML = `${ROUTES[i].name}<small>${profile.routes[i] ? ROUTES[i].blurb : `Locked · ${ROUTE_PRICE[i]} credits`}</small>`;
+    b.style.opacity = profile.routes[i] ? '' : '0.6';
+  });
+  mark('paintRow', car.paint); mark('carRow', car.index); mark('timeRow', time); mark('weatherRow', weather); mark('qualityRow', quality);
+  mark('modeRow', mode); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
+  el('raceOpts').style.display = mode < 2 ? '' : 'none';
+  el('lapsRow').style.display = mode === 0 ? '' : 'none';
+  el('credits').textContent = `${profile.credits} credits`;
+  const fresh = !started || dirty;
+  const round = champ && champ.round < ROUNDS.length ? champ.round : 0;
+  el('go').textContent = fresh ? ['Start race', round ? `Start round ${round + 1}` : 'Start championship', 'Start time trial', 'Start free drive'][mode] : 'Resume';
+  el('go2').style.display = fresh ? 'none' : 'block';
+  const km = (track.length / 1000).toFixed(1);
+  el('menuSub').textContent = fresh ? [
+    `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
+    `Three rounds on both routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
+    `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
+    `${ROUTES[route].name}, ${km} km. No clock, just the road and some traffic.`,
+  ][mode] : 'Paused.';
+}
+function setMenu(open) {
+  menuOpen = open;
+  document.body.classList.toggle('menu', open);
+  audio.setPaused(open);
+  keys.clear();
+  // drop keyboard focus from the menu, or Space / Enter while driving would press its buttons again
+  if (!open) { started = true; camReady = false; document.activeElement?.blur(); }
+  syncMenu();
+}
+
+// ---------- replay: the race again, from outside cameras ----------
+const replay = (() => {
+  let frames = [], skip = 0, t = 0, shot = -1;
+  const camAt = new THREE.Vector3();
+  const api = {
+    playing: false,
+    clear() { frames = []; skip = 0; },
+    // called every physics step of a race; keeps 30 snapshots a second
+    record() {
+      if (skip++ % 2) return;
+      const s = car.state, f = [s.x, s.y, s.z, s.yaw, s.pitch, s.roll];
+      for (const r of race.rivals) f.push(r.x, r.y, r.z, r.mesh.rotation.y);
+      frames.push(f);
+    },
+    get seconds() { return frames.length / 30; },
+    play() {
+      if (frames.length < 60) return;
+      showResults(false);
+      api.playing = true; t = 0; shot = -1;
+      document.body.classList.add('replay');
+      note('Replay — press Esc to go back');
+    },
+    stop() {
+      api.playing = false;
+      document.body.classList.remove('replay');
+      car.present(1); race.repose();
+      camReady = false;
+      showResults(true);
+    },
+    update(dt) {
+      t += dt * 30;
+      const i = Math.floor(t), k = t - i;
+      if (i >= frames.length - 1) { api.stop(); return; }
+      const a = frames[i], b = frames[i + 1], mix = (j) => a[j] + (b[j] - a[j]) * k;
+      const turn = (j) => { const d = b[j] - a[j]; return a[j] + Math.atan2(Math.sin(d), Math.cos(d)) * k; };
+      const x = mix(0), y = mix(1), z = mix(2), yaw = turn(3);
+      car.mesh.position.set(x, y + 0.045, z);
+      car.mesh.rotation.set(-mix(4), yaw, -mix(5));
+      race.rivals.forEach((r, n) => {
+        const o = 6 + n * 4;
+        if (a.length <= o) return;
+        r.mesh.position.set(mix(o), mix(o + 1) + 0.045, mix(o + 2));
+        r.mesh.rotation.y = turn(o + 3);
+      });
+      // three kinds of shot, changing every 7 seconds
+      const fx = Math.sin(yaw), fz = Math.cos(yaw), n = Math.floor(t / 210);
+      const kind = n % 3;
+      if (n !== shot || (kind === 0 && camAt.distanceTo(car.mesh.position) > 110)) {
+        shot = n;
+        camAt.set(x + fx * 55 - fz * 8, 0, z + fz * 55 + fx * 8); // a roadside spot ahead of the car
+        camAt.y = track.groundHeight(camAt.x, camAt.z) + 2.2;
+      }
+      if (kind === 0) { camera.position.copy(camAt); camera.fov = 30; }
+      else if (kind === 1) { const ang = yaw + 2.2 + t * 0.006; camera.position.set(x + Math.sin(ang) * 7.5, y + 1.3, z + Math.cos(ang) * 7.5); camera.fov = 45; }
+      else { camera.position.set(x - fx * 17, y + 9, z - fz * 17); camera.fov = 50; }
+      camera.lookAt(x, y + 0.7, z);
+      camera.updateProjectionMatrix();
+    },
+  };
+  return api;
+})();
+
+// ---------- main loop: fixed 60 Hz physics, render as fast as the screen allows ----------
+const STEP = 1 / 60;
+let last = performance.now();
+let acc = 0;
+let wrongWay = 0;
+const HOLD = { throttle: 0, brake: 1, steer: 0, handbrake: true };
+function knock(impact) {
+  if (impact <= 1) return;
+  shake = Math.min(1.5, shake + impact * 0.1);
+  audio.impact(impact);
+  if (impact > 3) car.damage = Math.min(1, car.damage + (impact - 3) * 0.01);
+}
+function tick(dt, inp) {
+  car.step(dt, race.count > 0 ? HOLD : inp); // held on the grid until the lights go out
+  const r = race.update(dt, car);
+  if (r.beep) audio.beep(r.beep, r.beep > 500 ? 0.5 : 0.18);
+  knock(r.impact);
+  if (traffic.active) knock(traffic.update(dt, car));
+  if (race.state === 'racing') replay.record();
+  if (r.finished) { replay.record(); settleRace(); audio.beep(990, 0.6); setTimeout(() => { if (race.state === 'finished' && !menuOpen) showResults(true); }, 1200); }
+  updateLap(dt);
+  const s = car.state;
+  if (s.impact > 1.5) { shake = Math.min(1.5, shake + s.impact * 0.12); audio.impact(s.impact); }
+  // facing against the road direction for a while = wrong way
+  const along = Math.sin(s.yaw) * world.info.fx[s.idx] + Math.cos(s.yaw) * world.info.fz[s.idx];
+  wrongWay = along < -0.4 && s.speed > 3 ? wrongWay + dt : 0;
+  if (wrongWay > 1.5) { note('Wrong way'); wrongWay = 0.5; }
+}
+// smoke, dust and skid marks from the rear wheels
+function updateEffects(dt, inp) {
+  const s = car.state, sp = car.spec;
+  const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), rx = -fz, rz = fx;
+  const speed = Math.abs(s.speed);
+  const live = !menuOpen && !replay.playing;
+  const sliding = Math.max(s.slip, inp.handbrake && speed > 6 ? 0.8 : 0, inp.throttle > 0 && speed < 6 && speed > 0.5 && !s.offRoad ? 0.5 : 0);
+  for (let w = 0; w < 2; w++) {
+    const side = w ? 1 : -1;
+    const x = s.x - fx * sp.axleZ + rx * side * sp.wheelX, z = s.z - fz * sp.axleZ + rz * side * sp.wheelX;
+    const y = s.y + 0.062; // just above the tarmac
+    if (live && !s.offRoad && sliding > 0.3) {
+      effects.skid(w, x, y, z, rx, rz, Math.min(1, sliding));
+      if (Math.random() < sliding * dt * 40) effects.emit(x, y + 0.15, z, s.vx * 0.2 + (Math.random() - 0.5), 0.6 + Math.random() * 0.6, s.vz * 0.2 + (Math.random() - 0.5), 0.5, 1.1, 0, 0.3);
+    } else {
+      effects.skid(w, x, y, z, rx, rz, 0);
+    }
+    if (live && s.offRoad && speed > 3 && Math.random() < dt * Math.min(45, speed * 3)) {
+      effects.emit(x, y + 0.1, z, s.vx * 0.25 + (Math.random() - 0.5) * 1.5, 0.8 + Math.random(), s.vz * 0.25 + (Math.random() - 0.5) * 1.5, 0.6, 1.4, 1, 0.38);
+    }
+    // spray from a wet road
+    if (live && look.weather === 1 && !s.offRoad && speed > 12 && Math.random() < dt * 30) {
+      effects.emit(x, y + 0.1, z, s.vx * 0.5 + (Math.random() - 0.5), 0.9 + Math.random(), s.vz * 0.5 + (Math.random() - 0.5), 0.7, 0.9, 0, 0.16);
+    }
+  }
+  // a hurt engine smokes from under the bonnet
+  if (live && car.damage > 0.4 && Math.random() < dt * 30 * car.damage) {
+    effects.emit(s.x + fx * sp.axleZ, s.y + 0.8, s.z + fz * sp.axleZ, s.vx * 0.6, 1.2 + Math.random(), s.vz * 0.6, 0.6, 1.6, 0, 0.28 + car.damage * 0.3);
+  }
+  effects.update(dt, renderer.domElement.height, camera.fov, look.time ? 0.25 : 1);
+}
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  const inp = readInput();
+  if (replay.playing) {
+    replay.update(dt);
+  } else if (!menuOpen && !resultsOpen) {
+    acc += dt;
+    while (acc >= STEP) { tick(STEP, inp); acc -= STEP; }
+    car.present(acc / STEP);
+    audio.update({ rpm: car.state.rpm, throttle: inp.throttle, speed: car.state.speed, slip: car.state.slip, offRoad: car.state.offRoad, rain: look.weather === 1 });
+  }
+  ghostDelta = ghost.update();
+  updateEffects(menuOpen || replay.playing ? 0 : dt, inp);
+  if (!replay.playing) updateCamera(dt);
+  rain.update(dt, camera, car.state.vx, car.state.vz);
+  world.follow(car.mesh.position);
+  updateHud();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+car.setPaint(Number(localStorage.getItem('ridgeline-run.paint')) || 0);
+ghost.load();
+setQuality([0, 1, 2].includes(quality) ? quality : 2);
+applyLook(time, weather);
+setMenu(true);
+// a championship round on the other route: the page reloaded to build it, so carry straight on
+if (localStorage.getItem('ridgeline-run.autostart')) { localStorage.removeItem('ridgeline-run.autostart'); startSession(); }
+requestAnimationFrame(frame);
+
+// Debug handle for testing from the browser console:
+//   __game.step(120, { throttle: 1 })  runs 2 seconds of driving.
+window.__game = {
+  car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
+  setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, get menuOpen() { return menuOpen; },
+  set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  step(n = 1, inp = {}) {
+    const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
+    for (let k = 0; k < n; k++) tick(STEP, i);
+    return { ...car.state };
+  },
+  render() { car.present(1); updateCamera(1); world.follow(car.mesh.position); updateHud(); renderer.render(scene, camera); },
+};

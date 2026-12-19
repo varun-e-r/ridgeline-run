@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ridgeline Run</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #10151a; }
+    body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #fff; }
+    canvas#world { display: block; width: 100vw; height: 100vh; }
+    .panel {
+      position: fixed; background: rgba(12, 18, 24, 0.55); backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 10px 14px;
+      user-select: none; pointer-events: none;
+    }
+    #dial { right: 20px; bottom: 20px; width: 190px; height: 190px; padding: 6px; border-radius: 50%; }
+    #laps { left: 20px; top: 20px; font-variant-numeric: tabular-nums; }
+    #laps b { font-size: 22px; }
+    #laps div + div { opacity: 0.75; font-size: 13px; margin-top: 2px; }
+    #help { left: 20px; bottom: 20px; font-size: 13px; line-height: 1.7; }
+    kbd {
+      display: inline-block; min-width: 14px; text-align: center; padding: 0 5px; margin-right: 2px;
+      border: 1px solid rgba(255,255,255,0.35); border-radius: 4px; font: inherit; font-size: 12px;
+    }
+    #map { right: 20px; top: 20px; width: 180px; height: 180px; padding: 4px; }
+    #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #10151a; font-size: 18px; letter-spacing: 0.06em; z-index: 5; }
+    #note { left: 50%; top: 20px; transform: translateX(-50%); font-size: 14px; opacity: 0; transition: opacity 0.3s; }
+    #note.show { opacity: 1; }
+    #delta { font-weight: 600; }
+    #delta.ahead { color: #6fe08a; } #delta.behind { color: #ff8a70; }
+    body.menu .hud { opacity: 0; }
+    .hud { transition: opacity 0.3s; }
+    #menu {
+      position: fixed; inset: 0; display: none; place-items: center start; padding: 0 4vw; z-index: 4;
+      background: linear-gradient(90deg, rgba(8,12,16,0.7), rgba(8,12,16,0) 70%);
+    }
+    body.menu #menu { display: grid; }
+    #menuBox {
+      width: min(440px, calc(92vw - 40px)); background: rgba(12, 18, 24, 0.78); backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.14); border-radius: 16px; padding: 24px 26px;
+    }
+    #menuBox h1 { margin: 0; font-size: 34px; letter-spacing: 0.02em; }
+    #menuBox p { margin: 4px 0 18px; opacity: 0.75; font-size: 14px; }
+    #menuBox h2 { margin: 16px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.6; }
+    .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+    .row button {
+      font: inherit; color: #fff; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 10px; padding: 10px 8px; cursor: pointer; text-align: left;
+    }
+    .row button small { display: block; opacity: 0.65; font-size: 12px; margin-top: 2px; }
+    .row button:hover { background: rgba(255,255,255,0.13); }
+    .row button.on { border-color: #ffb347; background: rgba(255,179,71,0.16); }
+    .row button:focus-visible, #go:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    #go {
+      margin-top: 22px; width: 100%; font: inherit; font-size: 18px; font-weight: 700; color: #14181d; background: #ffb347;
+      border: 0; border-radius: 10px; padding: 13px; cursor: pointer;
+    }
+    #go:hover { background: #ffc46e; }
+    @media (max-width: 900px) { #menu { place-items: center; background: rgba(8,12,16,0.55); } }
+    #go2 { margin-top: 8px; width: 100%; font: inherit; color: #fff; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2); border-radius: 10px; padding: 9px; cursor: pointer; display: none; }
+    #go2:hover { background: rgba(255,255,255,0.15); }
+    #racePos { left: 20px; top: 104px; font-variant-numeric: tabular-nums; display: none; }
+    #racePos b { font-size: 26px; }
+    body.race #racePos { display: block; }
+    #count { position: fixed; left: 50%; top: 30%; transform: translate(-50%, -50%); font-size: 140px; font-weight: 800; text-shadow: 0 6px 30px rgba(0,0,0,0.6); pointer-events: none; opacity: 0; transition: opacity 0.15s; }
+    #count.show { opacity: 1; }
+    #results { position: fixed; inset: 0; display: none; place-items: center; z-index: 3; background: rgba(8,12,16,0.45); }
+    #results.show { display: grid; }
+    #resultsBox { width: min(420px, 86vw); background: rgba(12,18,24,0.86); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.14); border-radius: 16px; padding: 22px 26px; }
+    #resultsBox h1 { margin: 0 0 4px; font-size: 30px; }
+    #resultsBox p { margin: 0 0 14px; opacity: 0.75; font-size: 14px; }
+    #resultsBox table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    #resultsBox td { padding: 7px 4px; border-top: 1px solid rgba(255,255,255,0.1); }
+    #resultsBox td:last-child { text-align: right; }
+    #resultsBox tr.you td { color: #ffb347; font-weight: 700; }
+    #resultsBox .row { margin-top: 18px; }
+    #resultsBox .row button { text-align: center; font-weight: 600; }
+    body.replay .hud:not(#note) { opacity: 0; }
+    #touch { display: none; position: fixed; inset: 0; pointer-events: none; z-index: 5; touch-action: none; user-select: none; -webkit-user-select: none; }
+    body.touch #touch { display: block; }
+    body.touch #help { display: none; }
+    body.touch #dial { right: 134px; top: 12px; bottom: auto; width: 110px; height: 110px; }
+    body.touch #map { width: 110px; height: 110px; right: 12px; top: 12px; }
+    body.touch #note { top: 72px; }
+    body.menu #touch, body.replay #touch { display: none; }
+    #touch button { position: absolute; pointer-events: auto; width: 76px; height: 76px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35);
+      background: rgba(15,18,24,0.45); color: #fff; font-size: 26px; touch-action: none; }
+    #touch button.down { background: rgba(255,179,71,0.45); }
+    #touch button.small { width: 50px; height: 50px; font-size: 15px; }
+    #menuBox h2 { margin-top: 12px; }
+    #menuBox { max-height: 94vh; overflow-y: auto; box-sizing: border-box; }
+    #menuKeys { margin-top: 14px; font-size: 12px; opacity: 0.7; line-height: 1.8; }
+  </style>
+</head>
+<body>
+  <div id="touch">
+    <button data-k="KeyA" style="left:18px;bottom:24px" aria-label="Steer left">◀</button>
+    <button data-k="KeyD" style="left:108px;bottom:24px" aria-label="Steer right">▶</button>
+    <button data-k="KeyW" style="right:18px;bottom:24px" aria-label="Accelerate">▲</button>
+    <button data-k="KeyS" style="right:108px;bottom:24px" aria-label="Brake">▼</button>
+    <button data-k="Space" class="small" style="right:31px;bottom:112px" aria-label="Handbrake">HB</button>
+    <button data-k="KeyC" data-tap="1" class="small" style="left:31px;bottom:112px" aria-label="Camera">Cam</button>
+    <button data-k="KeyR" data-tap="1" class="small" style="left:92px;bottom:112px" aria-label="Reset">Rst</button>
+    <button data-k="Escape" class="small" style="left:50%;top:14px;margin-left:-25px" aria-label="Pause">II</button>
+  </div>
+  <canvas id="world" aria-label="Ridgeline Run driving prototype"></canvas>
+  <div id="loading">Loading the route…</div>
+
+  <div id="menu">
+    <div id="menuBox">
+      <h1>Ridgeline Run <span id="credits" style="float:right;font-size:14px;font-weight:600;color:#ffb347;margin-top:14px"></span></h1>
+      <p id="menuSub">A 5.8 km mountain road. Set your best lap.</p>
+      <h2>Car</h2>
+      <div class="row" id="carRow"></div>
+      <h2>Event</h2>
+      <div class="row" id="modeRow" style="grid-auto-flow:row;grid-template-columns:1fr 1fr">
+        <button data-v="0">Race<small>Against three rivals</small></button><button data-v="1">Championship<small>Three rounds, points</small></button>
+        <button data-v="2">Time trial<small>Chase your best lap</small></button><button data-v="3">Free drive<small>Open road with traffic</small></button>
+      </div>
+      <div id="raceOpts">
+        <h2>Rivals</h2>
+        <div class="row" id="levelRow">
+          <button data-v="0">Easy</button><button data-v="1">Normal</button><button data-v="2">Hard</button>
+        </div>
+        <div class="row" id="lapsRow" style="margin-top:8px">
+          <button data-v="1">1 lap</button><button data-v="2">2 laps</button><button data-v="3">3 laps</button>
+        </div>
+      </div>
+      <div class="row" id="paintRow" style="margin-top:8px;grid-auto-flow:row;grid-template-columns:1.6fr repeat(8,1fr)"></div>
+      <h2>Route</h2>
+      <div class="row" id="routeRow"></div>
+      <h2>Time and weather</h2>
+      <div class="row" id="timeRow">
+        <button data-v="0">Day</button><button data-v="1">Evening</button><button data-v="2">Night</button>
+      </div>
+      <div class="row" id="weatherRow" style="margin-top:8px">
+        <button data-v="0">Clear</button><button data-v="1">Rain</button><button data-v="2">Fog</button>
+      </div>
+      <h2>Graphics</h2>
+      <div class="row" id="qualityRow">
+        <button data-v="0">Low<small>Fastest</small></button><button data-v="1">Medium<small>Balanced</small></button><button data-v="2">High<small>Best looking</small></button>
+      </div>
+      <button id="go">Drive</button>
+      <button id="go2">Start again</button>
+      <div id="menuKeys">
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive &nbsp; <kbd>Space</kbd> handbrake &nbsp; <kbd>C</kbd> camera<br>
+        <kbd>L</kbd> headlights &nbsp; <kbd>N</kbd> time of day &nbsp; <kbd>R</kbd> reset &nbsp; <kbd>M</kbd> sound &nbsp; <kbd>B</kbd> music &nbsp; <kbd>Esc</kbd> pause
+      </div>
+    </div>
+  </div>
+
+  <div id="laps" class="panel hud">
+    <div>Lap <b id="lapTime">--:--.--</b> <span id="delta"></span></div>
+    <div>Best <span id="bestTime">--:--.--</span></div>
+    <div id="dist">0.0 km</div>
+    <div id="damage">Car 100%</div>
+  </div>
+
+  <div id="racePos" class="panel hud"><b id="posText">1st</b> <span id="posOf">of 4</span><div id="raceLap">Lap 1 / 1</div></div>
+  <div id="count"></div>
+  <div id="results">
+    <div id="resultsBox">
+      <h1 id="resTitle">Finished</h1>
+      <p id="resSub"></p>
+      <table id="resTable"></table>
+      <div class="row"><button id="resAgain">Race again</button><button id="resReplay">Replay</button><button id="resMenu">Menu</button></div>
+    </div>
+  </div>
+
+  <div id="note" class="panel hud"></div>
+
+  <canvas id="map" class="panel hud" width="360" height="360" aria-label="Route map"></canvas>
+
+  <div id="help" class="panel hud">
+    <div><kbd>W</kbd> Drive &nbsp; <kbd>S</kbd> Brake / reverse</div>
+    <div><kbd>A</kbd><kbd>D</kbd> Steer &nbsp; <kbd>Space</kbd> Handbrake</div>
+    <div><kbd>C</kbd> Camera &nbsp; <kbd>L</kbd> Lights &nbsp; <kbd>R</kbd> Reset</div>
+    <div><kbd>Esc</kbd> Menu &nbsp; <kbd>H</kbd> Hide this</div>
+  </div>
+
+  <canvas id="dial" class="panel hud" width="380" height="380" aria-label="Speed and revs"></canvas>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

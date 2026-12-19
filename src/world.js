@@ -1,0 +1,492 @@
+// Builds everything you see except the car: sky, light, terrain, road, water, trees, posts.
+// The sky photo and the road / grass / rock textures are CC0 files from Poly Haven
+// (see public/assets/CREDITS.md).
+import * as THREE from 'three';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { ROAD_HALF, WATER_Y, WORLD_RADIUS, smoothstep } from './track.js';
+import { makeRng, createChunker, createColliders, roadInfo, buildRails, buildSigns, buildGantry, buildVillages, buildRocks, buildGrass } from './scenery.js';
+
+const ASSETS = '/assets/';
+
+// Loads the sky photo and all textures, and works out where the sun is in the photo
+// so the game's sunlight and shadows line up with the sky you see.
+async function loadAssets(renderer) {
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const loader = new THREE.TextureLoader();
+  const tex = async (name, srgb = false) => {
+    const t = await loader.loadAsync(ASSETS + name);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = maxAniso;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const set = async (id) => {
+    const [map, normalMap, arm] = await Promise.all([
+      tex(`${id}_diff_1k.jpg`, true), tex(`${id}_nor_gl_1k.jpg`), tex(`${id}_arm_1k.jpg`),
+    ]);
+    return { map, normalMap, arm };
+  };
+  const [sky, asphalt, grass, rock] = await Promise.all([
+    new HDRLoader().loadAsync(ASSETS + 'kloofendal_48d_partly_cloudy_puresky_2k.hdr'),
+    set('asphalt_track'), set('aerial_grass_rock'), set('rock_face_03'),
+  ]);
+  sky.mapping = THREE.EquirectangularReflectionMapping;
+
+  // --- read the sky image: brightest pixel = the sun, and the colour just above the horizon
+  const { data, width: W, height: H } = sky.image;
+  const half = sky.type === THREE.HalfFloatType;
+  const px = (i) => (half ? THREE.DataUtils.fromHalfFloat(data[i]) : data[i]);
+  let best = -1, bestI = 0;
+  for (let i = 0; i < W * H; i++) {
+    const l = px(i * 4) + px(i * 4 + 1) + px(i * 4 + 2);
+    if (l > best) { best = l; bestI = i; }
+  }
+  const sunRow = Math.floor(bestI / W), sunCol = bestI % W;
+  const topFirst = sunRow < H / 2; // the sun is above the horizon, which tells us which way up the rows are stored
+  const v = topFirst ? 1 - (sunRow + 0.5) / H : (sunRow + 0.5) / H;
+  const phi = ((sunCol + 0.5) / W - 0.5) * Math.PI * 2, theta = (v - 0.5) * Math.PI;
+  const sunDir = new THREE.Vector3(Math.cos(theta) * Math.cos(phi), Math.sin(theta), Math.cos(theta) * Math.sin(phi));
+
+  const hRow = Math.floor((topFirst ? 1 - 0.53 : 0.53) * H);
+  const horizon = new THREE.Color(0, 0, 0);
+  for (let c = 0; c < W; c += 8) {
+    const i = (hRow * W + c) * 4;
+    horizon.r += Math.min(3, px(i)); horizon.g += Math.min(3, px(i + 1)); horizon.b += Math.min(3, px(i + 2));
+  }
+  horizon.multiplyScalar(8 / W);
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envMap = pmrem.fromEquirectangular(sky).texture; // blurred copies of the sky for lighting and reflections
+  pmrem.dispose();
+  return { sky, envMap, sunDir, horizon, asphalt, grass, rock };
+}
+
+// Painted lines only, on a see-through background. Laid over the asphalt as a second layer.
+function markingsTexture(maxAniso) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 1024;
+  const g = c.getContext('2d');
+  g.fillStyle = '#e6e3d8';   // edge lines
+  g.fillRect(20, 0, 13, 1024);
+  g.fillRect(479, 0, 13, 1024);
+  g.fillStyle = '#e8bf52';   // dashed centre line
+  g.fillRect(250, 0, 12, 512);
+  // wear: knock small holes out of the paint
+  const rnd = makeRng(7);
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 5000; i++) {
+    g.fillStyle = `rgba(0,0,0,${0.2 + rnd() * 0.4})`;
+    const s = 1 + rnd() * 1.5;
+    g.fillRect(rnd() * 512, rnd() * 1024, s, s);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+function buildTerrain(track, assets) {
+  const SIZE = 2 * (WORLD_RADIUS + 220), SEG = Math.round(SIZE / 5); // 5 m squares
+  const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  const n = {};
+  // These are tints that multiply the photo texture (1,1,1 = unchanged), not flat colours.
+  const grass = new THREE.Color(0.42, 0.9, 0.3);
+  const dry = new THREE.Color(0.95, 1.0, 0.62);
+  const rock = new THREE.Color(1.0, 1.0, 1.0);
+  const sand = new THREE.Color(1.7, 1.5, 1.1);
+  const verge = new THREE.Color(0.85, 0.95, 0.65);
+  const heights = new Float32Array(pos.count);
+  const col = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i);
+    track.nearest(x, z, -1, n);
+    let h = track.heightFrom(n, x, z);
+    // sink the ground slightly under the road so the two never flicker
+    h -= 0.18 * (1 - smoothstep(ROAD_HALF + 1, ROAD_HALF + 5, n.d));
+    pos.setY(i, h);
+    heights[i] = h;
+
+    col.copy(grass).lerp(dry, smoothstep(52, 80, h + 6 * Math.sin(x * 0.02 + z * 0.017)));
+    col.lerp(rock, smoothstep(82, 112, h));
+    col.lerp(sand, 1 - smoothstep(WATER_Y + 0.3, WATER_Y + 2.2, h));
+    col.lerp(verge, 0.6 * (1 - smoothstep(ROAD_HALF + 1, ROAD_HALF + 7, n.d)));
+    colors[i * 3] = col.r; colors[i * 3 + 1] = col.g; colors[i * 3 + 2] = col.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+
+  // Bare rock shows on steep banks and on high ground.
+  const nrm = geo.attributes.normal;
+  const rockMix = new Float32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    rockMix[i] = Math.max(smoothstep(0.05, 0.15, 1 - nrm.getY(i)), smoothstep(85, 112, heights[i]));
+  }
+  geo.setAttribute('rockMix', new THREE.BufferAttribute(rockMix, 1));
+
+  const tile = SIZE / 14; // the grass photo covers about 14 m
+  for (const t of [assets.grass.map, assets.grass.normalMap, assets.grass.arm]) t.repeat.set(tile, tile);
+  const mat = new THREE.MeshStandardMaterial({
+    map: assets.grass.map, normalMap: assets.grass.normalMap, roughnessMap: assets.grass.arm,
+    vertexColors: true, roughness: 1, metalness: 0,
+  });
+  // Small shader add-on: blend in the rock photo where rockMix says so, and vary the
+  // brightness over large distances so the repeating grass photo is not obvious.
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.rockMap = { value: assets.rock.map };
+    shader.vertexShader = 'attribute float rockMix;\nvarying float vRock;\n'
+      + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRock = rockMix;');
+    shader.fragmentShader = 'uniform sampler2D rockMap;\nvarying float vRock;\n'
+      + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+  {
+    float macro = dot(texture2D(map, vMapUv * 0.083).rgb, vec3(0.333));
+    float macro2 = dot(texture2D(map, vMapUv * 0.017).rgb, vec3(0.333));
+    diffuseColor.rgb *= 0.5 + 1.2 * macro + 1.0 * macro2;
+    vec3 rockC = texture2D(rockMap, vMapUv * 0.6).rgb;
+    diffuseColor.rgb = mix(diffuseColor.rgb, rockC * 0.8, vRock);
+  }`);
+  };
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function buildRoad(track, assets, maxAniso) {
+  const { N, px, py, pz } = track;
+  const verts = new Float32Array((N + 1) * 2 * 3);
+  const uvs = new Float32Array((N + 1) * 2 * 2);
+  const idx = [];
+  let dist = 0;
+  for (let k = 0; k <= N; k++) {
+    const i = k % N, a = (i - 1 + N) % N, b = (i + 1) % N;
+    let fx = px[b] - px[a], fz = pz[b] - pz[a];
+    const L = Math.hypot(fx, fz);
+    fx /= L; fz /= L;
+    const rx = -fz, rz = fx; // right of the driving direction
+    const y = py[i] + 0.04;
+    verts.set([px[i] - rx * ROAD_HALF, y, pz[i] - rz * ROAD_HALF], k * 6);
+    verts.set([px[i] + rx * ROAD_HALF, y, pz[i] + rz * ROAD_HALF], k * 6 + 3);
+    if (k > 0) dist += Math.hypot(px[i] - px[a], pz[i] - pz[a]);
+    uvs.set([0, dist / 12, 1, dist / 12], k * 4);
+    if (k < N) {
+      const l0 = k * 2, r0 = l0 + 1, l1 = l0 + 2, r1 = l0 + 3;
+      idx.push(l0, r0, l1, r0, r1, l1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  // Layer 1: photo-scanned asphalt, repeated every 3 m.
+  const a = assets.asphalt;
+  for (const t of [a.map, a.normalMap, a.arm]) t.repeat.set(3, 4);
+  const asphalt = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    name: 'asphalt',
+    map: a.map, normalMap: a.normalMap, roughnessMap: a.arm, roughness: 1, metalness: 0,
+    color: '#e0e0e0', side: THREE.DoubleSide,
+  }));
+  asphalt.receiveShadow = true;
+  // Layer 2: the painted lines, drawn just on top.
+  const lines = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    map: markingsTexture(maxAniso), transparent: true, depthWrite: false, roughness: 0.6,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide,
+  }));
+  lines.receiveShadow = true;
+  const g = new THREE.Group();
+  g.add(asphalt, lines);
+  return g;
+}
+
+function buildStartLine(track) {
+  const { px, py, pz } = track;
+  const fx = px[1] - px[0], fz = pz[1] - pz[0];
+  const geo = new THREE.PlaneGeometry(ROAD_HALF * 2 - 0.6, 1.2);
+  geo.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#f4f4f0', roughness: 0.7 }));
+  mesh.position.set(px[0], py[0] + 0.06, pz[0]);
+  mesh.rotation.y = Math.atan2(fx, fz);
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+// ----- Trees -----
+// Each fir is a trunk plus many flat "branch cards": rectangles carrying a painted
+// picture of a needle branch with see-through gaps. Arranged in rings up the trunk,
+// drooping low down and reaching up near the top, they read as a real conifer.
+
+// Paints one fir branch (base at the bottom, tip at the top) onto a transparent canvas.
+function branchTexture(maxAniso) {
+  const W = 256, H = 512;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const rnd = makeRng(99);
+  g.lineCap = 'round';
+  const greens = ['#16301a', '#1d3d1f', '#274d24', '#31602b', '#3f7434', '#52883f'];
+  const needles = (x0, y0, x1, y1, len, density) => {
+    const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy);
+    const ux = dx / L, uy = dy / L;
+    for (let s = 0; s < L; s += density) {
+      const x = x0 + ux * s, y = y0 + uy * s;
+      for (const side of [-1, 1]) {
+        // needles sweep forwards along the twig
+        const a = Math.atan2(uy, ux) + side * (0.75 + rnd() * 0.5);
+        const l = len * (0.7 + rnd() * 0.6);
+        g.strokeStyle = greens[Math.floor(rnd() * rnd() * greens.length * 1.6) % greens.length];
+        g.lineWidth = 2.2 + rnd() * 1.4;
+        g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+      }
+    }
+  };
+  const twig = (x0, y0, x1, y1, w) => {
+    g.strokeStyle = '#3a2a1c'; g.lineWidth = w;
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+  };
+  const cx = W / 2;
+  // side twigs, longest about a quarter of the way up, shrinking to the tip
+  for (let y = H - 30; y > 40; y -= 17) {
+    const f = 1 - (y - 40) / (H - 70);                    // 0 at base, 1 at tip
+    const reach = (f < 0.25 ? 0.55 + f * 1.8 : 1 - (f - 0.25) / 0.75 * 0.85) * (cx - 14);
+    for (const side of [-1, 1]) {
+      const jitter = (rnd() - 0.5) * 8;
+      const ex = cx + side * reach * (0.85 + rnd() * 0.3), ey = y - reach * 0.55 + jitter;
+      twig(cx, y, ex, ey, 2);
+      needles(cx, y, ex, ey, 16, 4);
+    }
+  }
+  twig(cx, H, cx, 22, 4);
+  needles(cx, H - 10, cx, 14, 12, 4);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(4, maxAniso);
+  return tex;
+}
+
+// Builds the foliage of one tree as a single mesh of branch cards.
+// levels = rings of branches, perRing = branches in each ring.
+function firFoliageGeometry(levels, perRing, seed) {
+  const rnd = makeRng(seed);
+  const H = 10, Y0 = 1.2; // tree height and height of the lowest branches (scaled per tree later)
+  const pos = [], nor = [], uv = [], col = [], idx = [];
+  const card = (bx, by, bz, dx, dy, dz, px, py, pz, len, width, shade, nx, ny, nz) => {
+    const o = pos.length / 3, hw = width / 2;
+    const tx = bx + dx * len, ty = by + dy * len, tz = bz + dz * len;
+    pos.push(bx - px * hw, by - py * hw, bz - pz * hw, bx + px * hw, by + py * hw, bz + pz * hw,
+      tx - px * hw, ty - py * hw, tz - pz * hw, tx + px * hw, ty + py * hw, tz + pz * hw);
+    uv.push(0, 0, 1, 0, 0, 1, 1, 1);
+    for (let k = 0; k < 4; k++) {
+      nor.push(nx, ny, nz);
+      const s = shade * (k < 2 ? 0.4 : 1); // darker near the trunk, like real shading inside a tree
+      col.push(s, s, s);
+    }
+    idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
+  };
+  for (let l = 0; l < levels; l++) {
+    const f = l / (levels - 1);                 // 0 bottom ring, 1 top ring
+    const y = Y0 + f * (H - 1.6 - Y0);
+    const len = 0.6 + 3.1 * Math.pow(1 - f, 0.85);
+    const elev = -0.45 + 0.95 * f;              // droop low down, reach up near the top
+    const a0 = rnd() * Math.PI * 2;
+    for (let b = 0; b < perRing; b++) {
+      const a = a0 + (b / perRing) * Math.PI * 2 + (rnd() - 0.5) * 0.5;
+      const e = elev + (rnd() - 0.5) * 0.25;
+      const hx = Math.cos(a), hz = Math.sin(a);
+      const L = len * (0.8 + rnd() * 0.4);
+      const n = new THREE.Vector3(hx * 0.75, 0.66, hz * 0.75).normalize(); // soft "outward and up" shading
+      // each branch is rolled a little about its own length, so they are not all seen edge-on
+      const roll = (rnd() - 0.5) * 1.3;
+      card(hx * 0.1, y + (rnd() - 0.5) * 0.35, hz * 0.1,
+        hx * Math.cos(e), Math.sin(e), hz * Math.cos(e),
+        -hz * Math.cos(roll), Math.sin(roll), hx * Math.cos(roll), L, L * 0.72, 0.62 + 0.38 * f, n.x, n.y, n.z);
+    }
+  }
+  // the pointed top: two upright cards crossed
+  for (const a of [0, Math.PI / 2]) {
+    card(0, H - 2.0, 0, 0, 1, 0, Math.cos(a), 0, Math.sin(a), 2.0, 1.0, 1, Math.sin(a) * 0.5, 0.86, Math.cos(a) * 0.5);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  return geo;
+}
+
+function buildTrees(track, maxAniso, colliders) {
+  const rnd = makeRng(2026);
+  const NEAR = 55;       // trees within this distance of the road get the detailed version
+  const MAX = 6500;
+
+  const foliageMat = new THREE.MeshStandardMaterial({
+    map: branchTexture(maxAniso), vertexColors: true, roughness: 0.9, metalness: 0,
+    alphaTest: 0.35, alphaToCoverage: true, side: THREE.DoubleSide, envMapIntensity: 0.7,
+  });
+  // Cards are seen from both sides; keep the same soft shading on the back instead of flipping it dark.
+  foliageMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
+      THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
+  };
+  const trunkGeo = new THREE.CylinderGeometry(0.05, 0.24, 9.6, 6).translate(0, 4.8, 0);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#3b2c21', roughness: 1 });
+
+  const kinds = [
+    { geo: firFoliageGeometry(16, 6, 11), chunks: createChunker(160), count: 0 }, // near the road: detailed
+    { geo: firFoliageGeometry(9, 5, 12), chunks: createChunker(260), count: 0 },  // far away: simpler
+  ];
+
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const c = new THREE.Color();
+  const n = {};
+  let total = 0;
+  const { N, px, pz } = track;
+  const span = 2 * (WORLD_RADIUS + 150);
+  for (let tries = 0; tries < 16000 && total < MAX; tries++) {
+    let x, z;
+    if (rnd() < 0.75) {
+      // most trees line the road, thinning out with distance, so the drive always has scenery
+      const i = Math.floor(rnd() * N), b = (i + 1) % N;
+      let fx = px[b] - px[i], fz = pz[b] - pz[i];
+      const L = Math.hypot(fx, fz);
+      fx /= L; fz /= L;
+      const off = (rnd() < 0.5 ? -1 : 1) * (ROAD_HALF + 5 + Math.pow(rnd(), 1.6) * 170);
+      x = px[i] - fz * off; z = pz[i] + fx * off;
+    } else {
+      x = (rnd() - 0.5) * span; z = (rnd() - 0.5) * span;
+    }
+    track.nearest(x, z, -1, n);
+    if (n.d < ROAD_HALF + 5 || colliders.blocked(x, z)) continue;
+    const h = track.heightFrom(n, x, z);
+    if (h < WATER_Y + 1.2 || h > 100) continue;
+    const kind = kinds[n.d < NEAR ? 0 : 1];
+    const k = 0.75 + rnd() * 0.85;                    // 7.5 m to 16 m tall
+    p.set(x, h - 0.25, z);
+    q.setFromAxisAngle(up, rnd() * Math.PI * 2);
+    s.set(k * (0.85 + rnd() * 0.3), k, k * (0.85 + rnd() * 0.3));
+    m.compose(p, q, s);
+    // slight colour differences between trees: some bluer, some yellower, some darker
+    c.setHSL(0.24 + rnd() * 0.1, 0.25 + rnd() * 0.2, 0.62 + rnd() * 0.25, THREE.SRGBColorSpace);
+    kind.chunks.add(x, z, m, c);
+    kind.count++;
+    total++;
+    if (n.d < 40) colliders.addCircle(x, z, 0.3 * k); // trunks near the road are solid
+  }
+  const g = new THREE.Group();
+  for (const k of kinds) g.add(k.chunks.build([[k.geo, foliageMat, true], [trunkGeo, trunkMat, false]], { castShadow: true }));
+  g.userData.counts = kinds.map((k) => k.count);
+  return g;
+}
+
+function buildPosts(track, railSide) {
+  const { N, px, py, pz } = track;
+  const STEP = Math.round(14 / track.spacing); // a post every 14 m
+  const geo = new THREE.BoxGeometry(0.14, 0.9, 0.14);
+  geo.translate(0, 0.45, 0);
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: '#f2f2ee', roughness: 0.6 }), Math.ceil(N / STEP) * 2);
+  const m = new THREE.Matrix4();
+  let count = 0;
+  for (let i = 0; i < N; i += STEP) {
+    const b = (i + 1) % N;
+    let fx = px[b] - px[i], fz = pz[b] - pz[i];
+    const L = Math.hypot(fx, fz);
+    fx /= L; fz /= L;
+    for (const side of [-1, 1]) {
+      if (railSide[i] & (side < 0 ? 1 : 2)) continue; // the guardrail replaces the posts here
+      const off = side * (ROAD_HALF + 0.9);
+      m.makeTranslation(px[i] - fz * off, py[i], pz[i] + fx * off);
+      mesh.setMatrixAt(count++, m);
+    }
+  }
+  mesh.count = count;
+  mesh.castShadow = true;
+  return mesh;
+}
+
+export async function buildWorld(scene, track, renderer) {
+  const assets = await loadAssets(renderer);
+  scene.background = assets.sky;
+  scene.environment = assets.envMap;   // the sky lights everything softly
+  scene.environmentIntensity = 0.6;
+  scene.fog = new THREE.Fog(assets.horizon, 200, 1500);
+
+  const sun = new THREE.DirectionalLight('#fff0dc', 3.6);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  const sc = sun.shadow.camera;
+  sc.left = -55; sc.right = 55; sc.top = 55; sc.bottom = -55; sc.near = 1; sc.far = 320;
+  sun.shadow.bias = -0.0006;
+  sun.shadow.normalBias = 0.05;
+  scene.add(sun, sun.target);
+  const sunOffset = assets.sunDir.clone().multiplyScalar(150); // sunlight comes from where the sun is in the sky photo
+  // rotation between world space and the sun's own view, for snapping the shadow area (see follow)
+  const fromLight = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(sunOffset, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)));
+  const toLight = fromLight.clone().invert();
+  const snap = new THREE.Vector3();
+
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  scene.add(buildTerrain(track, assets));
+  scene.add(buildRoad(track, assets, maxAniso));
+  scene.add(buildStartLine(track));
+  // Order matters: the village marks out no-build zones that trees, rocks and grass respect.
+  let road = null;
+  scene.traverse((o) => { if (o.material?.name === 'asphalt') road = o.material; });
+  const colliders = createColliders();
+  const info = roadInfo(track);
+  const villages = buildVillages(track, info, colliders);
+  const grass = buildGrass(track, colliders);
+  scene.add(villages, grass);
+  scene.add(buildTrees(track, maxAniso, colliders));
+  scene.add(buildRocks(track, colliders, assets.rock));
+  scene.add(buildRails(track, info, colliders, assets.envMap));
+  scene.add(buildSigns(track, info));
+  scene.add(buildGantry(track, info, colliders));
+  scene.add(buildPosts(track, colliders.railSide));
+
+  const water = new THREE.Mesh(
+    new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: '#27505a', roughness: 0.06, metalness: 0.55 }),
+  );
+  water.position.y = WATER_Y;
+  scene.add(water);
+
+  return {
+    envMap: assets.envMap,
+    sunDir: assets.sunDir,
+    colliders, info, grass, sun, villages: villages.userData.centres,
+    // evening: dim blue light, dark sky, lit windows
+    // time: 0 day, 1 evening, 2 night. weather: 0 clear, 1 rain, 2 fog.
+    setLook(time, weather) {
+      const dim = weather === 1 ? 0.45 : weather === 2 ? 0.7 : 1;       // cloud cover
+      scene.backgroundIntensity = [1, 0.06, 0.025][time] * dim;
+      scene.environmentIntensity = [0.6, 0.09, 0.05][time] * (weather ? 0.85 : 1);
+      sun.intensity = [3.6, 0.3, 0.13][time] * (weather === 1 ? 0.25 : weather === 2 ? 0.4 : 1);
+      sun.color.set(time ? '#9db6ee' : weather ? '#e4e8ee' : '#fff0dc');
+      scene.fog.color.copy(assets.horizon).multiplyScalar([1, 0.06, 0.025][time] * dim);
+      scene.fog.near = weather === 2 ? 12 : weather === 1 ? 60 : 200;
+      scene.fog.far = weather === 2 ? 190 : weather === 1 ? 650 : 1500;
+      for (const m of villages.userData.wallMats) m.emissiveIntensity = time ? 2.2 : 0;
+      // a wet road is darker and shiny
+      if (road) { road.roughness = weather === 1 ? 0.42 : 1; road.color.set(weather === 1 ? '#8c8f94' : '#e0e0e0'); }
+    },
+    // keep the shadow area centred on the car
+    follow(p) {
+      for (const ch of grass.children) { // grass is only drawn near the car
+        const b = ch.boundingSphere;
+        ch.visible = Math.hypot(b.center.x - p.x, b.center.z - p.z) < 230 + b.radius;
+      }
+      // Move the shadow area in whole shadow-map pixels only, otherwise every shadow edge
+      // shimmers while the car is moving.
+      const texel = (sc.right - sc.left) / sun.shadow.mapSize.x;
+      snap.copy(p).applyQuaternion(toLight);
+      snap.x = Math.round(snap.x / texel) * texel; snap.y = Math.round(snap.y / texel) * texel;
+      snap.applyQuaternion(fromLight);
+      sun.target.position.copy(snap);
+      sun.position.copy(snap).add(sunOffset);
+    },
+  };
+}
