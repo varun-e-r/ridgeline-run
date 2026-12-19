@@ -641,7 +641,7 @@ const replay = (() => {
     record() {
       if (skip++ % 2) return;
       const s = car.state, f = [s.x, s.y, s.z, s.yaw, s.pitch, s.roll];
-      for (const r of race.rivals) f.push(r.x, r.y, r.z, r.mesh.rotation.y);
+      for (const r of race.rivals) f.push(r.x, r.y, r.z, r.yaw);
       frames.push(f);
     },
     get seconds() { return frames.length / 30; },
@@ -761,6 +761,7 @@ function frame(now) {
     acc += dt;
     while (acc >= STEP) { tick(STEP, inp); acc -= STEP; }
     car.present(acc / STEP);
+    race.present(acc / STEP); traffic.present(acc / STEP);
     audio.update({ rpm: car.state.rpm, throttle: inp.throttle, speed: car.state.speed, slip: car.state.slip, offRoad: car.state.offRoad, rain: look.weather === 1 });
   }
   ghostDelta = ghost.update();
@@ -792,5 +793,5 @@ window.__game = {
     for (let k = 0; k < n; k++) tick(STEP, i);
     return { ...car.state };
   },
-  render() { car.present(1); updateCamera(1); world.follow(car.mesh.position); updateHud(); renderer.render(scene, camera); },
+  render() { car.present(1); race.present(1); traffic.present(1); updateCamera(1); world.follow(car.mesh.position); updateHud(); renderer.render(scene, camera); },
 };

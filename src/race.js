@@ -42,12 +42,31 @@ export function touchCars(car, r) {
     return hit;
   }
 
+// The cars are moved 60 times a second, but the screen may draw more or less often than that.
+// Each car remembers where it was one step ago and is drawn part-way between the two, the same
+// way your own car is, so it does not shake against the camera.
+export function setPose(o, x, y, z, pitch, yaw, snap) {
+  if (!o.pose) { o.pose = new Float64Array(5); o.prev = new Float64Array(5); snap = true; }
+  const t = o.prev; o.prev = o.pose; o.pose = t;
+  t[0] = x; t[1] = y; t[2] = z; t[3] = pitch; t[4] = yaw;
+  if (snap) o.prev.set(t);
+}
+export function presentPose(o, a) {
+  const p = o.prev, q = o.pose;
+  if (!q) return;
+  o.mesh.position.set(p[0] + (q[0] - p[0]) * a, p[1] + (q[1] - p[1]) * a, p[2] + (q[2] - p[2]) * a);
+  let d = q[4] - p[4];
+  d -= Math.round(d / (Math.PI * 2)) * Math.PI * 2;
+  o.mesh.rotation.set(p[3] + (q[3] - p[3]) * a, p[4] + d * a, 0);
+}
+
 export function createRace(scene, track, info, envMap) {
   const { N, px, py, pz } = track;
   const ds = track.spacing;
   const rivals = [];
   let state = 'off';                      // off | countdown | racing | finished
   let clock = 0, count = 0, laps = 1, lit = false, envLevel = 1, gripK = 1;
+  const meCar = { prog: 0, lat: 0, v: 0 };  // your car, as the rivals see it
   const me = { lap: -1, lastIdx: 0, prog: 0, time: 0, done: false };
   let results = null;
 
@@ -76,16 +95,18 @@ export function createRace(scene, track, info, envMap) {
     rivals.length = 0;
   }
 
-  function pose(r) {
+  const slope = (i) => (py[(i + 1) % N] - py[(i - 1 + N) % N]) / (2 * ds);
+  function pose(r, snap) {
     const a = Math.floor(r.u) % N, b = (a + 1) % N, t = r.u - Math.floor(r.u);
     const fx = info.fx[a] + (info.fx[b] - info.fx[a]) * t, fz = info.fz[a] + (info.fz[b] - info.fz[a]) * t;
     r.fx = fx; r.fz = fz;
     r.x = px[a] + (px[b] - px[a]) * t - fz * r.lat;
     r.z = pz[a] + (pz[b] - pz[a]) * t + fx * r.lat;
     r.y = py[a] + (py[b] - py[a]) * t;
-    r.mesh.position.set(r.x, r.y + ROAD_LIFT, r.z);
     const drift = Math.atan2(r.latRate, Math.max(4, r.v));       // nose points where the car is heading
-    r.mesh.rotation.set(-Math.atan2(py[b] - py[a], ds), Math.atan2(fx, fz) - drift, 0);
+    r.yaw = Math.atan2(fx, fz) - drift;
+    setPose(r, r.x, r.y + ROAD_LIFT, r.z, -Math.atan(slope(a) + (slope(b) - slope(a)) * t), r.yaw, snap);
+    if (snap) presentPose(r, 1);
   }
 
   // level: 0 easy, 1 normal, 2 hard. playerCar: which car you drive (rivals take the others).
@@ -105,12 +126,13 @@ export function createRace(scene, track, info, envMap) {
         name: d.name, car: spec.name, d, mesh, built,
         profile: speedProfile(H.grip * k * d.skill * gripK, H.vmax * (0.9 + 0.08 * d.skill)),
         engine: H.engine * (0.9 + 0.1 * d.skill), vmax: H.vmax,
-        u: N - GRID[i][0], lat: GRID[i][1], latRate: 0, v: 0, lap: -1, prog: -GRID[i][0], time: 0, done: false, wheelR: spec.wheelR,
+        u: N - GRID[i][0], lat: GRID[i][1], latRate: 0, passing: null, passSide: 1, v: 0, lap: -1, prog: -GRID[i][0], time: 0, done: false, wheelR: spec.wheelR,
       };
       rivals.push(r);
-      pose(r);
+      pose(r, true);
     });
     setLights(lit, envLevel);
+    meCar.prog = -GRID[3][0]; meCar.lat = GRID[3][1]; meCar.v = 0;
     me.lap = -1; me.done = false; me.time = 0; me.prog = -GRID[3][0];
     state = 'countdown'; clock = 0; count = 3; results = null;
     return { index: N - GRID[3][0], side: GRID[3][1] };   // where your car starts
@@ -137,7 +159,6 @@ export function createRace(scene, track, info, envMap) {
       if (left !== count) { count = left; out.beep = left > 0 ? 440 : 880; }
       if (left <= 0) { state = 'racing'; clock = 0; me.lastIdx = s.idx; } else if (clock < dt * 1.5) out.beep = 440;
       out.locked = state === 'countdown';
-      for (const r of rivals) pose(r);
       return out;
     }
     clock += dt;
@@ -150,7 +171,8 @@ export function createRace(scene, track, info, envMap) {
     if (!me.done) me.time = clock;
     if (!me.done && me.lap >= laps) { me.done = true; out.finished = true; state = 'finished'; finish(); }
 
-    const everyone = [{ prog: me.prog, lat: s.lat, v: Math.abs(s.speed) }, ...rivals];
+    meCar.prog = me.prog; meCar.lat = s.lat; meCar.v = Math.abs(s.speed);
+    const everyone = [meCar, ...rivals];
     for (const r of rivals) {
       // a little help for whoever is far behind, so the race stays close
       const gapToMe = (r.prog - me.prog) * ds;
@@ -158,18 +180,25 @@ export function createRace(scene, track, info, envMap) {
       let target = r.profile[Math.floor(r.u) % N] * band;
       if (r.done) target = Math.min(target, 20);               // cruise after the flag
       let want = r.d.home;
+      // once it has pulled out to pass a car it stays out until it is clear, instead of weaving
+      if (r.passing) {
+        const gap = (r.passing.prog - r.prog) * ds;
+        if (gap < -7 || gap > 22) r.passing = null;
+      }
       for (const o of everyone) {
         if (o === r) continue;
         const gap = (o.prog - r.prog) * ds;                    // metres the other car is ahead
         if (gap <= 0 || gap > 16) continue;
         if (Math.abs(o.lat - r.lat) < 2.2) {
-          want = o.lat > 0 ? o.lat - 2.5 : o.lat + 2.5;         // pull out to pass on the emptier side
+          if (!r.passing) { r.passing = o; r.passSide = o.lat > 0 ? -1 : 1; } // pass on the emptier side
           if (gap < 7) target = Math.min(target, o.v * 0.98);   // no room yet: sit behind
         }
       }
+      if (r.passing) want = r.passing.lat + r.passSide * 2.5;
       want = Math.max(-3.1, Math.min(3.1, want));
       r.v += Math.max(-BRAKE * dt, Math.min(r.engine * Math.max(0.05, 1 - r.v / r.vmax) * dt, target - r.v));
-      r.latRate = Math.max(-1.7, Math.min(1.7, (want - r.lat) * 1.5));
+      const rate = Math.max(-1.7, Math.min(1.7, (want - r.lat) * 1.5));
+      r.latRate += Math.max(-3 * dt, Math.min(3 * dt, rate - r.latRate));   // steer gently, no snatching
       r.lat += r.latRate * dt;
       r.u += (r.v * dt) / ds;
       if (r.u >= N) { r.u -= N; r.lap++; }
@@ -198,7 +227,8 @@ export function createRace(scene, track, info, envMap) {
 
   return {
     start, stop, update, standings, setLights, setGrip,
-    repose() { for (const r of rivals) pose(r); },
+    repose() { for (const r of rivals) pose(r, true); },
+    present(a) { for (const r of rivals) presentPose(r, a); },
     get state() { return state; },
     get active() { return state !== 'off'; },
     get count() { return state === 'countdown' ? count : 0; },

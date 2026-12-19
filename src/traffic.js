@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { buildFromTemplate } from './carModel.js';
 import { loadTraffic } from './carAssets.js';
 import { ROAD_LIFT } from './car.js';
-import { touchCars } from './race.js';
+import { touchCars, setPose, presentPose } from './race.js';
 
 const LANE = 2.25; // metres right of the centre line, in the car's own direction of travel
 
@@ -13,7 +13,8 @@ export function createTraffic(scene, track, info, envMap) {
   const cars = [];
   let on = false, lit = false, envLevel = 1;
 
-  function pose(c) {
+  const slope = (i) => (py[(i + 1) % N] - py[(i - 1 + N) % N]) / (2 * ds);
+  function pose(c, snap) {
     const u = ((c.u % N) + N) % N;
     const a = Math.floor(u) % N, b = (a + 1) % N, t = u - Math.floor(u);
     const fx = (info.fx[a] + (info.fx[b] - info.fx[a]) * t) * c.dir, fz = (info.fz[a] + (info.fz[b] - info.fz[a]) * t) * c.dir;
@@ -21,8 +22,8 @@ export function createTraffic(scene, track, info, envMap) {
     c.x = px[a] + (px[b] - px[a]) * t - fz * c.lat;
     c.z = pz[a] + (pz[b] - pz[a]) * t + fx * c.lat;
     c.y = py[a] + (py[b] - py[a]) * t;
-    c.mesh.position.set(c.x, c.y + ROAD_LIFT, c.z);
-    c.mesh.rotation.set(-Math.atan2(py[b] - py[a], ds) * c.dir, Math.atan2(fx, fz), 0);
+    setPose(c, c.x, c.y + ROAD_LIFT, c.z, -Math.atan(slope(a) + (slope(b) - slope(a)) * t) * c.dir, Math.atan2(fx, fz), snap);
+    if (snap) presentPose(c, 1);
   }
 
   async function start(count = 12, avoidIdx = 0) {
@@ -42,7 +43,7 @@ export function createTraffic(scene, track, info, envMap) {
       const c = { mesh, built, u, dir: i % 2 ? -1 : 1, lat: LANE, cruise: 13 + (i * 37 % 7), v: 0, wheelR: 0.33 };
       c.v = c.cruise;
       cars.push(c);
-      pose(c);
+      pose(c, true);
     }
     setLights(lit, envLevel);
   }
@@ -78,5 +79,5 @@ export function createTraffic(scene, track, info, envMap) {
     return impact;
   }
 
-  return { start, stop, update, setLights, get cars() { return cars; }, get active() { return on; } };
+  return { start, stop, update, setLights, present(a) { for (const c of cars) presentPose(c, a); }, get cars() { return cars; }, get active() { return on; } };
 }
