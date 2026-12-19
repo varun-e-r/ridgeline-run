@@ -327,6 +327,18 @@ export function buildFromTemplate(t, paint = 0) {
     tg.position.set(side * d.tail[0], d.tail[1], d.tail[2]);
     car.add(hg, tg); headGlow.push(hg); tailGlow.push(tg);
   }
+  // a car whose own lamps are hidden behind solid covers gets small lit lenses
+  const lensMats = [];
+  if (d.lens) {
+    const lm = new THREE.MeshStandardMaterial({ color: '#dfe6ee', emissive: '#eaf2ff', emissiveIntensity: 0.6, roughness: 0.2, metalness: 0.4 });
+    lensMats.push(lm);
+    const lg = new THREE.SphereGeometry(1, 16, 10);
+    for (const side of [-1, 1]) for (const [x, y, z, sx, sy, sz] of d.lens) {
+      const m = new THREE.Mesh(lg, lm);
+      m.position.set(side * x, y, z); m.scale.set(sx, sy, sz);
+      car.add(m);
+    }
+  }
   const beam = new THREE.SpotLight('#fff3dc', 0, 120, 0.5, 0.75, 1.5);
   beam.position.set(0, 0.62, dims.noseZ - 0.2);
   beam.target.position.set(0, -0.6, dims.noseZ + 26);
@@ -336,6 +348,7 @@ export function buildFromTemplate(t, paint = 0) {
       for (const m of t.envMats) m.envMapIntensity = env;
       for (const m of own) m.envMapIntensity = env;
       for (const m of t.headMats) m.emissiveIntensity = head ? 6 : 0.6;
+      for (const m of lensMats) m.emissiveIntensity = head ? 7 : 0.5;
       for (const m of t.tailMats) m.emissiveIntensity = brake ? 7 : head ? 1.8 : 0.5;
       beam.intensity = head ? power : 0;
       for (const g of headGlow) { g.scale.setScalar(head ? 0.95 : 0.22); g.material.opacity = head ? 0.9 : 0.35; }

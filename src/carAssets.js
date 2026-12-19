@@ -21,8 +21,8 @@ const DEFS = [
     wheels: ['car_wheel_FL', 'car_wheel_FR', 'car_wheel_BL', 'car_wheel_BR'],
     brakes: ['car_brake_FL', 'car_brake_FR', 'car_brake_BL', 'car_brake_BR'],
     skip: ['car_shadow', 'clearcoat'],
-    head: [0.72, 0.6, 1.95], tail: [0.78, 0.74, -2.22], bonnet: [0.75, 1.0],
-    seat: [0.36, 0.95, -0.15], repaint: '#1747c9', paintMats: ['car_body'], paintHue: 0.62,
+    head: [0.56, 0.55, 2.3], tail: [0.78, 0.74, -2.22], bonnet: [0.75, 1.0],
+    seat: [0.36, 0.95, -0.15], lens: [[0.5, 0.53, 2.275, 0.06, 0.028, 0.03], [0.63, 0.575, 2.19, 0.042, 0.024, 0.03]], repaint: '#1747c9', paintMats: ['car_body'], paintHue: 0.62,
   },
   {
     url: 'assets/cars/sport.glb', wheelbase: 2.6,
