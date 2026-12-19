@@ -6,7 +6,7 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { ROAD_HALF, WATER_Y, WORLD_RADIUS, smoothstep } from './track.js';
 import { makeRng, createChunker, createColliders, roadInfo, buildRails, buildSigns, buildGantry, buildVillages, buildRocks, buildGrass } from './scenery.js';
 
-const ASSETS = '/assets/';
+const ASSETS = 'assets/'; // relative, so the game also works from a sub-folder of a website
 
 // Loads the sky photo and all textures, and works out where the sun is in the photo
 // so the game's sunlight and shadows line up with the sky you see.
