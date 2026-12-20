@@ -92,7 +92,7 @@ export function createBattle(scene, track, info, game) {
     return 'shock';
   }
   function take(c, crate) {
-    crate.away = BACK_AFTER;
+    crate.away = BACK_AFTER; game.mark(() => { crate.away = BACK_AFTER; });
     if (c.you) { game.send([ACT.crate, crate.k]); game.fx('pick', 1); }
     if (c.b.item) return;
     c.b.item = draws(c);
@@ -112,7 +112,7 @@ export function createBattle(scene, track, info, game) {
     else if (kind === 'oil') {
       const f = c.you ? [Math.sin(car.state.yaw), Math.cos(car.state.yaw)] : [c.fx, c.fz], x = c.x - f[0] * 3.6, z = c.z - f[1] * 3.6, id = (c.you ? game.myN() * 10000 : 0) + (++oilN % 10000);
       pour(x, z, c, id); if (c.you) game.send([ACT.oil, Math.round(x * 100), Math.round(z * 100), id]);
-    } else if (kind === 'shield') { c.b.shield = SHIELD_LASTS; game.fx('shield', loud(c)); }
+    } else if (kind === 'shield') { c.b.shield = SHIELD_LASTS; game.mark(() => { c.b.shield = SHIELD_LASTS; }); game.fx('shield', loud(c)); }
     else if (kind === 'leech') {
       const t = ahead(c);
       if (!t) { if (c.you) game.note('Nobody close enough in front to steal from'); return false; }
@@ -123,7 +123,8 @@ export function createBattle(scene, track, info, game) {
     return true;
   }
   function shock(c) {
-    const r = rings[ringAt++ % MAX_RINGS]; r.t = 0; r.o.position.set(c.x, c.y + 0.35, c.z);
+    const { x, y, z } = c, ring = () => { const r = rings[ringAt++ % MAX_RINGS]; r.t = 0; r.o.position.set(x, y + 0.35, z); };
+    ring(); game.mark(ring);
     game.fx('shock', loud(c));
     if (loud(c) > 0.6) game.shake(0.6);
     for (const o of all()) if (o !== c && local(o) && free(o) && Math.hypot(o.x - c.x, o.z - c.z) < SHOCK_REACH) strike(o, 'shock', c);
@@ -131,6 +132,7 @@ export function createBattle(scene, track, info, game) {
   function pour(x, z, by, id) {
     if (oils.length >= MAX_OIL) oils.shift();
     oils.push({ x, z, y: track.groundHeight(x, z), by, id, t: OIL_LASTS, age: 0, u: 0, lat: 0, dodge: Math.random() });
+    const y = track.groundHeight(x, z); game.mark(() => { if (oils.length >= MAX_OIL) oils.shift(); oils.push({ x, z, y, id, t: OIL_LASTS, age: 0 }); });
     const o = oils[oils.length - 1], at = {}; track.nearestExact(x, z, at); o.u = at.i; o.lat = at.lat;
     game.fx('oil', loud(by));
   }
@@ -151,7 +153,7 @@ export function createBattle(scene, track, info, game) {
     if (!local(c) || !free(c) || race.state !== 'racing' || c.b.safe > 0) return false;
     const b = c.b;
     if (b.shield > 0) {
-      b.shield = 0; b.safe = 0.8; game.fx('block', loud(c));
+      b.shield = 0; game.mark(() => { b.shield = 0; }); b.safe = 0.8; game.fx('block', loud(c));
       if (c.you) game.note(`Your shield stopped ${by && !by.you ? `${by.name}` : 'it'}`); else if (by?.you) game.note(`${c.name}'s shield stopped you`);
       return false;
     }
@@ -224,7 +226,7 @@ export function createBattle(scene, track, info, game) {
       if (c.you && had !== b.shield > 0) game.changed();
       if (race.state !== 'racing' || !free(c) || !local(c)) continue;
       for (const k of crates) if (k.away <= 0 && Math.abs(k.x - c.x) < 2 && Math.abs(k.z - c.z) < 2 && Math.hypot(k.x - c.x, k.z - c.z) < 1.95) take(c, k);
-      for (const o of oils) if ((o.by !== c || o.age > 2.5) && Math.abs(o.x - c.x) < 2 && Math.hypot(o.x - c.x, o.z - c.z) < 1.75) { if (strike(c, 'oil', o.by, o)) o.t = Math.min(o.t, 0.6); }
+      for (const o of oils) if ((o.by !== c || o.age > 2.5) && Math.abs(o.x - c.x) < 2 && Math.hypot(o.x - c.x, o.z - c.z) < 1.75) { if (strike(c, 'oil', o.by, o)) { const id = o.id, gone = () => { for (const k of oils) if (k.id === id) k.t = Math.min(k.t, 0.6); }; gone(); game.mark(gone); } }
       if (!c.you) think(c, dt);
     }
     if (me.b.whirl > 0) {
@@ -263,6 +265,30 @@ export function createBattle(scene, track, info, game) {
     for (; n < MAX_SHIELDS; n++) shields[n].scale.setScalar(0.001);
   }
 
+  // ----- the replay: the crates, oil, rings and shields as they were, from the start of the race -----
+  let kept = null;
+  const quiet = () => { for (const r of rings) { r.t = 9; r.o.material.opacity = 0; } };
+  function replayStart() {
+    if (!on) return;
+    const list = [me, ...race.rivals].filter((c) => c.b);
+    kept = { oils, away: crates.map((c) => c.away), shields: list.map((c) => [c.b, c.b.shield]) };
+    oils = []; for (const c of crates) c.away = 0; for (const [b] of kept.shields) b.shield = 0; quiet();
+  }
+  function replayStep(dt) {
+    if (!kept) return;
+    clock += dt;
+    for (const c of crates) if (c.away > 0) c.away -= dt;
+    for (const o of oils) { o.t -= dt; o.age += dt; }
+    oils = oils.filter((o) => o.t > 0);
+    for (const [b] of kept.shields) b.shield = Math.max(0, b.shield - dt);
+    draw(dt);
+  }
+  function replayEnd() {
+    if (!kept) return;
+    oils = kept.oils; crates.forEach((c, i) => { c.away = kept.away[i]; }); for (const [b, v] of kept.shields) b.shield = v;
+    kept = null; quiet(); draw(0);
+  }
+
   // ----- online: something another player did. Their numbers are checked before they are used -----
   function act(n, a) {
     if (!on) return;
@@ -282,7 +308,7 @@ export function createBattle(scene, track, info, game) {
   const other2 = (t) => (t.you ? t : other(t));
 
   return {
-    start, stop, update, draw, input, act, use: () => use(),
+    start, stop, update, draw, input, act, replayStart, replayStep, replayEnd, use: () => use(),
     get on() { return on; }, get item() { return me.b.item; }, get shield() { return me.b.shield; }, get hits() { return me.hits; }, get taken() { return me.taken; },
     get flags() { return on && me.b.shield > 0 ? 4 : 0; },
     give(kind) { me.b.item = kind; game.changed(); },           // for tests only

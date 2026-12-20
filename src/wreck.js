@@ -129,6 +129,8 @@ export function createWreck(scene, track, world, sound) {
   const down = [];
   let anything = false;
   function knockOver(it, s, spd) {
+    if (it.down) return;
+    api.onKnock?.(it, { vx: s.vx, vz: s.vz, idx: s.idx }, spd);
     const base = new THREE.Matrix4(), list = [];
     for (const [mesh, k] of it.parts) { const m = new THREE.Matrix4(); mesh.getMatrixAt(k, m); list.push({ mesh, k, was: m }); }
     const q = new THREE.Quaternion(), p = new THREE.Vector3(it.x, it.y + it.half[1], it.z);
@@ -199,7 +201,8 @@ export function createWreck(scene, track, world, sound) {
     const k = bodies.indexOf(l.b); if (k >= 0) bodies.splice(k, 1);
   }
 
-  return {
+  const api = {
+    onKnock: null, knockOver,        // for the replay: what fell, and when
     spark, glass, dropPart, touch,
     // a hard knock on the guardrail brings down the sign standing just behind it
     jolt(x, z, ox, oz, s, impact) {
@@ -259,4 +262,5 @@ export function createWreck(scene, track, world, sound) {
       world.rails?.userData.straighten?.();
     },
   };
+  return api;
 }

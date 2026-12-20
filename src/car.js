@@ -509,6 +509,12 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     // where on the body: the point of the car's outline facing the obstacle
     const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
     const lz = -(nx * fx + nz * fz), lx = -(nx * fz - nz * fx);   // towards the obstacle, in the car's own axes (x = left)
+    api.onDent?.(lx, lz, impact);
+    dent(lx, lz, impact);
+  }
+  // lx, lz: where the knock came from, in the car's own axes. The replay calls this again at the same moment.
+  function dent(lx, lz, impact) {
+    if (!bodyG) return;
     const halfW = 0.95, mid = (api.noseZ + api.tailZ) / 2, halfL = (api.noseZ - api.tailZ) / 2;
     const k = Math.min(halfW / Math.max(1e-3, Math.abs(lx)), halfL / Math.max(1e-3, Math.abs(lz)));
     const px = lx * k, pz = mid + lz * k, py = 0.55;
@@ -599,7 +605,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
       p.hurt += hurt;
       if (p.hurt > 22 || hurt > 17) {
         p.state = 2;
-        const a = Math.sin(s.yaw), b = Math.cos(s.yaw), z = k === 'rear' ? -1 : 1;
+        const a = Math.sin(mesh.rotation.y), b = Math.cos(mesh.rotation.y), z = k === 'rear' ? -1 : 1;
         api.onBreak?.('part', p.g, p.half, { x: a * z, z: b * z });
         p.g.visible = false; if (p.beam) p.beam.visible = true;
       } else if (p.hurt > 8 && p.state === 0) {
@@ -617,8 +623,8 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     }
   }
   // hanging parts shake as the car moves; returns true while one drags along the road
-  function shakeParts() {
-    const t = performance.now() / 1000, v = Math.min(1, Math.abs(s.speed) / 30);
+  function shakeParts(speed = s.speed) {
+    const t = performance.now() / 1000, v = Math.min(1, Math.abs(speed) / 30);
     let drag = null;
     for (const k in parts) {
       const p = parts[k]; if (p.state !== 1) continue;
@@ -648,6 +654,11 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
       m.roughness = Math.min(1, c.roughness + api.dirt * 0.5 + api.damage * 0.2);
     }
   }
+  // the replay: the wear and the crooked stance as they were at that moment
+  function showHurt(damage, dirt) {
+    api.damage = damage; api.dirt = dirt; showWear();
+    if (bodyG) { bodyG.position.y = -damage * 0.025; bodyG.rotation.set(damage * 0.012, 0, -damage * 0.03); }
+  }
   function sync(dt, inp) {
     present(1);
     for (const p of pivots) p.rotation.y = -s.steer;
@@ -670,7 +681,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
   }
 
   const api = { whirl: 0,        // how far round a hit in a battle race has turned the car, for the eye only
-    waterAt: null, lineDry: 0, lineLat: null, lift: 0, get wheels() { return wheels; }, tyres: { temp: 45, wear: 0, flat: 0, kind: 0, rate: 1 }, fuel: 1, wetRoad: 0, freshTyres, puncture, tyreGrip, keepInRail, shakeParts, onBreak: null, get parts() { return parts; }, get windows() { return windows; }, people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+    waterAt: null, lineDry: 0, lineLat: null, lift: 0, get wheels() { return wheels; }, tyres: { temp: 45, wear: 0, flat: 0, kind: 0, rate: 1 }, fuel: 1, wetRoad: 0, freshTyres, puncture, tyreGrip, keepInRail, shakeParts, onBreak: null, onDent: null, dent, showHurt, get parts() { return parts; }, get windows() { return windows; }, people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;

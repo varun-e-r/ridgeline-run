@@ -74,11 +74,16 @@ const storm = createStorm(scene, (k) => world.setFlash(k), (d) => audio.shot(Mat
 const wreck = createWreck(scene, track, world, (name, vol, rate) => audio.shot(name, vol, rate));
 // what happens when something on your own car gives way
 car.onBreak = (what, a, half, away) => {
-  const s = car.state;
+  if (replay.quiet) return;
+  const s = replay.playing ? replay.state : car.state;
   if (what === 'part') { wreck.dropPart(a, half, s, away); audio.shot('crash_small', 0.7, 0.8); }
   else if (what === 'glass') { wreck.glass(a, { x: s.vx, z: s.vz }, 55, s.idx); audio.shot('glass', 0.8); }
   else audio.shot('crash_small', 0.5, 1.2);
 };
+// and so that the replay can show it at the right moment
+car.onDent = (lx, lz, hit) => replay.mark(() => { car.dent(lx, lz, hit); if (!replay.quiet) audio.impact(hit); });
+wreck.onKnock = (it, s, speed) => replay.mark(() => wreck.knockOver(it, s, speed));
+function bendRail(...a) { if (world.rails.userData.bend) { world.rails.userData.bend(...a); replay.mark(() => world.rails.userData.bend(...a)); } }
 let crowd = null, warmed = false;
 // People: the crowd, the marshals and the drivers appear as soon as their models have loaded.
 loadPeople().then((people) => {
@@ -131,7 +136,7 @@ function updatePit(dt) {
   PIT.t += dt;
   if (PIT.t > PIT.need) {
     PIT.done = true;
-    car.damage = 0; car.dirt = 0; car.nitro = 1; car.fuel = 1; car.freshTyres(70); car.repairBody();
+    car.damage = 0; car.dirt = 0; car.nitro = 1; car.fuel = 1; car.freshTyres(70); car.repairBody(); replay.mark(() => car.repairBody());
     audio.beep(880, 0.25);
     note('New tyres, full tank, repaired — go!');
   }
@@ -1032,7 +1037,7 @@ const online = createOnline({
 // ---------- battle races ----------
 const battle = createBattle(scene, track, world.info, {
   car, race, note, fx: (kind, loud) => audio.fx(kind, loud), emit: (...a) => effects.emit(...a), shake: (k) => { shake = Math.min(1.5, shake + k); },
-  send: (a) => { if (online.live) online.act(a); }, myN: () => (online.live ? online.net.n : 0), inside: () => cameraMode !== 0 && !menuOpen,
+  send: (a) => { if (online.live) online.act(a); }, myN: () => (online.live ? online.net.n : 0), inside: () => cameraMode !== 0 && !menuOpen && !replay.playing, mark: (f) => replay.mark(f),
   changed() {
     const k = battle?.item ?? null, p = POWERS[k], on = !!battle?.on, guard = battle?.shield > 0, box = el('power');
     document.body.classList.toggle('battle', on); if (!on) return;
@@ -1230,16 +1235,20 @@ function setMenu(open) {
 // ---------- replay: the race again, from outside cameras ----------
 const replay = (() => {
   let frames = [], skip = 0, t = 0, shot = -1, rate = 1;
+  let marks = [], next = 0, end = null;         // what broke, fell or was used, and at which snapshot
+  const TAIL = 7;                               // values after the cars: sound, wheels, damage, dirt
   const camAt = new THREE.Vector3();
   const api = {
-    playing: false,
-    clear() { frames = []; skip = 0; if (api.playing) { api.playing = false; document.body.classList.remove('replay'); } },
+    playing: false, quiet: false, state: { x: 0, y: 0, z: 0, vx: 0, vz: 0, yaw: 0, idx: 0 },
+    // run: shows it again. Called at the moment it happens in the race
+    mark(run) { if (!api.playing && !online?.live && (race.state === 'racing' || race.state === 'finished')) marks.push({ at: frames.length, run }); },
+    clear() { frames = []; marks = []; next = 0; skip = 0; if (api.playing) { api.playing = false; document.body.classList.remove('replay'); } },
     // called every physics step of a race; keeps 30 snapshots a second
     record() {
       if (skip++ % 2) return;
       const s = car.state, f = [s.x, s.y, s.z, s.yaw + car.whirl, s.pitch, s.roll];
       for (const r of race.rivals) f.push(r.x, r.y, r.z, r.yaw);
-      f.push(s.rpm, s.thr, s.steer, s.slip, s.boost ? 1 : 0);   // for the sound and the wheels
+      f.push(s.rpm, s.thr, s.steer, s.slip, s.boost ? 1 : 0, car.damage, car.dirt);   // for the sound and the wheels
       frames.push(f);
     },
     get seconds() { return frames.length / 30; },
@@ -1247,10 +1256,16 @@ const replay = (() => {
       if (frames.length < 60) return;
       showResults(false);
       api.playing = true; t = 0; shot = -1; rate = 1;
+      // everything is whole again, as it was on the grid
+      next = 0; end = [car.damage, car.dirt]; car.repairBody(); wreck.reset(); battle.replayStart();
       document.body.classList.add('replay');
       note(isTouch() ? 'Replay — tap to go back' : 'Replay — S for slow motion, Esc to go back');
     },
     stop() {
+      if (end) {                                // back to how things stood after the race
+        api.quiet = true; while (next < marks.length) marks[next++].run(); api.quiet = false;
+        car.showHurt(...end); end = null; battle.replayEnd();
+      }
       api.playing = false;
       document.body.classList.remove('replay');
       car.present(1); race.repose();
@@ -1268,13 +1283,17 @@ const replay = (() => {
       car.mesh.position.set(x, y + 0.045, z);
       car.mesh.rotation.set(-mix(4), yaw, -mix(5));
       // the wheels roll by the distance covered, and the engine is heard as it was
-      const e = a.length - 5, back = (b[0] - a[0]) * Math.sin(yaw) + (b[2] - a[2]) * Math.cos(yaw) < 0 ? -1 : 1;
-      const v = Math.hypot(b[0] - a[0], b[2] - a[2]) * 30 * back;
+      const e = a.length - TAIL, back = (b[0] - a[0]) * Math.sin(yaw) + (b[2] - a[2]) * Math.cos(yaw) < 0 ? -1 : 1;
+      const far = Math.hypot(b[0] - a[0], b[2] - a[2]) * 30, v = far > 130 ? 0 : far * back;      // further than any car can go: it was put back on the road
       car.spinWheels(v * dt * rate, mix(e + 2));
+      const now = api.state; now.x = x; now.y = y; now.z = z; now.yaw = yaw; now.vx = (b[0] - a[0]) * 30; now.vz = (b[2] - a[2]) * 30; now.idx = -1;
+      while (next < marks.length && marks[next].at <= i) marks[next++].run();
+      car.showHurt(a[e + 5], a[e + 6]); car.shakeParts(v);
+      wreck.update(dt * rate); battle.replayStep(dt * rate);
       audio.update({ rpm: mix(e) * (rate < 1 ? 0.6 : 1), throttle: mix(e + 1), speed: v, slip: mix(e + 3), offRoad: false, rain: look.weather === 1, voice: [1, 1.22, 1.1][car.index] ?? 1, car: car.index, boost: a[e + 4] > 0 });
       race.rivals.forEach((r, n) => {
         const o = 6 + n * 4;
-        if (a.length <= o + 5) return;
+        if (o >= a.length - TAIL) return;
         r.mesh.position.set(mix(o), mix(o + 1) + 0.045, mix(o + 2));
         r.mesh.rotation.y = turn(o + 3);
         const rv = Math.hypot(b[o] - a[o], b[o + 2] - a[o + 2]) * 30;
@@ -1338,7 +1357,7 @@ function tick(dt, inp) {
   for (const o of race.rivals) if (o.wide > 0 && o.wide < 1.6 && Math.abs(o.lat) > 2.9 && Math.random() < 0.5) effects.emit(o.x, o.y + 0.2, o.z, (Math.random() - 0.5) * 2, 1, (Math.random() - 0.5) * 2, 0.7, 1.3, 1, 0.3);
   if (r.crash) {                               // a rival has hit the side of the road
     const o = r.crash.r, rx = -o.fz * r.crash.side, rz = o.fx * r.crash.side, x = o.x + rx, z = o.z + rz, near = Math.max(0, 1 - Math.hypot(o.x - car.state.x, o.z - car.state.z) / 160);
-    if (world.rails.userData.bend) world.rails.userData.bend(x, z, rx, rz, r.crash.v * 0.5);
+    bendRail(x, z, rx, rz, r.crash.v * 0.5);
     wreck.spark(x, o.y + 0.5, z, o.fx * o.v, 1.5, o.fz * o.v, 26, 5);
     if (near > 0.03) audio.shot('crash_big', 0.8 * near);
     note(`${o.name} has crashed!`);
@@ -1383,7 +1402,7 @@ function tick(dt, inp) {
   if (s.impact > 1.5) { shake = Math.min(1.5, shake + s.impact * 0.12); audio.impact(s.impact); }
   if (s.rub) {
     const v = Math.hypot(s.vx, s.vz);
-    if (s.impact > 4) world.rails.userData.bend?.(s.x - s.rub[0] * 0.95, s.z - s.rub[1] * 0.95, -s.rub[0], -s.rub[1], s.impact);
+    if (s.impact > 4) bendRail(s.x - s.rub[0] * 0.95, s.z - s.rub[1] * 0.95, -s.rub[0], -s.rub[1], s.impact);
     if (s.impact > 7) wreck.jolt(s.x - s.rub[0] * 0.95, s.z - s.rub[1] * 0.95, -s.rub[0], -s.rub[1], s, s.impact);
     if (v > 6 && Math.random() < 0.65) sparkAt(s.rub, 2 + Math.round(v * 0.12 + s.impact * 3));
   }
