@@ -382,6 +382,42 @@ function buildTrees(track, maxAniso, colliders) {
   return g;
 }
 
+// Red and white kerbs on the inside of the tighter bends. Also marks where they are (track.kerb:
+// 1 = right edge, 2 = left edge) so the car can feel them.
+function buildKerbs(track, info) {
+  const { N, px, py, pz } = track;
+  const kerb = new Uint8Array(N);
+  const SPREAD = Math.round(9 / track.spacing);
+  for (let i = 0; i < N; i++) {
+    if (Math.abs(info.curv[i]) < 1 / 105) continue;
+    const bit = info.curv[i] > 0 ? 1 : 2; // bending right -> the inside is the right
+    for (let k = -SPREAD; k <= SPREAD; k++) kerb[(i + k + N) % N] |= bit;
+  }
+  for (let k = -20; k <= 20; k++) kerb[(k + N) % N] = 0; // none on the start straight
+  track.kerb = kerb;
+  const pos = [], col = [];
+  const RED = [0.72, 0.07, 0.06], WHITE = [0.9, 0.9, 0.87];
+  for (let i = 0; i < N; i++) {
+    const b = (i + 1) % N;
+    for (const side of [1, -1]) {
+      const bit = side > 0 ? 1 : 2;
+      if (!(kerb[i] & bit) || !(kerb[b] & bit)) continue;
+      const p = (j, w, lift) => { const o = side * (ROAD_HALF - 0.1 + w); return [px[j] - info.fz[j] * o, py[j] + lift, pz[j] + info.fx[j] * o]; };
+      const a0 = p(i, 0, 0.05), a1 = p(i, 0.85, 0.085), b0 = p(b, 0, 0.05), b1 = p(b, 0.85, 0.085);
+      pos.push(...a0, ...a1, ...b0, ...a1, ...b1, ...b0);
+      const c = i % 2 ? RED : WHITE;
+      for (let v = 0; v < 6; v++) col.push(...c);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }));
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
 function buildPosts(track, railSide) {
   const { N, px, py, pz } = track;
   const STEP = Math.round(14 / track.spacing); // a post every 14 m
@@ -397,6 +433,7 @@ function buildPosts(track, railSide) {
     fx /= L; fz /= L;
     for (const side of [-1, 1]) {
       if (railSide[i] & (side < 0 ? 1 : 2)) continue; // the guardrail replaces the posts here
+      if (track.kerb && track.kerb[i] & (side > 0 ? 1 : 2)) continue; // no post standing on a kerb
       const off = side * (ROAD_HALF + 0.9);
       m.makeTranslation(px[i] - fz * off, py[i], pz[i] + fx * off);
       mesh.setMatrixAt(count++, m);
@@ -445,6 +482,7 @@ export async function buildWorld(scene, track, renderer) {
   scene.add(buildRails(track, info, colliders, assets.envMap));
   scene.add(buildSigns(track, info));
   scene.add(buildGantry(track, info, colliders));
+  scene.add(buildKerbs(track, info));
   scene.add(buildPosts(track, colliders.railSide));
 
   const water = new THREE.Mesh(

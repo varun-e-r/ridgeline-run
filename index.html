@@ -90,7 +90,9 @@
     #menuBox h2 { margin-top: 12px; }
     #menuBox { max-height: 94vh; overflow-y: auto; box-sizing: border-box; }
     #menuKeys { margin-top: 14px; font-size: 12px; opacity: 0.7; line-height: 1.8; }
-  </style>
+    #touch .gear { display: none; }
+  body.manual #touch .gear { display: block; }
+</style>
 </head>
 <body>
   <div id="touch">
@@ -101,6 +103,8 @@
     <button data-k="Space" class="small" style="right:31px;bottom:112px" aria-label="Handbrake">HB</button>
     <button data-k="KeyC" data-tap="1" class="small" style="left:31px;bottom:112px" aria-label="Camera">Cam</button>
     <button data-k="KeyR" data-tap="1" class="small" style="left:92px;bottom:112px" aria-label="Reset">Rst</button>
+    <button data-k="KeyE" data-tap="1" class="small gear" style="right:92px;bottom:112px" aria-label="Gear up">+</button>
+    <button data-k="KeyQ" data-tap="1" class="small gear" style="right:153px;bottom:112px" aria-label="Gear down">−</button>
     <button data-k="Escape" class="small" style="left:50%;top:14px;margin-left:-25px" aria-label="Pause">II</button>
   </div>
   <canvas id="world" aria-label="Ridgeline Run driving prototype"></canvas>

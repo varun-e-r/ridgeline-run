@@ -1,32 +1,51 @@
 // The car's hand-written driving physics. The 3D model itself is built in carModel.js.
 import * as THREE from 'three';
 import { ROAD_HALF } from './track.js';
-import { buildCarModel, CARS } from './carModel.js';
+import { buildCarModel, splitBody, CARS } from './carModel.js';
 import { RAIL_OFFSET } from './scenery.js';
 
 // The tarmac is drawn a few centimetres above the ground the physics uses; lift the car to match.
 export const ROAD_LIFT = 0.045;
 
 const TRACK_W = 1.6;
-// Speed at which each gear runs out, as a share of the car's top speed.
-const GEAR_SHARE = [0, 0.24, 0.41, 0.59, 0.78, 1.04];
-
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+// ----- Engine and gearbox -----
+// Speed at which each of the six gears reaches the red line, as a share of the car's top speed.
+const GEAR_SHARE = [0, 0.26, 0.41, 0.57, 0.73, 0.89, 1.06];
+export const GEARS = 6, REDLINE = 7200, IDLE = 900;
+// How hard the engine pulls across its rev range (r = revs / red line): weak low down, best near 2/3.
+const torque = (r) => clamp(0.5 + 1.45 * r - 1.1 * r * r, 0, 1);
+const DRAG = 0.0011, ROLL = 0.25;
+// Works out a car's pull in every gear from its top speed, so the top gear just reaches that speed.
+export function powertrain(H) {
+  const tops = GEAR_SHARE.map((g) => g * H.vmax);
+  const c = ((DRAG * H.vmax * H.vmax + ROLL) * GEAR_SHARE[GEARS]) / (H.engine * torque(1 / GEAR_SHARE[GEARS]));
+  const thrust = (g, v) => (v >= tops[g] ? 0 : (H.engine * c / GEAR_SHARE[g]) * torque(Math.max(0.14, v / tops[g])));
+  // the best the car can do at this speed in any gear, limited by what the rear tyres can put down
+  const best = (v, grip = H.grip) => { let b = 0; for (let g = 1; g <= GEARS; g++) b = Math.max(b, thrust(g, v)); return Math.min(b, grip * 0.82); };
+  return { tops, thrust, best };
+}
+// Small ripples in the road surface, in metres before scaling.
+const rough = (x, z) => Math.sin(x * 1.9 + z * 0.7) + Math.sin(x * 0.53 - z * 2.1) + Math.sin((x + z) * 3.7) * 0.5;
 
 export function createCar(track, envMap, startIndex = 0, colliders = null) {
   const mesh = new THREE.Group(); // holder that moves; the visible model sits inside it
   mesh.rotation.order = 'YXZ';
-  let wheels = [], pivots = [], lights = null, model = null;
+  let wheels = [], pivots = [], lights = null, model = null, bodyG = null;
   let spec = CARS[0];
   let H = spec.handling;          // engine, vmax, grip, brake, lock, wheelbase
-  let gearTop = [];
+  let PT = powertrain(H);
+  let gear = 1, shiftT = 0;       // forward gear in use, and seconds left of the current gear change
+  // The body rides on springs above the wheels: lean in corners, dive under braking, squat under power.
+  const B = { roll: 0, pitch: 0, heave: 0, vr: 0, vp: 0, vh: 0 }, B0 = { roll: 0, pitch: 0, heave: 0 };
 
   // Swap to another car from the garage. Position and speed are kept.
   function setCar(index) {
     index = ((index % CARS.length) + CARS.length) % CARS.length;
     spec = CARS[index];
     H = spec.handling;
-    gearTop = GEAR_SHARE.map((g) => g * H.vmax);
+    PT = powertrain(H);
     if (model) {
       mesh.remove(model);
       model.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.isLight) o.dispose(); });
@@ -35,6 +54,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     model = built.car;
     model.rotation.set(0, 0, 0);
     wheels = built.wheels; pivots = built.pivots; lights = built.lights;
+    bodyG = splitBody(built);
     api.noseZ = built.noseZ; api.tailZ = built.tailZ;
     mesh.add(model);
     api.index = index;
@@ -43,11 +63,15 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     return spec;
   }
   const n = {};
-  const prev = {}, view = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 };
+  const prev = {}, view = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, bodyRoll: 0, bodyPitch: 0, bodyHeave: 0 };
   const s = {
     x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0,
     vx: 0, vz: 0, speed: 0, steer: 0, idx: 0,
     rpm: 900, gear: 1, offRoad: false, slip: 0,
+    thr: 0, brk: 0,   // pedal positions after the foot has moved (0..1)
+    spin: 0,          // rear wheels spinning under power (0..1)
+    kerb: 0,          // wheels on a kerb (0..1)
+    shifting: false, limiter: false, aLong: 0, aLat: 0,
     lat: 0,      // metres to the right of the road centre line
     impact: 0,   // how hard the car hit something this step (m/s), 0 if nothing
   };
@@ -61,6 +85,8 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     s.x = px[i] - Math.cos(s.yaw) * side; s.z = pz[i] + Math.sin(s.yaw) * side;
     s.vx = s.vz = 0; s.speed = 0; s.steer = 0; s.idx = i;
     s.pitch = s.roll = 0; s.lat = 0; s.impact = 0;
+    s.thr = s.brk = s.spin = s.kerb = 0; gear = 1; shiftT = 0; s.gear = 1; s.rpm = IDLE;
+    B.roll = B.pitch = B.heave = B.vr = B.vp = B.vh = 0; Object.assign(B0, B);
     s.y = track.groundHeight(s.x, s.z);
     Object.assign(prev, s);
     sync(0);
@@ -72,59 +98,110 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     placeOnRoad(n.i);
   }
 
-  // One physics step. inp = { throttle 0..1, brake 0..1, steer -1..1 (right is +), handbrake bool }
+  // One physics step.
+  // inp = { throttle 0..1, brake 0..1, steer -1..1 (right is +), handbrake, shiftUp, shiftDown, hold }
   function step(dt, inp) {
     prev.x = s.x; prev.y = s.y; prev.z = s.z; prev.yaw = s.yaw; prev.pitch = s.pitch; prev.roll = s.roll;
+    B0.roll = B.roll; B0.pitch = B.pitch; B0.heave = B.heave;
     const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw); // forward
     const rx = -fz, rz = fx;                          // right
     let vf = s.vx * fx + s.vz * fz;                   // forward speed
     let vl = s.vx * rx + s.vz * rz;                   // sideways speed
+    const vf0 = vf;
 
     track.nearest(s.x, s.z, s.idx, n);
     if (n.d > 40) track.nearestExact(s.x, s.z, n);
     s.idx = n.i;
-    const off = Math.abs(n.lat) > ROAD_HALF + 0.4;
+    const kerbs = track.kerb ? track.kerb[n.i] : 0;   // 1: kerb on the right edge, 2: on the left
+    const onKerbSide = (kerbs & 1 && n.lat > 0) || (kerbs & 2 && n.lat < 0);
+    const off = Math.abs(n.lat) > ROAD_HALF + 0.4 + (onKerbSide ? 0.5 : 0);
     s.offRoad = off;
 
-    // Steering: less lock at speed, and the wheel turns smoothly rather than instantly.
-    // The lock is also capped by what the tyres can hold, so tapping a key at speed
-    // gives a firm turn rather than an instant slide.
+    // Pedals: a foot moves fast, but not instantly.
+    s.thr += clamp(inp.throttle - s.thr, -8 * dt, 6 * dt);
+    s.brk += clamp(inp.brake - s.brk, -10 * dt, 8 * dt);
     const hurt = api.damage, grip = H.grip * api.mods.grip;
-    const gripSteer = Math.atan((H.wheelbase * grip * 1.15) / Math.max(1, vf * vf));
+    const sp = Math.abs(vf);
+    const reversing = vf < -0.5 || (vf <= 0.5 && s.brk > 0 && s.thr < 0.05);
+
+    // Gearbox. Automatic changes up near the red line and down when the revs fall; manual waits for you.
+    if (shiftT > 0) shiftT -= dt;
+    else if (!reversing && !inp.hold) {
+      let to = gear;
+      if (api.manual) {
+        if (inp.shiftUp && gear < GEARS) to = gear + 1;
+        if (inp.shiftDown && gear > 1 && sp < PT.tops[gear - 1] * 1.02) to = gear - 1;
+      } else {
+        const r = sp / PT.tops[gear];
+        if (gear < GEARS && r > 0.62 + 0.33 * s.thr) to = gear + 1;
+        else if (gear > 1 && sp / PT.tops[gear - 1] < 0.45 + 0.3 * s.thr) to = gear - 1;
+      }
+      if (to !== gear) { shiftT = to > gear ? 0.16 : 0.1; gear = to; }
+    }
+    if (reversing || sp < 0.3 && !api.manual) { if (!api.manual || reversing) gear = 1; }
+    const rev = sp / PT.tops[gear];                   // 1 = red line in this gear
+
+    // Steering: less lock at speed, and the wheel turns smoothly rather than instantly.
+    // The lock is also capped by what the front tyres can hold. Hard braking and hard power
+    // both take some of that away, so the car runs wide if you ask for everything at once.
+    const frontShare = 1 - 0.1 * s.spin - 0.08 * s.brk * s.brk;
+    const gripSteer = Math.atan((H.wheelbase * grip * frontShare * 1.15) / Math.max(1, vf * vf));
     const maxSteer = Math.min(H.lock / (1 + Math.abs(vf) / 14), gripSteer);
     // a badly damaged car pulls to one side
     const pull = hurt > 0.5 ? (hurt - 0.5) * 0.25 * Math.min(1, Math.abs(vf) / 15) : 0;
     s.steer += ((inp.steer + pull) * maxSteer - s.steer) * (1 - Math.exp(-10 * dt));
 
     // Forward forces.
-    let a = 0;
-    // damage costs power and top speed
-    if (inp.throttle > 0) a += inp.throttle * H.engine * api.mods.power * (1 - 0.4 * hurt) * (1 - Math.max(0, vf) / (H.vmax * (1 - 0.3 * hurt)));
-    if (inp.brake > 0) {
-      if (vf > 0.5) a -= inp.brake * H.brake;                              // braking
-      else a -= inp.brake * 5 * (1 - Math.min(1, -vf / 9));           // reversing
+    let a = 0, drive = 0, spin = 0;
+    const traction = grip * 0.82 * (off ? 0.55 : 1);  // the most the rear tyres can put down
+    s.limiter = false;
+    if (s.thr > 0 && !inp.hold) {
+      if (vf < -0.5) a += s.thr * 6;                  // rolling backwards: the throttle stops the car first
+      else if (shiftT <= 0) {
+        if (rev >= 1) s.limiter = true;               // on the rev limiter: no more pull in this gear
+        else {
+          let d = s.thr * PT.thrust(gear, sp) * api.mods.power * (1 - 0.4 * hurt); // damage costs power
+          if (d > traction) { spin = Math.min(1, ((d - traction) / traction) * 1.5); d = traction * (1 - 0.1 * spin); }
+          drive = d;
+        }
+      }
     }
-    a -= 0.0011 * vf * Math.abs(vf);                                  // air drag
-    if (Math.abs(vf) > 0.2) a -= 0.25 * Math.sign(vf);                // rolling resistance
+    a += drive;
+    s.spin += (spin - s.spin) * (1 - Math.exp(-14 * dt));
+    if (s.brk > 0) {
+      if (vf > 0.5) a -= s.brk * H.brake;                             // braking
+      else if (s.thr < 0.05) a -= s.brk * 5 * (1 - Math.min(1, -vf / 9)); // reversing
+    }
+    if (s.thr < 0.05 && vf > 1) a -= (0.4 + 1.2 * Math.min(1, rev)) * Math.min(2, GEAR_SHARE[3] / GEAR_SHARE[gear]); // engine braking
+    a -= DRAG * vf * Math.abs(vf);                                    // air drag
+    if (Math.abs(vf) > 0.2) a -= ROLL * Math.sign(vf);                // rolling resistance
     if (off) a -= vf * 0.9;                                           // grass slows you down
     a -= 9.81 * Math.sin(s.pitch);                                    // hills
-    if (inp.handbrake) a -= Math.sign(vf) * Math.min(Math.abs(vf) / dt, 7);
+    if (inp.handbrake || inp.hold) a -= Math.sign(vf) * Math.min(Math.abs(vf) / dt, 7);
     vf += a * dt;
     // Hill hold: with no pedals pressed, a nearly stopped car stays put instead of rolling away.
-    if (inp.throttle === 0 && inp.brake === 0 && Math.abs(vf) < 0.5) vf = 0;
+    if ((inp.throttle === 0 && inp.brake === 0 && Math.abs(vf) < 0.5) || inp.hold) vf = 0;
 
-    // Tyre grip pulls sideways motion back to zero, but only up to a limit.
-    // Go into a corner too fast and the car slides wide.
-    const gripLimit = (inp.handbrake ? 5 : grip) * (off ? 0.55 : 1);
+    // Tyre grip pulls sideways motion back to zero, but only up to a limit, and a tyre that is
+    // already braking or driving hard has less left for cornering. Once the car is sliding the
+    // grip fades a little more, so a slide builds and recovers gradually.
+    const use = Math.max(vf > 0.5 ? s.brk * 0.9 : 0, traction > 0 ? Math.min(1, drive / traction) : 0);
+    const sliding = Math.min(1, Math.abs(vl) / 7);
+    const share = Math.sqrt(1 - 0.3 * use * use) * (1 - 0.3 * s.spin) * (1 - 0.18 * sliding);
+    const gripLimit = (inp.handbrake ? 5 : grip * share) * (off ? 0.55 : 1);
     const want = -vl * (1 - Math.exp(-(inp.handbrake ? 3 : 12) * dt));
     const dvl = clamp(want, -gripLimit * dt, gripLimit * dt);
-    s.slip = Math.abs(want) > gripLimit * dt ? Math.min(1, Math.abs(vl) / 6) : 0;
+    const lateral = Math.abs(want) > gripLimit * dt ? Math.min(1, Math.abs(vl) / 6) : 0;
+    s.slip = Math.max(lateral, sp < 30 ? s.spin * 0.8 : 0);
     vl += dvl;
 
     s.vx = fx * vf + rx * vl;
     s.vz = fz * vf + rz * vl;
     // Positive steer = right = yaw decreasing (see the forward vector above).
-    s.yaw -= (vf / H.wheelbase) * Math.tan(s.steer) * dt;
+    const yawRate = (vf / H.wheelbase) * Math.tan(s.steer);
+    s.yaw -= yawRate * dt;
+    // Too much power in a corner swings the tail out further.
+    if (s.spin > 0.1 && Math.abs(vl) > 0.8) s.yaw += clamp(vl, -5, 5) * 0.06 * s.spin * dt;
     s.x += s.vx * dt;
     s.z += s.vz * dt;
     collide(n.lat);
@@ -143,13 +220,43 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     s.pitch += (pitch - s.pitch) * k;
     s.roll += (roll - s.roll) * k;
 
-    // Fake gearbox for the HUD and the engine note.
-    const sp = Math.abs(vf);
-    let gear = 1;
-    while (gear < 5 && sp > gearTop[gear]) gear++;
-    const lo = gearTop[gear - 1] * 0.55;
-    s.gear = vf < -0.5 ? -1 : gear;
-    s.rpm = 900 + 6100 * clamp((sp - lo) / (gearTop[gear] - lo), 0, 1);
+    // Suspension. The forces on the car and the bumps under each wheel push the body about.
+    s.aLong = clamp((vf - vf0) / dt, -25, 25);
+    s.aLat = clamp(vf * yawRate, -grip * 1.1, grip * 1.1);            // + = turning right
+    const amp = off ? 0.03 : 0.0035;
+    let hF = 0, hR = 0, hRight = 0, hLeft = 0, onKerb = 0;
+    const along = s.x * n.fx + s.z * n.fz;                            // distance along the road, for the kerb ridges
+    for (let w = 0; w < 4; w++) {
+      const e = w < 2 ? hw : -hw, sd = w % 2 ? ht : -ht;
+      let h = rough(s.x + fx * e + rx * sd, s.z + fz * e + rz * sd) * amp;
+      const wl = n.lat + sd;
+      if (((kerbs & 1 && wl > 0) || (kerbs & 2 && wl < 0)) && Math.abs(wl) > ROAD_HALF - 0.15 && Math.abs(wl) < ROAD_HALF + 0.85 && sp > 1) {
+        h += Math.sin((along + e) * 7) > 0 ? 0.03 : 0.008;            // ridged kerb
+        onKerb++;
+      }
+      if (w < 2) hF += h / 2; else hR += h / 2;
+      if (w % 2) hRight += h / 2; else hLeft += h / 2;
+    }
+    s.kerb += (Math.min(1, onKerb / 2) - s.kerb) * (1 - Math.exp(-20 * dt));
+    const still = Math.min(1, sp / 2);                                // a parked car sits level
+    const springTo = (key, vk, target, w, z) => { B[vk] += (w * w * (target - B[key]) - 2 * z * w * B[vk]) * dt; B[key] += B[vk] * dt; };
+    springTo('roll', 'vr', s.aLat * 0.0034 + ((hRight - hLeft) / TRACK_W) * still, 13, 0.5);
+    springTo('pitch', 'vp', -s.aLong * 0.0021 - ((hF - hR) / H.wheelbase) * still, 12, 0.5);
+    springTo('heave', 'vh', ((hF + hR) / 2 - 0.003) * still, 16, 0.4);
+    B.roll = clamp(B.roll, -0.07, 0.07); B.pitch = clamp(B.pitch, -0.06, 0.06); B.heave = clamp(B.heave, -0.05, 0.06);
+
+    // Engine revs follow the road speed in the chosen gear; on the start line they follow your foot.
+    let rpm;
+    if (inp.hold) rpm = IDLE + s.thr * (REDLINE - IDLE - 500) * (0.94 + 0.06 * Math.sin(performance.now() * 0.05));
+    else {
+      rpm = Math.max(IDLE, REDLINE * Math.min(1.01, rev));
+      if (gear === 1 || reversing) rpm = Math.max(rpm, IDLE + s.thr * 2400);   // clutch slipping as the car pulls away
+      rpm = Math.min(REDLINE, rpm + s.spin * 1200);
+      if (s.limiter) rpm = REDLINE - 250 + 250 * Math.sin(performance.now() * 0.06);
+    }
+    s.rpm += (rpm - s.rpm) * (1 - Math.exp(-(inp.hold ? 9 : 16) * dt));
+    s.gear = inp.hold ? 0 : reversing ? -1 : gear;
+    s.shifting = shiftT > 0;
 
     sync(dt, inp);
   }
@@ -209,9 +316,10 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     view.x = mix(prev.x, s.x); view.y = mix(prev.y, s.y); view.z = mix(prev.z, s.z);
     view.yaw = prev.yaw + dy * k; view.pitch = mix(prev.pitch, s.pitch); view.roll = mix(prev.roll, s.roll);
     mesh.position.set(view.x, view.y + ROAD_LIFT, view.z);
-    // small body lean in corners, on top of the ground tilt
-    const lean = clamp(s.steer * s.speed * 0.012, -0.06, 0.06);
-    mesh.rotation.set(-view.pitch, view.yaw, -view.roll - lean); // body rolls to the outside of the corner
+    mesh.rotation.set(-view.pitch, view.yaw, -view.roll);
+    // the body moves on its springs; the wheels stay on the road
+    view.bodyRoll = mix(B0.roll, B.roll); view.bodyPitch = mix(B0.pitch, B.pitch); view.bodyHeave = mix(B0.heave, B.heave);
+    if (bodyG) { bodyG.position.y = view.bodyHeave; bodyG.rotation.set(view.bodyPitch, 0, -view.bodyRoll); }
   }
   function sync(dt, inp) {
     present(1);
@@ -224,7 +332,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     });
   }
 
-  const api = { paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+  const api = { manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;

@@ -48,7 +48,7 @@ resize();
 
 // ---------- input ----------
 const keys = new Set();
-const GAME_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
+const GAME_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft']);
 let cameraMode = 0; // 0 chase, 1 bonnet
 window.addEventListener('keydown', (e) => {
   if (GAME_KEYS.has(e.code)) e.preventDefault();
@@ -59,6 +59,9 @@ window.addEventListener('keydown', (e) => {
   if (resultsOpen) { if (e.code === 'Enter') startSession(); return; }
   if (menuOpen) { if (e.code === 'Enter') go(); return; }
   keys.add(e.code);
+  if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') shiftQueue = 1;
+  if (e.code === 'KeyQ' || e.code === 'ControlLeft') shiftQueue = -1;
+  if (e.code === 'KeyT') setGearbox(!car.manual);
   if (e.code === 'KeyR') { car.reset(); lap.running = false; note('Back on the road'); }
   if (e.code === 'KeyC') { cameraMode = (cameraMode + 1) % 3; note(['Chase camera', 'Bonnet camera', 'Driver\'s seat'][cameraMode]); }
   if (e.code === 'KeyL') { car.headlights = !car.headlights; note(car.headlights ? 'Headlights on' : 'Headlights off'); }
@@ -89,7 +92,16 @@ for (const b of document.querySelectorAll('#touch [data-k]')) {
   b.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 
-const input = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+const input = { throttle: 0, brake: 0, steer: 0, handbrake: false, shiftUp: false, shiftDown: false, hold: false };
+let shiftQueue = 0;   // a gear change asked for since the last physics step: +1 up, -1 down
+let padShift = 0;
+const GEARBOX_KEY = 'ridgeline-run.manual';
+function setGearbox(manual) {
+  car.manual = manual;
+  localStorage.setItem(GEARBOX_KEY, manual ? '1' : '0');
+  document.body.classList.toggle('manual', manual);
+  note(manual ? 'Manual gears: E up, Q down' : 'Automatic gears');
+}
 function readInput() {
   const k = (a, b) => (keys.has(a) || keys.has(b) ? 1 : 0);
   input.throttle = k('KeyW', 'ArrowUp');
@@ -104,6 +116,10 @@ function readInput() {
     input.throttle = Math.max(input.throttle, pad.buttons[7]?.value || 0);
     input.brake = Math.max(input.brake, pad.buttons[6]?.value || 0);
     input.handbrake = input.handbrake || !!pad.buttons[0]?.pressed;
+    // shoulder buttons change gear
+    const want = pad.buttons[5]?.pressed ? 1 : pad.buttons[4]?.pressed ? -1 : 0;
+    if (want && want !== padShift) shiftQueue = want;
+    padShift = want;
   }
   return input;
 }
@@ -272,7 +288,7 @@ const dial = el('dial').getContext('2d');
 function drawDial() {
   const s = car.state, g = dial, S = 380, c = S / 2, r = 160;
   const A0 = Math.PI * 0.75, SWEEP = Math.PI * 1.5, RED = 0.86;
-  const rev = Math.min(1, Math.max(0, (s.rpm - 900) / 6100));
+  const rev = Math.min(1, Math.max(0, (s.rpm - 900) / 6300));
   g.clearRect(0, 0, S, S);
   g.lineCap = 'butt';
   g.lineWidth = 14;
@@ -294,7 +310,7 @@ function drawDial() {
   g.fillText(car.spec.name, c, c - 92);
   g.font = '700 40px ui-sans-serif, system-ui, sans-serif';
   g.fillStyle = '#fff';
-  g.fillText(s.gear < 0 ? 'R' : Math.abs(s.speed) < 0.3 ? 'N' : String(s.gear), c, c + 118);
+  g.fillText(s.gear < 0 ? 'R' : s.gear === 0 ? 'N' : String(s.gear), c, c + 118);
 }
 
 let ghostDelta = null;
@@ -371,13 +387,13 @@ function updateCamera(dt) {
   } else if (cameraMode === 2 && car.spec.seat) {
     camYaw = s.yaw;
     const [sx, sy, sz] = car.spec.seat; // driver's eye point inside the cabin
-    camPos.set(s.x + fx * sz + fz * sx, s.y + sy, s.z + fz * sz - fx * sx);
-    camLook.set(camPos.x + fx * 20, camPos.y - 0.6 + Math.sin(s.pitch) * 20, camPos.z + fz * 20);
+    camPos.set(s.x + fx * sz + fz * sx, s.y + sy + s.bodyHeave, s.z + fz * sz - fx * sx);
+    camLook.set(camPos.x + fx * 20, camPos.y - 0.6 + Math.sin(s.pitch - s.bodyPitch) * 20, camPos.z + fz * 20);
   } else {
     camYaw = s.yaw;
     const cab = car.spec.cabin[0]; // sits on the bonnet just ahead of the windscreen
-    camPos.set(s.x + fx * (cab[0] + 0.3), s.y + cab[3] + 0.24, s.z + fz * (cab[0] + 0.3));
-    camLook.set(s.x + fx * 22, s.y + cab[3] - 0.1 + Math.sin(s.pitch) * 22, s.z + fz * 22);
+    camPos.set(s.x + fx * (cab[0] + 0.3), s.y + cab[3] + 0.24 + s.bodyHeave, s.z + fz * (cab[0] + 0.3));
+    camLook.set(s.x + fx * 22, s.y + cab[3] - 0.1 + Math.sin(s.pitch - s.bodyPitch) * 22, s.z + fz * 22);
   }
   camReady = true;
   const floor = track.groundHeight(camPos.x, camPos.z) + 0.9;
@@ -697,7 +713,6 @@ const STEP = 1 / 60;
 let last = performance.now();
 let acc = 0;
 let wrongWay = 0;
-const HOLD = { throttle: 0, brake: 1, steer: 0, handbrake: true };
 function knock(impact) {
   if (impact <= 1) return;
   shake = Math.min(1.5, shake + impact * 0.1);
@@ -705,7 +720,9 @@ function knock(impact) {
   if (impact > 3) car.damage = Math.min(1, car.damage + (impact - 3) * 0.01);
 }
 function tick(dt, inp) {
-  car.step(dt, race.count > 0 ? HOLD : inp); // held on the grid until the lights go out
+  inp.shiftUp = shiftQueue > 0; inp.shiftDown = shiftQueue < 0; shiftQueue = 0;
+  inp.hold = race.count > 0;                  // held on the grid until the lights go out; the engine still revs
+  car.step(dt, inp);
   const r = race.update(dt, car);
   if (r.beep) audio.beep(r.beep, r.beep > 500 ? 0.5 : 0.18);
   knock(r.impact);
@@ -774,6 +791,8 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 car.setPaint(Number(localStorage.getItem('ridgeline-run.paint')) || 0);
+car.manual = localStorage.getItem(GEARBOX_KEY) === '1';
+document.body.classList.toggle('manual', car.manual);
 ghost.load();
 setQuality([0, 1, 2].includes(quality) ? quality : 2);
 applyLook(time, weather);

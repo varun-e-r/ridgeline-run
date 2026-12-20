@@ -565,3 +565,16 @@ export function buildCarModel(envMap, spec = CARS[0], colour = 0) {
   car.rotation.order = 'YXZ';
   return { car, wheels, pivots, lights, noseZ: zF, tailZ: zR };
 }
+
+// Puts everything except the wheels into one group, so the body can lean and dip on its
+// springs while the wheels stay on the road. Returns that group.
+export function splitBody(built) {
+  const car = built.car, keep = new Set();
+  const mark = (w) => { let o = w; while (o && o.parent !== car) o = o.parent; if (o) keep.add(o); };
+  built.wheels.forEach(mark); built.pivots.forEach(mark);
+  const body = new THREE.Group();
+  for (const c of [...car.children]) if (!keep.has(c)) body.add(c);
+  car.add(body);
+  built.body = body;
+  return body;
+}

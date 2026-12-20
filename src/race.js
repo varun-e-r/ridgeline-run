@@ -2,7 +2,7 @@
 // positions, laps and the finishing order.
 import * as THREE from 'three';
 import { buildCarModel, CARS } from './carModel.js';
-import { ROAD_LIFT } from './car.js';
+import { ROAD_LIFT, powertrain } from './car.js';
 
 const DRIVERS = [
   { name: 'Marlow', skill: 1.0, home: -1.5 },
@@ -125,7 +125,7 @@ export function createRace(scene, track, info, envMap) {
       const r = {
         name: d.name, car: spec.name, d, mesh, built,
         profile: speedProfile(H.grip * k * d.skill * gripK, H.vmax * (0.9 + 0.08 * d.skill)),
-        engine: H.engine * (0.9 + 0.1 * d.skill), vmax: H.vmax,
+        pull: powertrain(H), power: 0.84 + 0.1 * d.skill, grip: H.grip * gripK, vmax: H.vmax,
         u: N - GRID[i][0], lat: GRID[i][1], latRate: 0, passing: null, passSide: 1, v: 0, lap: -1, prog: -GRID[i][0], time: 0, done: false, wheelR: spec.wheelR,
       };
       rivals.push(r);
@@ -196,7 +196,7 @@ export function createRace(scene, track, info, envMap) {
       }
       if (r.passing) want = r.passing.lat + r.passSide * 2.5;
       want = Math.max(-3.1, Math.min(3.1, want));
-      r.v += Math.max(-BRAKE * dt, Math.min(r.engine * Math.max(0.05, 1 - r.v / r.vmax) * dt, target - r.v));
+      r.v += Math.max(-BRAKE * dt, Math.min(Math.max(0.3, r.pull.best(r.v, r.grip) * r.power - 0.0011 * r.v * r.v) * dt, target - r.v));
       const rate = Math.max(-1.7, Math.min(1.7, (want - r.lat) * 1.5));
       r.latRate += Math.max(-3 * dt, Math.min(3 * dt, rate - r.latRate));   // steer gently, no snatching
       r.lat += r.latRate * dt;
