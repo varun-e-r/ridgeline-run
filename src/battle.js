@@ -86,6 +86,8 @@ export function createBattle(scene, track, info, game) {
   const free = (c) => !c.done && !c.out && !(c.ko > 0);
   const high = (c) => (c.you ? car.state.air : c.hop || 0);      // how far off the road: above most things that can hit it
   const local = (c) => c.you || !c.remote;          // this computer decides what happens to it
+  const teamOf = (c) => (c.you ? race.mine.team : c.team);
+  const mates = (a, b) => !!a && !!b && a !== b && teamOf(a) !== undefined && teamOf(a) === teamOf(b);     // red v blue: your own side cannot hurt you
 
   function start(lv = 1) {
     stop(); on = true; level = lv; group.visible = true; clock = 0; lives = race.rule === 'last' ? LIVES : 0;
@@ -121,7 +123,7 @@ export function createBattle(scene, track, info, game) {
   const loud = (c) => Math.max(0, 1 - Math.hypot(c.x - car.state.x, c.z - car.state.z) / 110);
   function ahead(c, reach = LEECH_REACH) {
     let best = null, gap = reach;
-    for (const o of all()) { if (o === c || !free(o)) continue; const d = (o.prog - c.prog) * ds; if (d > 0 && d < gap) { gap = d; best = o; } }
+    for (const o of all()) { if (o === c || !free(o) || mates(o, c)) continue; const d = (o.prog - c.prog) * ds; if (d > 0 && d < gap) { gap = d; best = o; } }
     return best;
   }
   function use(c = mine()) {
@@ -205,7 +207,7 @@ export function createBattle(scene, track, info, game) {
   const SAY = { shock: ['’s shockwave spun you', 'Your shockwave spun '], oil: ['’s oil spun you', 'Your oil spun '], ram: [' rammed you', 'You rammed '], leech: [' stole your nitro', 'You stole the nitro of '], drone: ['’s drone hit you', 'Your drone hit '] };
   // returns true if it got through. by: who did it
   function strike(c, way, by, oil = null) {
-    if (!local(c) || !free(c) || race.state !== 'racing' || c.b.safe > 0) return false;
+    if (!local(c) || !free(c) || race.state !== 'racing' || c.b.safe > 0 || mates(c, by)) return false;
     if (way !== 'leech' && high(c) > HIGH) return false;       // jumped over it
     const b = c.b;
     if (b.shield > 0) {

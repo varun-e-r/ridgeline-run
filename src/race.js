@@ -118,28 +118,40 @@ export function createRace(scene, track, info, envMap) {
   // ----- online: the other cars are driven by real people -----
   let online = null;                       // { time } while an online race is on
   const lost = [];                         // players who have gone, kept for the running order
-  function nameTag(name) {
-    const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = 512; c.height = 96;
+  // team: 0 red, 1 blue, or none
+  function drawTag(c, name, team) {
+    const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
     const font = '700 52px ui-sans-serif, system-ui, sans-serif'; g.font = font;
     const w = Math.min(490, g.measureText(name).width + 48);
-    g.fillStyle = 'rgba(8,14,20,0.62)'; g.beginPath(); g.roundRect(256 - w / 2, 10, w, 76, 22); g.fill();
+    g.fillStyle = team === 0 ? 'rgba(170,30,30,0.75)' : team === 1 ? 'rgba(30,70,180,0.75)' : 'rgba(8,14,20,0.62)'; g.beginPath(); g.roundRect(256 - w / 2, 10, w, 76, 22); g.fill();
     g.font = font; g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(name, 256, 50, 440);
+  }
+  function nameTag(name, team) {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 96;
+    drawTag(c, name, team);
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
-    s.scale.set(3.2, 0.6, 1); s.renderOrder = 5; return s;
+    s.scale.set(3.2, 0.6, 1); s.renderOrder = 5; s.userData.canvas = c; return s;
+  }
+  // a quick message shows on the sender's name tag for a few seconds
+  function say(n, text) {
+    const r = rivals.find((o) => o.n === n); if (!r?.tag) return;
+    const c = r.tag.userData.canvas; drawTag(c, `${r.name} ${text}`, r.team); r.tag.material.map.needsUpdate = true;
+    clearTimeout(r.sayT); r.sayT = setTimeout(() => { drawTag(c, r.name, r.team); r.tag.material.map.needsUpdate = true; }, 3500);
   }
   // cars: [{ n, name, car, paint }] in grid order. myN: which of them is you. time(): seconds since the green light.
-  function startOnline({ laps: n = 1, cars, myN, time, from = null }) {
+  function startOnline({ laps: n = 1, cars, myN, time, from = null, teams = false }) {
     clear();
     laps = n; let mine = cars.length - 1;
+    me.team = teams ? cars.find((c) => c.n === myN)?.team ?? 0 : undefined;
     cars.forEach((c, k) => {
       if (c.n === myN) { mine = k; return; }
       const spec = CARS[c.car], built = buildCarModel(envMap, spec, c.paint, false, c.looks), mesh = new THREE.Group(), [back, lat] = slotOf(k);
       mesh.rotation.order = 'YXZ'; mesh.add(built.car);
-      const tag = nameTag(c.name); tag.position.y = (built.dims?.top ?? 1.25) + 0.75; mesh.add(tag);
+      const tag = nameTag(c.name, teams ? c.team : undefined); tag.position.y = (built.dims?.top ?? 1.25) + 0.75; mesh.add(tag);
       const hasDriver = seatDriver(built, spec, k);
       scene.add(mesh);
-      const r = { remote: true, looks: c.looks, paint: c.paint, n: c.n, name: c.name, car: spec.name, mesh, built, spec, tag, hasDriver, turn: 0, trouble: null, out: false, wide: 0, braking: false, u: N - back, lat, latRate: 0, v: 0, lap: -1, prog: -back, time: 0, done: false, wheelR: spec.wheelR, net: null, ex: 0, ez: 0, ey: 0, steer: 0, d: { home: 0, skill: 1 } };
+      const r = { remote: true, team: teams ? c.team : undefined, looks: c.looks, paint: c.paint, n: c.n, name: c.name, car: spec.name, mesh, built, spec, tag, hasDriver, turn: 0, trouble: null, out: false, wide: 0, braking: false, u: N - back, lat, latRate: 0, v: 0, lap: -1, prog: -back, time: 0, done: false, wheelR: spec.wheelR, net: null, ex: 0, ez: 0, ey: 0, steer: 0, d: { home: 0, skill: 1 } };
       rivals.push(r); pose(r, true);
     });
     online = { time }; setLights(lit, envLevel);
@@ -275,7 +287,7 @@ export function createRace(scene, track, info, envMap) {
   // level: 0 easy, 1 normal, 2 hard. playerCar: which car you drive (rivals take the others).
   // count: how many rivals. boss: { name, skill, car, paint }, who starts at the front
   function start({ laps: n = 1, level = 1, playerCar = 0, count: many = 3, rule: how = null, boss = null } = {}) {
-    clear();
+    clear(); me.team = undefined;
     huntLevel = Math.max(0, Math.min(2, level));
     rule = how; ruleT = rule === 'hunt' ? HUNT_TIME : EVERY + 12; ended = false;
     laps = rule ? 99 : n;
@@ -565,7 +577,7 @@ export function createRace(scene, track, info, envMap) {
     setPeople(p) { api.people = p; rivals.forEach((r, i) => { if (!r.hasDriver) r.hasDriver = seatDriver(r.built, r.spec, i); }); },
     start, startOnline, place, sync, stop, update, eliminate: (r) => eliminate(r.you ? me : r, null),
     get rule() { return rule; }, get next() { return Math.max(0, ruleT); }, get hunted() { return running().map((r) => ({ name: r.name, held: (r.held || 0) / HOLD, d: Math.hypot(r.x - meCar.x, r.z - meCar.z) })); }, get caught() { return rivals.filter((r) => r.busted).length; }, get left() { return running().length + (me.done && me.ko !== null ? 0 : 1); },
-    get online() { return !!online; }, get mine() { return me; }, standings, upset, setLights, setGrip,
+    get online() { return !!online; }, get mine() { return me; }, say, standings, upset, setLights, setGrip,
     repose() { for (const r of rivals) pose(r, true); },
     present(a) { for (const r of rivals) presentPose(r, a); },
     get state() { return state; },

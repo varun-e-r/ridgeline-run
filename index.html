@@ -33,6 +33,12 @@
     }
     #map { right: 20px; top: 20px; width: 180px; height: 180px; padding: 4px; }
     #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #10151a; font-size: 18px; letter-spacing: 0.06em; z-index: 5; }
+    .emoBar { display: flex; gap: 6px; justify-content: center; margin-top: 10px; }
+    .emoBar button { font-size: 20px; padding: 4px 8px; min-width: 40px; line-height: 1.2; }
+    #emoRace { position: fixed; display: none; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 6; margin: 0; }
+    body.onrace #emoRace { display: flex; } body.onrace.menu #emoRace, body.results #emoRace { display: none; }
+    #emoRace button { background: rgba(8,14,20,0.55); border: 1px solid rgba(255,255,255,0.2); border-radius: 10px; color: #fff; opacity: 0.8; }
+    body.touch #emoRace { bottom: auto; top: 54px; } body.touch #emoRace button { font-size: 16px; min-width: 32px; padding: 2px 5px; }
     #note { left: 50%; top: 20px; transform: translateX(-50%); font-size: 14px; opacity: 0; transition: opacity 0.3s; }
     #note.show { opacity: 1; }
     #delta { font-weight: 600; }
@@ -341,6 +347,8 @@
           <div id="onPlan"></div>
           <div class="row" id="onSame"><button data-v="1">Same car for all<small>Everyone drives the host's car</small></button><button data-v="0">Any car<small>Each player picks</small></button></div>
           <div class="row" id="onBattle" style="margin-top:8px"><button data-v="0">Classic race<small>Only driving counts</small></button><button data-v="1">Battle race<small>Shockwaves, oil, shields</small></button></div>
+          <div class="row" id="onTeams" style="margin-top:8px"><button data-v="0">Every driver for themselves</button><button data-v="1">Red v blue<small>Two teams: points add up, no hitting your own side</small></button></div>
+          <div class="emoBar" aria-label="Quick messages"></div>
           <button id="onGo"></button>
           <div class="pair"><button id="onEnd">End this race</button><button id="onLeave">Leave the room</button></div>
         </div>
@@ -448,6 +456,7 @@
   <div id="power" class="panel hud"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><div><b id="powerName"></b><div id="powerTip"></div></div><kbd>Z</kbd></div>
   <div id="style" class="panel hud"></div>
   <div id="note" class="panel hud"></div>
+  <div id="emoRace" class="emoBar hud" aria-label="Quick messages"></div>
 
   <canvas id="map" class="panel hud" width="360" height="360" aria-label="Route map"></canvas>
 

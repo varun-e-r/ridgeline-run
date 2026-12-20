@@ -5,9 +5,10 @@
 // Nothing that arrives from another player is trusted: it is all checked and trimmed before use.
 
 import { cleanLooks } from './looks.js';
-const VERSION = 4, PREFIX = 'ridgeline-run-v1-', STORE = 'ridgeline-run.room';
+const VERSION = 5, PREFIX = 'ridgeline-run-v1-', STORE = 'ridgeline-run.room';
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 export const MAX_PLAYERS = 6;
+export const EMOJI = ['👍', '😂', '😮', '😡', '🏁', '👋'];      // quick messages: only these, never free text
 const POINTS = [10, 7, 5, 3, 2, 1];
 const CONNECT = { config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] } };   // where a browser asks for its own address
 const FINISH_WAIT = 60000;               // how long the others get after the first car is home
@@ -34,7 +35,7 @@ export function createNet(limits, on) {
   let tries = 0, deadline = 0, retry = 0, life = 0, busy = false;       // life: goes up each time we leave or connect afresh
 
   const now = () => performance.now() + (host ? 0 : offset);
-  const cleanSettings = (s = {}) => ({ route: int(s.route, 0, limits.routes - 1), time: int(s.time, 0, 3), weather: int(s.weather, 0, 4), laps: int(s.laps, 1, 8), same: s.same !== false, battle: s.battle === true });
+  const cleanSettings = (s = {}) => ({ route: int(s.route, 0, limits.routes - 1), time: int(s.time, 0, 3), weather: int(s.weather, 0, 4), laps: int(s.laps, 1, 8), same: s.same !== false, battle: s.battle === true, teams: s.teams === true });
   const look = (p = {}) => ({ name: cleanName(p.name) || 'Driver', car: int(p.car, 0, limits.cars - 1), paint: int(p.paint, 0, limits.paints - 1), looks: cleanLooks(p.looks) });
 
   async function load() { if (!Peer) ({ Peer } = await import('peerjs')); }
@@ -119,6 +120,7 @@ export function createNet(limits, on) {
     else if (m.t === 'done') home(g.n, m.time);
     else if (m.t === 'p') relay(g, m.p);
     else if (m.t === 'act') { if (goodAct(m.a) && mayAct(g)) pass(g, m.a); }
+    else if (m.t === 'emo') { const t = performance.now(), e = int(m.e, 0, EMOJI.length - 1, -1); if (e < 0 || t - (g.emoAt ?? 0) < 1200) return; g.emoAt = t; on.emo?.(g.n, e); for (const o of guests.values()) if (o !== g && o.n) post(o.ctl, { t: 'emo', n: g.n, e }); }
     else if (m.t === 'leave') drop(id, g, null, true);
   }
   function unique(name, n) {
@@ -205,7 +207,7 @@ export function createNet(limits, on) {
     let race = null;
     if (r?.race && Array.isArray(r.race.cars)) {
       const q = r.race, done = {};
-      const cars = q.cars.slice(0, MAX_PLAYERS).map((c) => ({ n: int(c.n, 1, 1e6), ...look(c) }));
+      const cars = q.cars.slice(0, MAX_PLAYERS).map((c) => ({ n: int(c.n, 1, 1e6), ...look(c), team: int(c.team, 0, 1) }));
       for (const c of cars) if (Number.isFinite(q.done?.[c.n])) done[c.n] = q.done[c.n];
       race = { id: int(q.id, 1, 1e9), at: Number(q.at) || 0, seed: int(q.seed, 0, 2 ** 31), ...cleanSettings(q), cars, done, out: cars.map((c) => c.n).filter((n) => q.out?.includes?.(n)), final: !!q.final, wait: Number(q.wait) || 0 };
     }
@@ -227,6 +229,7 @@ export function createNet(limits, on) {
       keep.set({ code: room.code, key, me }); on.change(room); on.status('');
     } else if (m.t === 'p') { if (goodPos(m.p) && m.n !== myN) on.position(m.n, m.p); }
     else if (m.t === 'act') { if (goodAct(m.a) && m.n !== myN) on.act(m.n, m.a); }
+    else if (m.t === 'emo') { const e = int(m.e, 0, EMOJI.length - 1, -1), n = int(m.n, 1, 1e6, 0); if (e >= 0 && n && n !== myN) on.emo?.(n, e); }
     else if (m.t === 'route') goRoute(int(m.route, 0, limits.routes - 1));
     else if (m.t === 'bye') close(String(m.why || 'The room was closed.').slice(0, 160));
   }
@@ -323,7 +326,7 @@ export function createNet(limits, on) {
       firstHome = 0; away.clear(); set = new Set(); calledAt = performance.now();
       const order = [...room.players].sort(() => Math.random() - 0.5);            // the grid is drawn by lot
       const car = room.players[0].car;
-      room.race = { id: 1 + Math.floor(Math.random() * 999999998), at: 0, seed: Math.floor(Math.random() * 2 ** 30), ...room.settings, cars: colours(order).map((p) => ({ n: p.n, name: p.name, car: room.settings.same ? car : p.car, paint: p.paint, looks: p.looks })), done: {}, out: [], final: false, wait: 0 };
+      room.race = { id: 1 + Math.floor(Math.random() * 999999998), at: 0, seed: Math.floor(Math.random() * 2 ** 30), ...room.settings, cars: colours(order).map((p, k) => ({ n: p.n, name: p.name, car: room.settings.same ? car : p.car, paint: p.paint, looks: p.looks, team: k % 2 })), done: {}, out: [], final: false, wait: 0 };
       for (const p of room.players) p.ready = !!p.host;
       tell(); return true;
     },
@@ -335,6 +338,7 @@ export function createNet(limits, on) {
     sendPos(p) {
       if (host) { for (const g of guests.values()) if (g.n) post(g.fast?.open ? g.fast : g.ctl, { t: 'p', n: 1, p }); } else post(fast?.open ? fast : ctl, { t: 'p', p });
     },
+    sendEmo(e) { e = int(e, 0, EMOJI.length - 1, -1); if (e < 0 || !room) return false; if (host) { for (const g of guests.values()) if (g.n) post(g.ctl, { t: 'emo', n: 1, e }); } else post(ctl, { t: 'emo', e }); return true; },
     sendAct(a) { if (host) { for (const g of guests.values()) if (g.n) post(g.ctl, { t: 'act', n: 1, a }); } else post(ctl, { t: 'act', a }); },
     // for tests only
     _debug: { get peer() { return peer; }, get ctl() { return ctl; }, get fast() { return fast; }, get guests() { return guests; } },

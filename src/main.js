@@ -1068,7 +1068,7 @@ function startSession(on = null) {
   officers.reset(); ending = null; heli.stop(); audio.chopper(0); el('bustFx').className = ''; document.body.classList.remove('ending');
   flagKind = ''; flagHold = 0; el('flag').className = 'hud';   // no flag left over from the last run
   if (on) {
-    const slot = race.startOnline({ laps, cars: on.cars, myN: on.myN, time: online.time, from: online.where(track.N) });
+    const slot = race.startOnline({ laps, cars: on.cars, myN: on.myN, time: online.time, from: online.where(track.N), teams: !!on.teams });
     car.placeOnRoad(slot.index, slot.side); if (on.battle) battle.start(1);
   } else if (mode < 2) {
     const slot = race.start({ laps, level: rivalLevel(), playerCar: car.index, count: rivalsNow(), rule: ruleNow(), boss: careerOn ? career.event.boss ?? null : null });
@@ -1107,6 +1107,7 @@ const online = createOnline({
   stop: () => offRoad(),
   sync: (R, n) => { race.sync(R, n); if (R.final && !resultsOpen && !later) after(0.8, () => { if (online.live) showOnlineResults(); }); },
   place: (n, p) => race.place(n, p, online.room.race.at), act: (n, a) => battle.act(n, a),
+  say: (n, name, ch) => { note(`${name}: ${ch}`); if (online.live) race.say(n, ch); audio.beep(n === online.net.n ? 700 : 880, 0.06); },
   results: () => { if (resultsOpen) showOnlineResults(); },
   refresh: () => { if (menuOpen) syncMenu(); },
   touch: () => isTouch(), note, beep: (hz, t) => audio.beep(hz, t), changeRoute,
@@ -1158,7 +1159,7 @@ function showOnlineResults() {
     onlinePaid = true;
     if (mine?.state === 0) { const prize = [1000, 700, 450, 300, 200, 150][mine.place - 1] * R.laps + battlePay() + style.pay; profile.credits += prize; saveProfile(); const R0 = online.room.race; won = career.check({ online: true, kind: 'race', place: mine.place, level: 1, laps: R0.laps, time: R0.time, weather: R0.weather, battle: battle.on, hits: battle.hits, taken: battle.taken, damage: worst, drift: style.best, near: style.near }); settled = ` · +${prize} credits`; } else settled = '';
   }
-  el('resReplay').style.display = 'none'; el('resMenu').style.display = 'none';
+  el('resReplay').style.display = R.final && replay.seconds > 2 ? '' : 'none'; el('resMenu').style.display = 'none';
   el('resTitle').textContent = !mine || mine.state === 2 ? 'Race over' : mine.state === 1 ? 'Race' : mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
   el('resSub').textContent = R.final ? `${ROUTES[route].name} · ${R.laps} lap${R.laps > 1 ? 's' : ''}${settled}${battleLine()}` : 'Waiting for the others to finish…';
   box.textContent = '';
@@ -1166,6 +1167,14 @@ function showOnlineResults() {
     const tr = document.createElement('tr'); if (e.you) tr.className = 'you';
     for (const v of [e.state === 0 ? String(e.place) : '–', e.name, e.state === 0 ? fmt(e.time) : e.state === 1 ? 'still racing' : 'did not finish', R.final && e.pts !== undefined ? `${e.pts} pts` : '']) { const td = document.createElement('td'); td.textContent = v; tr.append(td); }
     box.append(tr);
+  }
+  if (R.teams) {                    // red v blue: race points for each place, added up for each side
+    const P = [10, 7, 5, 3, 2, 1], side = [0, 0];
+    for (const e of t) if (e.state === 0 && e.team !== undefined) side[e.team] += P[e.place - 1] || 0;
+    const tr = document.createElement('tr'), td = document.createElement('td'); td.colSpan = 4; td.style.paddingTop = '12px';
+    td.textContent = `Red ${side[0]} – Blue ${side[1]}${R.final ? (side[0] === side[1] ? ' · a draw' : side[0] > side[1] ? ' · red team wins' : ' · blue team wins') : ''}`;
+    tr.append(td); box.append(tr);
+    for (const [i, e] of t.entries()) if (e.team !== undefined) box.children[i].firstChild.style.borderLeft = `4px solid ${e.team ? '#3a6cff' : '#e03a3a'}`;
   }
   el('resAgain').textContent = 'Back to the room';
 }
@@ -1415,7 +1424,7 @@ const replay = (() => {
       document.body.classList.remove('replay');
       car.present(1); race.repose();
       camReady = false;
-      showResults(true);
+      if (online.live) showOnlineResults(); else showResults(true);
     },
     slow() { rate = rate === 1 ? 0.25 : 1; return rate < 1; },
     update(dt) {
@@ -1545,7 +1554,8 @@ function tick(dt, inp) {
   if (online.live) {
     if (tellSkip++ % 3 === 0) online.tell(car.state, race.mine.prog, (inp.brake > 0.1 ? 1 : 0) | (car.state.boost ? 2 : 0) | battle.flags, race.mine.pen);
     if (r.finished) { online.finished(race.mine.time + race.mine.pen); audio.beep(990, 0.6); audio.shot('cheer', 0.8); after(1.6, () => { if (online.live) showOnlineResults(); }); }
-  } else if (race.state === 'racing') replay.record();
+  }
+  if (race.state === 'racing') replay.record();
   if (r.finished && !online.live) { replay.record(); settleRace(); audio.beep(990, 0.6); audio.shot('cheer', 0.8); after(1.2, () => { if (race.state === 'finished') showResults(true); }); }
   updateLap(dt);
   const s = car.state;
