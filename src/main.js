@@ -864,7 +864,7 @@ function setQuality(q) {
 
 // ---------- your progress: credits, and the cars and routes you own ----------
 const CAR_PRICE = [0, 6000, 2000];
-const ROUTE_PRICE = [0, 1500, 3000];
+const ROUTE_PRICE = [0, 1500, 3000, 2500, 3500, 4000];
 const PROFILE_KEY = 'ridgeline-run.profile';
 const profile = (() => {
   let p = savedJson(PROFILE_KEY);
@@ -1287,7 +1287,7 @@ function syncMenu() {
   const km = (track.length / 1000).toFixed(1);
   el('menuSub').textContent = mode === 5 ? 'Race real people, live. Create a room and send the link, or join with a code.' : fresh ? careerOn ? `${E.name}: ${ROUTES[E.route].name}, ${['day', 'evening', 'night', 'dusk'][E.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow'][E.weather]}. ${E.chase ? 'Get away from the police.' : `${E.rule === 'knockout' ? 'Knockout: last place goes out every 30 seconds' : E.rule === 'last' ? 'Four hits and you are out' : `${E.boss ? `Race ${E.boss.name}, who has never been beaten, ` : E.battle ? 'A battle race, ' : ''}${E.laps} lap${E.laps > 1 ? 's' : ''}`}. ${E.place === 1 ? 'Win' : `Finish ${nth(E.place)} or better`} to move on.`} Pays ${E.pay} credits.` : [
     rule === 'knockout' ? `${ROUTES[route].name}. Every 30 seconds the car in last place goes out. Powers are allowed. Be the one who is left.` : rule === 'last' ? `${ROUTES[route].name}. Every car can take four hits. Collect powers, ram, and be the last car running.` : battleOn ? `${ROUTES[route].name}, ${km} km. Drive through the glowing crates for a power, then use it on your rivals. Ram with the nitro on to spin them.` : `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
-    `Four rounds on all three routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
+    `Four rounds on the first three routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
     `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
     `${ROUTES[route].name}, ${km} km. No clock, just the road and some traffic.`,
     `${ROUTES[route].name}, ${km} km. Patrol cars are after you, and the longer it lasts the harder they come. Lose them all and keep the bounty. Get boxed in and you are busted.`,

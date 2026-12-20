@@ -21,8 +21,11 @@ export const EVENTS = [
   { name: 'White ridge', route: 0, time: 0, weather: 4, laps: 1, level: 1, place: 1, pay: 2200 },
   { name: 'Lighthouse run', route: 2, time: 3, weather: 0, laps: 1, level: 2, place: 2, rivals: 5, pay: 2600 },
   { name: 'Still running', route: 1, time: 2, weather: 0, level: 2, place: 1, rule: 'last', rivals: 5, pay: 3000 },
+  { name: 'Red rock', route: 3, time: 0, weather: 0, laps: 1, level: 1, place: 2, rivals: 5, pay: 2400 },
+  { name: 'Over the pass', route: 4, time: 1, weather: 0, laps: 1, level: 2, place: 2, rivals: 5, pay: 2800 },
+  { name: 'City lights', route: 5, time: 2, weather: 0, laps: 2, level: 2, place: 1, rivals: 7, battle: true, pay: 3400 },
   // Vesper has never been beaten, and brings two friends
-  { name: 'Vesper', route: 0, time: 3, weather: 0, laps: 2, level: 2, place: 1, rivals: 3, boss: { name: 'Vesper', skill: 1.08, car: 1, paint: 8, looks: [2, 2, 1, 5, 3] }, pay: 6000 },
+  { name: 'Vesper', route: 5, time: 2, weather: 0, laps: 2, level: 2, place: 1, rivals: 3, boss: { name: 'Vesper', skill: 1.08, car: 1, paint: 8, looks: [2, 2, 1, 5, 3] }, pay: 6000 },
 ];
 
 // e: { kind: 'race' | 'chase', place, dnf, level, laps, weather, time, battle, hits, taken, damage, drift, near, away, secs, pursuit, online }

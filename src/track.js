@@ -15,9 +15,16 @@ export const ROUTES = [
   { name: 'Lakeside', blurb: 'Short and twisty', K: 72, r0: 500, r3: 105, r7: 62, r11: 24, p3: 2.3, p7: 0.4, p11: 1.2, y0: 42, y1: 15, y3: 9, y7: 3 },
   // a loop round an island: the sea is always on your left
   { name: 'Skerry Coast', blurb: 'Cliffs, beach and sea', K: 72, r0: 600, r3: 140, r7: 74, r11: 20, p3: 0.2, p7: 5.0, p11: 0.7, y0: 16, y1: 8, y3: 3.5, y7: 1.5, coast: true },
+  // a desert: red rock tables, sand, hardly a plant
+  { name: 'Dune Run', blurb: 'Desert and red rock', theme: 'desert', K: 72, r0: 640, r3: 170, r7: 64, r11: 24, p3: 1.1, p7: 3.3, p11: 2.2, y0: 40, y1: 12, y3: 5, y7: 2 },
+  // high in the mountains, over a pass, snow lying all round
+  { name: 'Frostpass', blurb: 'A snowy mountain pass', theme: 'snow', K: 76, r0: 560, r3: 150, r7: 78, r11: 30, p3: 4.1, p7: 1.5, p11: 5.2, y0: 112, y1: 34, y3: 10, y7: 3 },
+  // streets through a city: best at night
+  { name: 'Neon Quarter', blurb: 'City streets, best at night', theme: 'city', K: 80, r0: 470, r3: 55, r7: 44, r11: 30, p3: 0.7, p7: 2.8, p11: 1.9, y0: 20, y1: 2.5, y3: 1.2, y7: 0.6 },
 ];
 let SHAPE = ROUTES[0];
 export let COAST = false;       // is this the island route?
+export let THEME = 'green';     // green, coast, desert, snow or city
 export let WORLD_RADIUS = 1020; // furthest the road gets from the centre (set when the route is built)
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -54,19 +61,25 @@ function island(x, z) {
 function hills(x, z) {
   if (COAST) return island(x, z);
   const r = Math.hypot(x, z);
+  if (THEME === 'city') return 20 + 1.2 * Math.sin(x * 0.004) * Math.cos(z * 0.005) + Math.max(0, r - (WORLD_RADIUS + 80)) * 0.12;
   let h = 50;
   h += 30 * Math.sin(x * 0.0034 + 1) * Math.cos(z * 0.0041);
   h += 14 * Math.sin(x * 0.009 + z * 0.007);
   h += 6 * Math.sin(x * 0.021) * Math.sin(z * 0.019);
   h += 2 * Math.sin(x * 0.06) * Math.sin(z * 0.055);
-  h -= 115 * Math.exp(-(r / 300) * (r / 300));
+  if (THEME === 'desert') {            // flat sand, and tables of rock standing out of it
+    h = 12 + h * 0.55 + 22 * smoothstep(0.35, 0.6, Math.sin(x * 0.0075 + 0.4) * Math.cos(z * 0.0068 + 1.3) + 0.3 * Math.sin(x * 0.03 + z * 0.021)) + 0.6 * Math.sin(x * 0.09 + z * 0.04);
+    h -= 20 * Math.exp(-(r / 260) * (r / 260));
+  } else if (THEME === 'snow') {     // the same hills, much higher, with no lake in the middle
+    h += 55 + 22 * Math.sin(x * 0.005 + 2) * Math.cos(z * 0.006) - 35 * Math.exp(-(r / 280) * (r / 280));
+  } else h -= 115 * Math.exp(-(r / 300) * (r / 300));
   h += Math.max(0, r - (WORLD_RADIUS + 30)) * 0.4;
   return h;
 }
 
 export function buildTrack(route = 0) {
   SHAPE = ROUTES[route] || ROUTES[0];
-  COAST = !!SHAPE.coast;
+  COAST = !!SHAPE.coast; THEME = SHAPE.theme ?? (COAST ? 'coast' : 'green');
   WORLD_RADIUS = SHAPE.r0 + SHAPE.r3 + SHAPE.r7 + SHAPE.r11;
   const pts = [];
   const S = SHAPE;

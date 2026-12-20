@@ -4,7 +4,9 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, smoothstep } from './track.js';
+import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, THEME, smoothstep } from './track.js';
+import { buildCity } from './city.js';
+const LIFT = THEME === 'snow' ? 60 : 0;          // how much higher the snowy pass is than the other routes
 import { buildCoast } from './coast.js';
 import { buildPlaces } from './places.js';
 import { loadPhotos } from './photo.js';
@@ -109,7 +111,7 @@ function buildTerrain(track, assets) {
   const sand = new THREE.Color(1.45, 1.5, 1.5);
   const verge = new THREE.Color(0.85, 0.95, 0.65);
   const heights = new Float32Array(pos.count), wornMix = new Float32Array(pos.count);
-  const col = new THREE.Color();
+  const col = new THREE.Color(), C2 = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     track.nearest(x, z, -1, n);
@@ -120,8 +122,10 @@ function buildTerrain(track, assets) {
     heights[i] = h;
     wornMix[i] = 1 - smoothstep(ROAD_HALF + 1, ROAD_HALF + 9, n.d);   // bare, trodden earth close to the road
 
-    col.copy(grass).lerp(dry, smoothstep(52, 80, h + 6 * Math.sin(x * 0.02 + z * 0.017)));
-    col.lerp(rock, smoothstep(82, 112, h));
+    col.copy(grass).lerp(dry, smoothstep(52, 80, h - LIFT + 6 * Math.sin(x * 0.02 + z * 0.017)));
+    col.lerp(rock, smoothstep(82, 112, h - LIFT));
+    if (THEME === 'desert') col.setRGB(1.5, 1.12, 0.74).lerp(C2.setRGB(1.25, 0.68, 0.45), smoothstep(30, 48, h + 5 * Math.sin(x * 0.013) * Math.cos(z * 0.011)));
+    if (THEME === 'city') col.setRGB(0.95, 0.95, 0.97).multiplyScalar(0.85 + 0.15 * Math.sin(x * 0.05) * Math.sin(z * 0.043));
     col.lerp(sand, 1 - smoothstep(WATER_Y + 0.3, WATER_Y + (COAST ? 3.6 : 2.2), h));
     col.lerp(verge, 0.6 * (1 - smoothstep(ROAD_HALF + 1, ROAD_HALF + 7, n.d)));
     colors[i * 3] = col.r; colors[i * 3 + 1] = col.g; colors[i * 3 + 2] = col.b;
@@ -133,15 +137,18 @@ function buildTerrain(track, assets) {
   const nrm = geo.attributes.normal;
   const rockMix = new Float32Array(pos.count);
   for (let i = 0; i < pos.count; i++) {
-    rockMix[i] = Math.max(smoothstep(0.05, 0.15, 1 - nrm.getY(i)), smoothstep(85, 112, heights[i]));
+    rockMix[i] = Math.max(smoothstep(0.05, 0.15, 1 - nrm.getY(i)), smoothstep(85, 112, heights[i] - LIFT));
   }
   geo.setAttribute('rockMix', new THREE.BufferAttribute(rockMix, 1));
   geo.setAttribute('wornMix', new THREE.BufferAttribute(wornMix, 1));
 
-  const tile = SIZE / 14; // the grass photo covers about 14 m
-  for (const t of [assets.grass.map, assets.grass.normalMap, assets.grass.arm]) t.repeat.set(tile, tile);
+  // the ground photo: grass, or sandy rock in the desert, or paving in the city
+  const own = THEME === 'city' ? assets.photo.surf.concrete : THEME === 'desert' ? assets.rock : null;
+  const ground = own ? { map: own.map.clone(), normalMap: own.normalMap.clone(), arm: null } : assets.grass;
+  const tile = SIZE / (own ? 6 : 14); // the grass photo covers about 14 m
+  for (const t of [ground.map, ground.normalMap, ground.arm]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(tile, tile); t.needsUpdate = true; }
   const mat = new THREE.MeshStandardMaterial({
-    map: assets.grass.map, normalMap: assets.grass.normalMap, roughnessMap: assets.grass.arm,
+    map: ground.map, normalMap: ground.normalMap, roughnessMap: ground.arm,
     vertexColors: true, roughness: 1, metalness: 0,
   });
   // Small shader add-on: blend in the rock photo where rockMix says so, and vary the
@@ -365,16 +372,17 @@ function roadSnowTexture(maxAniso) {
 }
 
 // Snow settles on whatever faces the sky: the same few lines are added to every material in the scenery.
+const snowC = { value: new THREE.Color(0.80, 0.85, 0.92) };      // the snow's colour: less bright in sunshine than under falling snow
 const snow = { value: 0 }, wetRoadU = { value: 0 }, dryLineU = { value: 0 };
 function snowy(mat) {
   const before = mat.onBeforeCompile, key = mat.customProgramCacheKey.call(mat), most = mat.alphaTest > 0 ? '0.82' : '1.0';
   mat.onBeforeCompile = function (shader, r) {
     before.call(this, shader, r);
-    shader.uniforms.uSnow = snow;
-    shader.fragmentShader = 'uniform float uSnow;\n' + shader.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    shader.uniforms.uSnow = snow; shader.uniforms.uSnowC = snowC;
+    shader.fragmentShader = 'uniform float uSnow; uniform vec3 uSnowC;\n' + shader.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       if (uSnow > 0.0) {
         float snowK = uSnow * ${most} * smoothstep(0.28, 0.72, dot(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.85, 0.92), snowK);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uSnowC, snowK);
         roughnessFactor = mix(roughnessFactor, 0.85, snowK);
         metalnessFactor *= 1.0 - snowK;
       }`);
@@ -743,11 +751,12 @@ function buildTrees(track, photo, colliders) {
     track.nearest(x, z, -1, n);
     if (n.d < ROAD_HALF + 5 || colliders.blocked(x, z)) continue;
     const h = track.heightFrom(n, x, z);
-    if (h < WATER_Y + 1.2 || h > 100) continue;
+    if (h < WATER_Y + 1.2 || h - LIFT > 100) continue;
+    if (THEME === 'desert' || (THEME === 'city' && rnd() < 0.9)) continue;      // hardly a tree in the desert or the city
     if (COAST && (h < WATER_Y + 4 || rnd() < (n.lat < 0 ? 0.965 : 0.4))) continue;
     // trees grow in stands: broadleaf woods low down, firs taking over higher up
     const stand = Math.sin(x * 0.006 + 1.7) + Math.sin(z * 0.0045 + 0.3) + Math.sin((x + z) * 0.011);
-    const leafyHere = rnd() < Math.max(0.06, Math.min(0.9, 0.42 + stand * 0.3 - Math.max(0, h - 35) * 0.02));
+    const leafyHere = THEME !== 'snow' && rnd() < Math.max(0.06, Math.min(0.9, 0.42 + stand * 0.3 - Math.max(0, h - 35) * 0.02));
     const species = leafyHere ? (rnd() < 0.22 ? 4 : 2) : 0;
     const kind = kinds[species + (n.d < NEAR ? 0 : 1)];
     const k = leafyHere ? 0.7 + rnd() * 0.7 : 0.75 + rnd() * 0.85;   // firs 7.5 m to 16 m tall, the others 7 m to 14 m
@@ -775,12 +784,13 @@ function buildTrees(track, photo, colliders) {
     track.nearest(x, z, -1, n);
     if (n.d < ROAD_HALF + 4.5 || colliders.blocked(x, z)) continue;
     const h = track.heightFrom(n, x, z);
-    if (h < WATER_Y + 0.8 || (COAST && n.lat < 0 && rnd() < 0.72)) continue;
+    if (h < WATER_Y + 0.8 || (COAST && n.lat < 0 && rnd() < 0.72) || THEME === 'city' || (THEME === 'desert' && rnd() < 0.8)) continue;
     const k = 0.6 + rnd() * 1.1;
     p.set(x, h - 0.1, z);
     q.setFromAxisAngle(up, rnd() * Math.PI * 2);
     s.set(k * (0.9 + rnd() * 0.5), k * (0.8 + rnd() * 0.4), k * (0.9 + rnd() * 0.5));
-    c.setHSL(0.2 + rnd() * 0.1, 0.25 + rnd() * 0.2, 0.4 + rnd() * 0.25, THREE.SRGBColorSpace);
+    if (THEME === 'desert') c.setHSL(0.1 + rnd() * 0.05, 0.3 + rnd() * 0.2, 0.42 + rnd() * 0.2, THREE.SRGBColorSpace);      // dry scrub
+    else c.setHSL(0.2 + rnd() * 0.1, 0.25 + rnd() * 0.2, 0.4 + rnd() * 0.25, THREE.SRGBColorSpace);
     kinds[6].chunks.add(x, z, m.compose(p, q, s), c);
     kinds[6].count++;
   }
@@ -1026,7 +1036,9 @@ export async function buildWorld(scene, track, renderer) {
   scene.add(places);
   const roadside = buildRoadside(track, info, colliders, villages.userData.centres, assets.photo, knock);
   scene.add(roadside);
-  const grass = buildGrass(track, colliders, assets.photo);
+  const city = THEME === 'city' ? buildCity(track, info, colliders) : null;
+  if (city) scene.add(city);
+  const grass = THEME === 'city' || THEME === 'desert' ? new THREE.Group() : buildGrass(track, colliders, assets.photo);
   { const seen = new Set(); grass.traverse((o) => { if (o.material && !seen.has(o.material)) { seen.add(o.material); leafy(o.material); } }); }   // the verge moves in the wind too
   scene.add(villages, grass);
   const trackside = buildTrackside(track, info, colliders);
@@ -1074,7 +1086,7 @@ export async function buildWorld(scene, track, renderer) {
       return (mask[y * 64 + x] / 255) * puddles.material.opacity;
     },
     setFlash(k) { bolt.intensity = k * (0.5 + 2.6 * baseSky); sky.setFlash(k * (0.3 + 0.7 * baseSky)); },
-    coast,
+    coast, city,
     // how loud the sea is here, 0..1
     seaAt(i) { return coast ? Math.max(0.3, Math.min(1, 1.15 - (track.py[i] - WATER_Y) / 34)) : 0; },
     envMap: assets.envMap,
@@ -1103,8 +1115,12 @@ export async function buildWorld(scene, track, renderer) {
       places.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
       if (coast) coast.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
       roadside.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
+      if (city) city.userData.setNight(Math.min(1, Math.max(0, (t - 0.25) * 2.5)));
+      if (THEME === 'desert') scene.fog.color.lerp(new THREE.Color('#e9cfa6').multiplyScalar(mix([1, 0.08, 0.03]) * dim), 0.45);
+      if (THEME === 'city') scene.fog.color.lerp(new THREE.Color(night > 0.5 ? '#3b2c22' : '#c9ccd2').multiplyScalar(mix([1, 0.12, 0.06]) * dim), 0.4);
       const clear = fog || snowing ? 0 : 1 - Math.min(1, rain * 1.4);
-      snow.value = snowing;
+      snow.value = THEME === 'snow' ? 1 : snowing;
+      snowC.value.setRGB(0.80, 0.85, 0.92).multiplyScalar(snowing || THEME !== 'snow' ? 1 : 0.6 + 0.4 * (1 - clear));            // on the pass the snow lies all the time
       cover.visible = snowing > 0; cover.material.opacity = 0.92 * snowing;
       sky.setLook(night * 0.6 + Math.max(0, t - 1) * 0.4, scene.fog.color, Math.max(0, clear));
       smoke.userData.light = mix([1, 0.12, 0.05]);
