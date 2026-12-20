@@ -4,6 +4,7 @@ export function createAudio() {
   let osc1, osc2, osc3, engFilter, engGain, squealGain, squealFilter, windGain, rumbleGain, noiseBuf;
   let sub, subGain, intakeGain, intakeFilter, rainGain, wobble, wobbleGain;
   let whine, whineGain, kerbOsc, kerbGain, scrubGain, scrubFilter, otherOsc, otherFilter, otherGain, limitT = 0;
+  let recSrc = null, recFilter, recGain;   // the recorded engine loop, once it has loaded
   let musicOn = true, musicGain = null, musicTimer = 0, nextBar = 0, bar = 0;
   const noiseLoop = (filterType, freq, q) => {
     const src = ctx.createBufferSource();
@@ -82,6 +83,16 @@ export function createAudio() {
         [intakeGain, intakeFilter] = noiseLoop('bandpass', 900, 1.4);
         [rainGain] = noiseLoop('highpass', 3200, 0.3);
 
+        // A recorded racing engine, played faster or slower to follow the revs. The generated
+        // tones above carry on quietly underneath; if the file cannot be loaded they do all the work.
+        fetch('assets/sounds/engine.wav').then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)).then((buf) => {
+          recFilter = ctx.createBiquadFilter(); recFilter.type = 'lowpass'; recFilter.frequency.value = 1200;
+          recGain = ctx.createGain(); recGain.gain.value = 0;
+          const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+          src.connect(recFilter).connect(recGain).connect(master);
+          src.start(); recSrc = src;
+        }).catch(() => {});
+
         musicGain = ctx.createGain(); musicGain.gain.value = 0;
         musicGain.connect(ctx.destination);
         musicTimer = setInterval(schedule, 250);
@@ -137,7 +148,12 @@ export function createAudio() {
       // on the rev limiter the engine cuts in and out
       limitT = limiter ? limitT + 1 : 0;
       const cut = limiter && limitT % 6 < 3 ? 0.35 : 1;
-      engGain.gain.setTargetAtTime((0.03 + throttle * 0.04 + rpm * 0.000003) * cut, t, limiter ? 0.01 : 0.05);
+      engGain.gain.setTargetAtTime((0.03 + throttle * 0.04 + rpm * 0.000003) * cut * (recSrc ? 0.3 : 1), t, limiter ? 0.01 : 0.05);
+      if (recSrc) {
+        recSrc.playbackRate.setTargetAtTime((0.22 + rpm / 3700) * voice, t, 0.04);
+        recFilter.frequency.setTargetAtTime(700 + rpm * 0.5 + throttle * 5000, t, 0.06);   // muffled off the throttle, open on it
+        recGain.gain.setTargetAtTime((0.1 + throttle * 0.16 + rpm * 0.000012) * cut, t, limiter ? 0.01 : 0.05);
+      }
       squealGain.gain.setTargetAtTime(offRoad ? 0 : Math.min(0.11, slip * 0.14), t, 0.06);
       squealFilter.frequency.setTargetAtTime(1500 + v * 14, t, 0.1);
       windGain.gain.setTargetAtTime(Math.min(0.16, v * v * 0.00004), t, 0.2);
