@@ -9,6 +9,7 @@ import { CARS, PAINTS, buildCarModel } from './carModel.js';
 import { loadCarAssets } from './carAssets.js';
 import { createRace } from './race.js';
 import { createTraffic } from './traffic.js';
+import { createPolice } from './police.js';
 import { createRain } from './weather.js';
 import { ROUTES } from './track.js';
 import { createEffects } from './effects.js';
@@ -37,6 +38,7 @@ scene.add(car.mesh);
 const effects = createEffects(scene);
 const race = createRace(scene, track, world.info, world.envMap);
 const traffic = createTraffic(scene, track, world.info, world.envMap);
+const police = createPolice(scene, track, world.info, world.envMap);
 const rainFx = createRain(scene);
 let crowd = null;
 // People: the crowd, the marshals and the drivers appear as soon as their models have loaded.
@@ -336,7 +338,7 @@ const ghost = (() => {
     },
     // moves the ghost to where the best lap was at this moment; returns seconds ahead (-) or behind (+)
     update() {
-      if (!data || !lap.running || race.active) { mesh.visible = false; return null; }
+      if (!data || !lap.running || race.active || police.active) { mesh.visible = false; return null; }
       const f = lap.time * (60 / RATE), i = Math.floor(f), n = data.length / 5;
       if (i >= n - 1) { mesh.visible = false; return null; }
       const a = i * 5, b = a + 5, k = f - i;
@@ -416,8 +418,8 @@ function updateMap() {
   const s = car.state;
   mapCtx.clearRect(0, 0, MAP.size, MAP.size);
   mapCtx.drawImage(MAP.base, 0, 0);
-  for (const r of [...race.rivals, ...traffic.cars]) {
-    mapCtx.fillStyle = '#5ec8ff'; mapCtx.strokeStyle = '#06202e'; mapCtx.lineWidth = 3;
+  for (const r of [...race.rivals, ...traffic.cars, ...police.cars]) {
+    mapCtx.fillStyle = r.police ? (Math.floor(performance.now() / 180) % 2 ? '#ff3b3b' : '#3b7bff') : '#5ec8ff'; mapCtx.strokeStyle = '#06202e'; mapCtx.lineWidth = 3;
     mapCtx.beginPath(); mapCtx.arc(MAP.ox + r.x * MAP.scale, MAP.oz + r.z * MAP.scale, 9, 0, Math.PI * 2); mapCtx.stroke(); mapCtx.fill();
   }
   mapCtx.save();
@@ -478,6 +480,15 @@ function updateHud() {
   el('crack').style.opacity = cameraMode !== 0 && !menuOpen && !replay.playing ? Math.min(1, Math.max(0, (car.damage - 0.3) * 2.5)) : 0;
   el('damage').style.color = health < 40 ? '#ff7a5c' : health < 75 ? '#ffd27a' : '';
   document.body.classList.toggle('race', race.active);
+  document.body.classList.toggle('chase', police.active);
+  if (police.active) {
+    el('chaseTop').textContent = police.state === 'busted' ? 'Busted' : police.state === 'escaped' ? 'Clear' : police.escape > 0.02 ? 'Losing them…' : `Pursuit ${'★'.repeat(Math.max(1, police.level))}`;
+    el('chaseInfo').textContent = `Bounty ${police.bounty} · ${fmt(police.time)}`;
+    el('bustBar').style.width = `${Math.round(police.bust * 100)}%`;
+    el('escBar').style.width = `${Math.round(police.escape * 100)}%`;
+    el('bustRow').style.opacity = police.bust > 0.02 ? 1 : 0.35;
+    el('escRow').style.opacity = police.escape > 0.02 ? 1 : 0.35;
+  }
   if (race.active) {
     const p = race.position;
     el('posText').textContent = `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
@@ -596,7 +607,7 @@ function applyLook(t, w, rain = w === 1 ? 1 : 0, wetRoad = rain) {
   car.mods.grip = TYRE_DRY[setup.tyres] * (1 - 0.22 * wetRoad * TYRE_WET[setup.tyres]); // a wet road has less grip
   race.setGrip(1 - 0.2 * wetRoad);
   race.setLights(dark, car.envLevel);
-  traffic.setLights(dark, car.envLevel);
+  traffic.setLights(dark, car.envLevel); police.setLights(dark, car.envLevel);
   rainFx.set(rain > 0.3);
 }
 let lookDark = null;
@@ -685,7 +696,7 @@ const champTable = () => Object.entries(champ.points).sort((a, b) => b[1] - a[1]
 let menuOpen = true;
 let started = false;
 let dirty = false; // an event setting changed, so the next press starts afresh
-let mode = Number(localStorage.getItem('ridgeline-run.mode2') ?? 0);    // 0 race, 1 championship, 2 time trial, 3 free drive
+let mode = Number(localStorage.getItem('ridgeline-run.mode2') ?? 0);    // 0 race, 1 championship, 2 time trial, 3 free drive, 4 police chase
 let raceLaps = Number(localStorage.getItem('ridgeline-run.laps') ?? 1);
 let level = Number(localStorage.getItem('ridgeline-run.level') ?? 1);   // 0 easy, 1 normal, 2 hard
 const carRow = el('carRow');
@@ -754,7 +765,7 @@ function startSession() {
   dirty = false;
   resetSky();
   applyLook(L.time, L.weather);
-  traffic.stop();
+  traffic.stop(); police.stop(); chaseOver = false; chaseRun++; audio.siren(0);
   if (mode < 2) {
     const slot = race.start({ laps, level, playerCar: car.index });
     car.placeOnRoad(slot.index, slot.side);
@@ -762,11 +773,13 @@ function startSession() {
     race.stop();
     car.placeOnRoad(track.N - 14);
     if (mode === 3) traffic.start(12, track.N - 14);
+    if (mode === 4) police.start(track.N - 14, car.spec.handling.vmax);
   }
   lap.lastIdx = car.state.idx;
   setMenu(false);
   if (mode === 1) note(`Round ${champ.round + 1} of ${ROUNDS.length}: ${ROUNDS[champ.round].name}`);
   if (mode === 3) note('Free drive — watch for traffic');
+  if (mode === 4) note('Police behind you — lose them!');
 }
 const nth = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
 let resultsOpen = false;
@@ -786,9 +799,41 @@ function settleRace() {
   settled = `+${prize} credits${extra}`;
 }
 let settled = '';
+// ---------- police chase: how it ends ----------
+let chaseOver = false, chaseRun = 0;
+function endChase(away) {
+  if (chaseOver) return;
+  chaseOver = true;
+  const run = chaseRun;
+  const secs = police.time, bounty = police.bounty, cars = police.level;
+  const prize = away ? bounty : 0;
+  profile.credits += prize; saveProfile();
+  const key = `ridgeline-run.chase.best.r${route}`, best = Number(localStorage.getItem(key)) || 0;
+  if (away && bounty > best) localStorage.setItem(key, String(bounty));
+  audio.beep(away ? 990 : 220, 0.7);
+  showFlag(away ? 'green' : 'yellow', away ? 'You lost them!' : 'Busted!', 4);
+  setTimeout(() => {
+    if (menuOpen || !police.active || run !== chaseRun) return;   // a new run has started since
+    resultsOpen = true;
+    el('results').classList.add('show');
+    el('resTitle').textContent = away ? 'You got away!' : 'Busted!';
+    el('resSub').textContent = away ? `The patrol cars lost you. +${prize} credits` : 'They boxed you in and stopped you. The bounty is lost.';
+    el('resTable').innerHTML = [
+      ['Time on the run', fmt(secs)],
+      ['Patrol cars chasing', String(cars)],
+      ['Knocks with patrol cars', String(police.hits)],
+      ['Bounty', `${bounty}`],
+      ['Best getaway on this route', `${Math.max(best, away ? bounty : 0)}`],
+    ].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+    el('resAgain').textContent = 'Run again';
+    el('resReplay').style.display = 'none';
+    keys.clear();
+  }, 1300);
+}
 function showResults(open) {
   resultsOpen = open;
   el('results').classList.toggle('show', open);
+  el('resReplay').style.display = '';
   if (!open || !race.results) return;
   const res = race.results, mine = res.find((r) => r.you);
   el('resTitle').textContent = mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
@@ -825,7 +870,7 @@ function syncMenu() {
   el('credits').textContent = `${profile.credits} credits`;
   const fresh = !started || dirty;
   const round = champ && champ.round < ROUNDS.length ? champ.round : 0;
-  el('go').textContent = fresh ? ['Start race', round ? `Start round ${round + 1}` : 'Start championship', 'Start time trial', 'Start free drive'][mode] : 'Resume';
+  el('go').textContent = fresh ? ['Start race', round ? `Start round ${round + 1}` : 'Start championship', 'Start time trial', 'Start free drive', 'Start the chase'][mode] : 'Resume';
   el('go2').style.display = fresh ? 'none' : 'block';
   const km = (track.length / 1000).toFixed(1);
   el('menuSub').textContent = fresh ? [
@@ -833,6 +878,7 @@ function syncMenu() {
     `Three rounds on both routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
     `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
     `${ROUTES[route].name}, ${km} km. No clock, just the road and some traffic.`,
+    `${ROUTES[route].name}, ${km} km. Patrol cars are after you. Keep moving, lose them all and keep the bounty. Get boxed in and you are busted.`,
   ][mode] : 'Paused.';
 }
 function setMenu(open) {
@@ -941,6 +987,12 @@ function tick(dt, inp) {
   // a rival running wide kicks up dust
   for (const o of race.rivals) if (o.wide > 0 && o.wide < 1.6 && Math.abs(o.lat) > 2.9 && Math.random() < 0.5) effects.emit(o.x, o.y + 0.2, o.z, (Math.random() - 0.5) * 2, 1, (Math.random() - 0.5) * 2, 0.7, 1.3, 1, 0.3);
   if (traffic.active) knock(traffic.update(dt, car));
+  if (police.active) {
+    const p = police.update(dt, car);
+    knock(p.impact * 0.4);                    // patrol cars lean on you rather than wreck you
+    if (p.event === 'joined') { note(`Another patrol car has joined — ${police.level} on you now`); audio.beep(520, 0.25); }
+    if (p.event === 'busted' || p.event === 'escaped') endChase(p.event === 'escaped');
+  }
   if (race.state === 'racing') replay.record();
   if (r.finished) { replay.record(); settleRace(); audio.beep(990, 0.6); setTimeout(() => { if (race.state === 'finished' && !menuOpen) showResults(true); }, 1200); }
   updateLap(dt);
@@ -1049,11 +1101,11 @@ function frame(now) {
     acc += dt;
     while (acc >= STEP) { tick(STEP, inp); acc -= STEP; }
     car.present(acc / STEP);
-    race.present(acc / STEP); traffic.present(acc / STEP);
+    race.present(acc / STEP); traffic.present(acc / STEP); police.present(acc / STEP);
     const cs = car.state;
     // the nearest other car, for its engine note
     let near = null;
-    for (const r of [...race.rivals, ...traffic.cars]) {
+    for (const r of [...race.rivals, ...traffic.cars, ...police.cars]) {
       const dx = r.x - cs.x, dz = r.z - cs.z, dist = Math.hypot(dx, dz);
       if (dist < 60 && (!near || dist < near.dist)) near = { dist, v: r.v, closing: dist > 1 ? ((cs.vx - r.fx * r.v) * dx + (cs.vz - r.fz * r.v) * dz) / dist : 0 };
     }
@@ -1061,6 +1113,7 @@ function frame(now) {
       rpm: cs.rpm, throttle: cs.thr, speed: cs.speed, slip: cs.slip, offRoad: cs.offRoad, rain: look.weather === 1,
       boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1][car.index] ?? 1, near,
     });
+    audio.siren(police.active && police.state === 'chase' ? Math.max(0.12, 1 - police.nearest / 170) : 0);
   }
   car.showCockpit(cameraMode === 2 && !menuOpen && !replay.playing && !photo.on);
   ghostDelta = ghost.update();
@@ -1090,7 +1143,7 @@ requestAnimationFrame(frame);
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
-  set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  police, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
     for (let k = 0; k < n; k++) tick(STEP, i);
@@ -1109,5 +1162,5 @@ window.__game = {
     return { throttle: s.speed < allow - 1 ? 1 : s.speed < allow ? 0.3 : 0, brake: s.speed > allow + 1 ? Math.min(1, (s.speed - allow) / 4) : 0, steer: Math.max(-1, Math.min(1, -delta / maxS)) };
   },
   drive(n, grade) { for (let k = 0; k < n; k++) tick(STEP, { handbrake: false, ...this.pilot(grade) }); return { ...car.state }; },
-  render() { car.present(1); race.present(1); traffic.present(1); updateCamera(1); world.follow(car.mesh.position); updateHud(); draw(); },
+  render() { car.present(1); race.present(1); traffic.present(1); police.present(1); updateCamera(1); world.follow(car.mesh.position); updateHud(); draw(); },
 };

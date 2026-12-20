@@ -67,9 +67,17 @@
     @media (max-width: 900px) { #menu { place-items: center; background: rgba(8,12,16,0.55); } }
     #go2 { margin-top: 8px; width: 100%; font: inherit; color: #fff; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2); border-radius: 10px; padding: 9px; cursor: pointer; display: none; }
     #go2:hover { background: rgba(255,255,255,0.15); }
-    #racePos { left: 20px; top: 104px; font-variant-numeric: tabular-nums; display: none; }
+    #racePos { left: 20px; top: 124px; font-variant-numeric: tabular-nums; display: none; }
     #racePos b { font-size: 26px; }
     body.race #racePos { display: block; }
+    #chase { left: 20px; top: 124px; font-variant-numeric: tabular-nums; display: none; min-width: 170px; }
+    #chase b { font-size: 20px; color: #ffb347; }
+    #chase #chaseInfo { font-size: 13px; opacity: 0.8; margin: 2px 0 6px; }
+    #chase .meter { display: flex; align-items: center; gap: 8px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; margin-top: 4px; transition: opacity 0.2s; }
+    #chase .meter span { width: 46px; }
+    #chase .meter i { flex: 1; height: 7px; border-radius: 4px; background: rgba(255,255,255,0.16); overflow: hidden; }
+    #chase .meter u { display: block; height: 100%; width: 0; background: #ff4a3d; }
+    body.chase #chase { display: block; }
     #count { position: fixed; left: 50%; top: 30%; transform: translate(-50%, -50%); font-size: 140px; font-weight: 800; text-shadow: 0 6px 30px rgba(0,0,0,0.6); pointer-events: none; opacity: 0; transition: opacity 0.15s; }
     #count.show { opacity: 1; }
     #results { position: fixed; inset: 0; display: none; place-items: center; z-index: 3; background: rgba(8,12,16,0.45); }
@@ -115,7 +123,7 @@
 
   /* ---- phones and tablets ---- */
   #touch { inset: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-  #laps, #racePos, #help { left: max(20px, env(safe-area-inset-left)); }
+  #laps, #racePos, #chase, #help { left: max(20px, env(safe-area-inset-left)); }
   #fsRow { display: flex; gap: 8px; margin-top: 8px; }
   #fsBtn { flex: 1; font: inherit; color: #fff; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2); border-radius: 10px; padding: 9px; cursor: pointer; }
   #fsBtn:hover { background: rgba(255,255,255,0.15); }
@@ -131,6 +139,7 @@
   body.compact #map { right: max(12px, env(safe-area-inset-right)); }
   body.compact #laps { top: 12px; padding: 7px 11px; }
   body.compact #racePos { top: 128px; padding: 6px 11px; }
+  body.compact #chase { top: 128px; padding: 6px 11px; }
   /* narrow screens (a phone held upright): menu rows wrap so the labels fit */
   @media (max-width: 520px) {
     #menu { padding: 0 3vw; }
@@ -153,6 +162,7 @@
     #resultsBox { padding: 14px 20px; } #resultsBox h1 { font-size: 22px; } #resultsBox td { padding: 4px; }
     body.compact #laps { font-size: 13px; } body.compact #laps b { font-size: 17px; } body.compact #dist { display: none; }
     body.compact #racePos { top: 90px; font-size: 13px; } body.compact #racePos b { font-size: 19px; }
+    body.compact #chase { top: 82px; min-width: 150px; } body.compact #chase b { font-size: 15px; } body.compact #chase #chaseInfo { font-size: 12px; margin-bottom: 2px; }
     #touch button { width: 68px; height: 68px; }
     #touch button.small { width: 46px; height: 46px; font-size: 14px; }
   }
@@ -198,6 +208,7 @@
       <div class="row" id="modeRow" style="grid-auto-flow:row;grid-template-columns:1fr 1fr">
         <button data-v="0">Race<small>Against three rivals</small></button><button data-v="1">Championship<small>Three rounds, points</small></button>
         <button data-v="2">Time trial<small>Chase your best lap</small></button><button data-v="3">Free drive<small>Open road with traffic</small></button>
+        <button data-v="4" style="grid-column:1 / -1">Police chase<small>Lose the patrol cars before they box you in</small></button>
       </div>
       <div id="raceOpts">
         <h2>Rivals</h2>
@@ -258,6 +269,10 @@
   </div>
 
   <div id="racePos" class="panel hud"><b id="posText">1st</b> <span id="posOf">of 4</span><div id="raceLap">Lap 1 / 1</div></div>
+  <div id="chase" class="panel hud"><b id="chaseTop">Pursuit</b><div id="chaseInfo"></div>
+    <div id="bustRow" class="meter"><span>Busted</span><i><u id="bustBar"></u></i></div>
+    <div id="escRow" class="meter"><span>Escape</span><i><u id="escBar" style="background:#3fd06f"></u></i></div>
+  </div>
   <div id="count"></div>
   <div id="flag" class="hud"></div>
   <div id="results">

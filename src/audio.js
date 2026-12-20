@@ -4,6 +4,7 @@ export function createAudio() {
   let osc1, osc2, osc3, engFilter, engGain, squealGain, squealFilter, windGain, rumbleGain, noiseBuf;
   let sub, subGain, intakeGain, intakeFilter, rainGain, wobble, wobbleGain;
   let whine, whineGain, kerbOsc, kerbGain, scrubGain, scrubFilter, otherOsc, otherFilter, otherGain, limitT = 0;
+  let sirenOsc = null, sirenGain = null;
   let recSrc = null, recFilter, recGain;   // the recorded engine loop, once it has loaded
   let musicOn = true, musicGain = null, musicTimer = 0, nextBar = 0, bar = 0;
   const noiseLoop = (filterType, freq, q) => {
@@ -162,6 +163,22 @@ export function createAudio() {
     // background music on or off; it is louder in the menu than while driving
     toggleMusic() { musicOn = !musicOn; return musicOn; },
     get music() { return musicOn; },
+    // a police siren, rising and falling. volume 0 = silent, 1 = right behind you
+    siren(volume) {
+      if (!ctx) return;
+      if (!sirenOsc) {
+        if (volume <= 0) return;
+        sirenOsc = ctx.createOscillator(); sirenOsc.type = 'sawtooth'; sirenOsc.frequency.value = 950;
+        const lfo = ctx.createOscillator(); lfo.type = 'triangle'; lfo.frequency.value = 0.85;
+        const depth = ctx.createGain(); depth.gain.value = 330;
+        lfo.connect(depth).connect(sirenOsc.frequency);
+        const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1100; f.Q.value = 0.7;
+        sirenGain = ctx.createGain(); sirenGain.gain.value = 0;
+        sirenOsc.connect(f).connect(sirenGain).connect(master);
+        sirenOsc.start(); lfo.start();
+      }
+      sirenGain.gain.setTargetAtTime(Math.max(0, Math.min(1, volume)) * 0.13, ctx.currentTime, 0.2);
+    },
     // a short tone: the start countdown and the finish
     beep(freq = 660, seconds = 0.18) {
       if (!ctx || !on) return;
