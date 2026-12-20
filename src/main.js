@@ -15,7 +15,7 @@ import { buildTrack } from './track.js';
 import { buildWorld } from './world.js';
 import { createCar } from './car.js';
 import { STRIPES, TINTS, RIMS, FLAMES, cleanLooks } from './looks.js';
-import { CARS, PAINTS, buildCarModel, disposeCar } from './carModel.js';
+import { CARS, PAINTS, buildCarModel, disposeCar, glowTexture } from './carModel.js';
 import { loadCarAssets, loadTraffic } from './carAssets.js';
 import { createRace } from './race.js';
 import { createTraffic } from './traffic.js';
@@ -608,7 +608,7 @@ function updateHud() {
     const p = race.position;
     el('posText').textContent = `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
     el('posOf').textContent = `of ${race.rule && race.state === 'racing' ? race.left : race.total}`;
-    el('raceLap').textContent = race.rule === 'last' ? `${'♥'.repeat(battle.lives)}${'♡'.repeat(Math.max(0, LIVES - battle.lives))} · ${race.left} car${race.left === 1 ? '' : 's'} left` : race.rule ? (race.state === 'finished' ? 'Knockout over' : `Last place out in ${Math.ceil(race.next)} s`) : `Lap ${race.lap} / ${race.laps} · ${fmt(race.time)}`;
+    el('raceLap').textContent = race.rule === 'hunt' ? huntLine() : race.rule === 'last' ? `${'♥'.repeat(battle.lives)}${'♡'.repeat(Math.max(0, LIVES - battle.lives))} · ${race.left} car${race.left === 1 ? '' : 's'} left` : race.rule ? (race.state === 'finished' ? 'Knockout over' : `Last place out in ${Math.ceil(race.next)} s`) : `Lap ${race.lap} / ${race.laps} · ${fmt(race.time)}`;
   }
   const c = race.count, countEl = el('count');
   el('onWait').style.display = online.waiting && !menuOpen ? '' : 'none';
@@ -905,14 +905,15 @@ let started = false;
 let dirty = false; // an event setting changed, so the next press starts afresh
 let mode = savedInt('ridgeline-run.mode2', 0, 5, 0);    // 0 race, 1 championship, 2 time trial, 3 free drive, 4 police chase, 5 online
 let battleOn = localStorage.getItem('ridgeline-run.battle') === '1';      // a race in which you may attack the others
-let rule = { 8: 'knockout', 9: 'last' }[localStorage.getItem('ridgeline-run.rule')] ?? null;     // a race that ends car by car
+const RULES = { 8: 'knockout', 9: 'last', 10: 'hunt' }, RULE_V = { knockout: 8, last: 9, hunt: 10 };
+let rule = RULES[localStorage.getItem('ridgeline-run.rule')] ?? null;     // a race that ends car by car
 let rivalCount = [3, 5, 7].includes(savedInt('ridgeline-run.rivals', 3, 7, 3)) ? savedInt('ridgeline-run.rivals', 3, 7, 3) : 3;
 let careerOn = localStorage.getItem('ridgeline-run.career') === '1';     // the next event of the career
 let raceLaps = savedInt('ridgeline-run.laps', 1, 8, 1);
 let level = savedInt('ridgeline-run.level', 0, 2, 1);   // 0 easy, 1 normal, 2 hard
 // the event as it will be driven: your own choices, or what the career asks for
 const ruleNow = () => (careerOn ? career.event.rule ?? null : mode === 0 ? rule : null), rivalsNow = () => (careerOn ? career.event.rivals ?? 3 : mode === 0 ? rivalCount : 3);
-const fights = () => (ruleNow() ? true : careerOn ? !!career.event.battle : battleOn), rivalLevel = () => (careerOn ? career.event.level ?? 1 : level);
+const fights = () => (ruleNow() === 'hunt' ? false : ruleNow() ? true : careerOn ? !!career.event.battle : battleOn), rivalLevel = () => (careerOn ? career.event.level ?? 1 : level);
 function aimCareer() { if (careerOn) mode = career.event.chase ? 4 : 0; }
 aimCareer();
 const upRow = el('upRow');
@@ -957,7 +958,7 @@ wire('springRow', (v) => setSetup({ springs: v }));
 wire('balanceRow', (v) => setSetup({ balance: v }));
 wire('weatherRow', (v) => setWeather(v));
 wire('qualityRow', (v) => setQuality(v));
-wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; careerOn = v === 7; localStorage.setItem('ridgeline-run.career', careerOn ? '1' : '0'); if (careerOn) { aimCareer(); dirty = true; syncMenu(); return; } rule = { 8: 'knockout', 9: 'last' }[v] ?? null; localStorage.setItem('ridgeline-run.rule', rule ? String(v) : ''); battleOn = v === 6; localStorage.setItem('ridgeline-run.battle', battleOn ? '1' : '0'); if (battleOn || rule) v = 0; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
+wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; careerOn = v === 7; localStorage.setItem('ridgeline-run.career', careerOn ? '1' : '0'); if (careerOn) { aimCareer(); dirty = true; syncMenu(); return; } rule = RULES[v] ?? null; localStorage.setItem('ridgeline-run.rule', rule ? String(v) : ''); battleOn = v === 6; localStorage.setItem('ridgeline-run.battle', battleOn ? '1' : '0'); if (battleOn || rule) v = 0; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
 wire('lapsRow', (v) => { raceLaps = v; localStorage.setItem('ridgeline-run.laps', String(v)); dirty = true; syncMenu(); });
 wire('rivalRow', (v) => { rivalCount = v; localStorage.setItem('ridgeline-run.rivals', String(v)); dirty = true; syncMenu(); });
 wire('levelRow', (v) => { level = v; localStorage.setItem('ridgeline-run.level', String(v)); dirty = true; syncMenu(); });
@@ -1022,7 +1023,7 @@ function startSession(on = null) {
   applyLook(L.time, L.weather);
   pace.halve = false; pace.uneven = 0; pace.settle = 30;      // each event gets a fresh chance at the screen's full speed
   loadTraffic(world.envMap).then((t) => world.roadside.userData.park(t));   // in case they did not arrive the first time
-  battle.stop(); traffic.stop(); police.stop(); chaseOver = false; chaseRun++; audio.siren(0); later = null;
+  patrolBar(false); battle.stop(); traffic.stop(); police.stop(); chaseOver = false; chaseRun++; audio.siren(0); later = null;
   officers.reset(); ending = null; heli.stop(); audio.chopper(0); el('bustFx').className = ''; document.body.classList.remove('ending');
   flagKind = ''; flagHold = 0; el('flag').className = 'hud';   // no flag left over from the last run
   if (on) {
@@ -1030,6 +1031,7 @@ function startSession(on = null) {
     car.placeOnRoad(slot.index, slot.side); if (on.battle) battle.start(1);
   } else if (mode < 2) {
     const slot = race.start({ laps, level: rivalLevel(), playerCar: car.index, count: rivalsNow(), rule: ruleNow(), boss: careerOn ? career.event.boss ?? null : null });
+    patrolBar(ruleNow() === 'hunt');
     car.placeOnRoad(slot.index, slot.side); if (mode === 0 && fights()) battle.start(rivalLevel());
   } else {
     race.stop();
@@ -1095,6 +1097,7 @@ const battlePay = () => (battle.on ? Math.min(500, battle.hits * 50) : 0), battl
 let onlinePaid = false, ownPaint = null;      // in an online race your car can be given another colour, so no two look alike
 // the race is over, or the room is: the car goes back to the start line behind the menu
 function offRoad() {
+  patrolBar(false);
   cond = null; skyRnd = Math.random; later = null; battle.stop(); race.stop();
   tuneCar();
   const own = savedInt(CAR_KEY, 0, CARS.length - 1, 0); if (car.index !== own || ownPaint !== null) { car.paint = ownPaint ?? car.paint; ownPaint = null; car.setCar(own); }
@@ -1126,10 +1129,38 @@ function showOnlineResults() {
   el('resAgain').textContent = 'Back to the room';
 }
 // Called once when you cross the line: prize money, championship points.
+// the pursuit line: how long is left, who is caught, and how close the nearest racer is to giving up
+function huntLine() {
+  const h = race.hunted, near = h.reduce((a, b) => (b.d < (a?.d ?? 1e9) ? b : a), null);
+  const left = Math.ceil(race.next), clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  return `Busted ${race.caught} · ${clock} left${near && near.held > 0.05 ? ` · ${near.name} ${'▮'.repeat(Math.round(near.held * 5))}${'▯'.repeat(5 - Math.round(near.held * 5))}` : near ? ` · nearest ${Math.round(near.d)} m` : ''}`;
+}
+// a light bar on your own car's roof while you are the police
+let patrol = null;
+function patrolBar(on) {
+  if (patrol) { car.mesh.remove(patrol.bar); patrol = null; }
+  if (!on) return;
+  const box = new THREE.Box3().setFromObject(car.mesh), top = box.max.y - car.mesh.position.y;
+  const bar = new THREE.Group(), lamps = [];
+  bar.position.set(0, top + 0.02, (car.noseZ + car.tailZ) / 2 - 0.25);
+  bar.add(new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.05, 0.26), new THREE.MeshStandardMaterial({ color: '#10141c' })));
+  for (const [colour, x] of [['#ff2a2a', 0.27], ['#2a6bff', -0.27]]) {
+    const mat = new THREE.MeshStandardMaterial({ color: colour, emissive: colour, emissiveIntensity: 0.3 }), box2 = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.11, 0.22), mat);
+    box2.position.set(x, 0.08, 0);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: colour, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    glow.position.set(x, 0.2, 0); glow.scale.setScalar(2.4); bar.add(box2, glow); lamps.push({ mat, glow });
+  }
+  car.mesh.add(bar); patrol = { bar, lamps };
+}
+function flashPatrol() {
+  if (!patrol) return;
+  const t = performance.now() / 1000, a = Math.floor(t * 6) % 2 === 0;
+  patrol.lamps.forEach((l, i) => { const lit = (i === 0) === a; l.mat.emissiveIntensity = lit ? 4 : 0.3; l.glow.material.opacity = lit ? 0.9 : 0; });
+}
 function settleRace() {
   shownLevel = rivalLevel();        // the career may have moved on by the time the results are shown
   const res = race.results, mine = res.find((r) => r.you);
-  const prize = Math.round(([1000, 600, 350, 150][mine.place - 1] || 100) * (race.rule ? 1.5 : race.laps) * (1 + (race.total - 4) * 0.08) * [0.7, 1, 1.4][rivalLevel()] / 10) * 10;
+  const prize = race.rule === 'hunt' ? Math.round((mine.caught * 500 + (mine.place === 1 ? 1000 : 0)) * [0.7, 1, 1.4][rivalLevel()] / 10) * 10 : Math.round(([1000, 600, 350, 150][mine.place - 1] || 100) * (race.rule ? 1.5 : race.laps) * (1 + (race.total - 4) * 0.08) * [0.7, 1, 1.4][rivalLevel()] / 10) * 10;
   profile.credits += prize + battlePay() + style.pay;
   let extra = (battlePay() ? ` · +${battlePay()} for hits` : '') + (style.pay ? ` · +${style.pay} for style` : '');
   if (mode === 1 && champ) {
@@ -1230,9 +1261,9 @@ function showResults(open) {
   el('resReplay').style.display = ''; el('resMenu').style.display = '';
   if (!open || !race.results) return;
   const res = race.results, mine = res.find((r) => r.you);
-  el('resTitle').textContent = mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
-  el('resSub').textContent = `${race.rule === 'last' ? 'Last car running' : race.rule ? 'Knockout' : `${race.laps} lap${race.laps > 1 ? 's' : ''}`} · ${['Easy', 'Normal', 'Hard'][shownLevel]} rivals · ${car.spec.name} · ${settled}${battleLine()}`;
-  let html = res.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.place}</td><td>${r.name}${r.car ? ` <small style="opacity:.6">${r.car}</small>` : ''}</td><td>${race.rule ? (r.ko === null ? 'Still running' : `Out at ${fmt(r.ko)}`) : r.dnf ? 'Did not finish' : fmt(r.time)}${r.penalty ? ` <small style="opacity:.6">incl. +${r.penalty} s</small>` : ''}</td></tr>`).join('');
+  el('resTitle').textContent = race.rule === 'hunt' ? (mine.place === 1 ? 'Every racer busted!' : `You busted ${mine.caught} of ${res.length - 1}`) : mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
+  el('resSub').textContent = `${race.rule === 'hunt' ? 'Police pursuit' : race.rule === 'last' ? 'Last car running' : race.rule ? 'Knockout' : `${race.laps} lap${race.laps > 1 ? 's' : ''}`} · ${['Easy', 'Normal', 'Hard'][shownLevel]} rivals · ${car.spec.name} · ${settled}${battleLine()}`;
+  let html = res.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.place}</td><td>${r.name}${r.car ? ` <small style="opacity:.6">${r.car}</small>` : ''}</td><td>${race.rule === 'hunt' ? (r.you ? fmt(r.time) : r.busted ? `Busted at ${fmt(r.ko)}` : r.escaped ? `Got away at ${fmt(r.ko)}` : 'Still on the run') : race.rule ? (r.ko === null ? 'Still running' : `Out at ${fmt(r.ko)}`) : r.dnf ? 'Did not finish' : fmt(r.time)}${r.penalty ? ` <small style="opacity:.6">incl. +${r.penalty} s</small>` : ''}</td></tr>`).join('');
   let again = 'Race again';
   if (mode === 1 && champ) {
     const over = champ.round >= ROUNDS.length;
@@ -1260,7 +1291,7 @@ function syncMenu() {
   mark('stripeRow', looks[0]); mark('tintRow', looks[1]); mark('rimRow', looks[3]); mark('flameRow', looks[4]); if (document.activeElement !== el('numBox')) el('numBox').value = looks[2] || ''; el('tintRow').style.display = looks[0] ? '' : 'none';
   mark('paintRow', car.paint); mark('carRow', car.index); mark('timeRow', time); mark('weatherRow', weather); mark('qualityRow', quality);
   mark('gearboxRow', car.manual ? 1 : 0); mark('tyreRow', setup.tyres); mark('gearingRow', setup.gearing); mark('springRow', setup.springs); mark('balanceRow', setup.balance);
-  mark('modeRow', careerOn ? 7 : mode === 0 && rule ? (rule === 'last' ? 9 : 8) : mode === 0 && battleOn ? 6 : mode); mark('rivalRow', rivalCount); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
+  mark('modeRow', careerOn ? 7 : mode === 0 && rule ? RULE_V[rule] : mode === 0 && battleOn ? 6 : mode); mark('rivalRow', rivalCount); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
   document.body.classList.toggle('online', mode === 5); document.body.classList.toggle('onrace', online.live);
   const E = career.event;
   el('careerLine').textContent = career.done ? 'Completed. Drive the last event again' : `Event ${career.step + 1} of ${EVENTS.length}: ${E.name}`;
@@ -1278,7 +1309,7 @@ function syncMenu() {
   el('credits').textContent = `${profile.credits} credits`;
   const fresh = !started || dirty;
   const round = champ && champ.round < ROUNDS.length ? champ.round : 0;
-  el('go').textContent = fresh ? careerOn ? `Start: ${E.name}` : [rule ? (rule === 'last' ? 'Start the fight' : 'Start the knockout') : battleOn ? 'Start the battle' : 'Start race', round ? `Start round ${round + 1}` : 'Start championship', 'Start time trial', 'Start free drive', 'Start the chase', ''][mode] : 'Resume';
+  el('go').textContent = fresh ? careerOn ? `Start: ${E.name}` : [rule ? ({ last: 'Start the fight', knockout: 'Start the knockout', hunt: 'Start the pursuit' }[rule]) : battleOn ? 'Start the battle' : 'Start race', round ? `Start round ${round + 1}` : 'Start championship', 'Start time trial', 'Start free drive', 'Start the chase', ''][mode] : 'Resume';
   const ob = mode === 5 ? online.button() : null;
   if (ob) el('go').textContent = ob.text || '';
   el('go').style.display = ob?.hidden ? 'none' : ''; el('go').disabled = !!ob?.off;
@@ -1286,7 +1317,7 @@ function syncMenu() {
   el('go2').style.display = fresh || mode === 5 ? 'none' : 'block';
   const km = (track.length / 1000).toFixed(1);
   el('menuSub').textContent = mode === 5 ? 'Race real people, live. Create a room and send the link, or join with a code.' : fresh ? careerOn ? `${E.name}: ${ROUTES[E.route].name}, ${['day', 'evening', 'night', 'dusk'][E.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow'][E.weather]}. ${E.chase ? 'Get away from the police.' : `${E.rule === 'knockout' ? 'Knockout: last place goes out every 30 seconds' : E.rule === 'last' ? 'Four hits and you are out' : `${E.boss ? `Race ${E.boss.name}, who has never been beaten, ` : E.battle ? 'A battle race, ' : ''}${E.laps} lap${E.laps > 1 ? 's' : ''}`}. ${E.place === 1 ? 'Win' : `Finish ${nth(E.place)} or better`} to move on.`} Pays ${E.pay} credits.` : [
-    rule === 'knockout' ? `${ROUTES[route].name}. Every 30 seconds the car in last place goes out. Powers are allowed. Be the one who is left.` : rule === 'last' ? `${ROUTES[route].name}. Every car can take four hits. Collect powers, ram, and be the last car running.` : battleOn ? `${ROUTES[route].name}, ${km} km. Drive through the glowing crates for a power, then use it on your rivals. Ram with the nitro on to spin them.` : `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
+    rule === 'hunt' ? `${ROUTES[route].name}. You are the police. Street racers have a head start: stay right on each one until it pulls over, before it gets away. Four minutes.` : rule === 'knockout' ? `${ROUTES[route].name}. Every 30 seconds the car in last place goes out. Powers are allowed. Be the one who is left.` : rule === 'last' ? `${ROUTES[route].name}. Every car can take four hits. Collect powers, ram, and be the last car running.` : battleOn ? `${ROUTES[route].name}, ${km} km. Drive through the glowing crates for a power, then use it on your rivals. Ram with the nitro on to spin them.` : `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
     `Four rounds on the first three routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
     `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
     `${ROUTES[route].name}, ${km} km. No clock, just the road and some traffic.`,
@@ -1419,6 +1450,8 @@ function tick(dt, inp) {
   car.step(dt, inp);
   const r = race.update(dt, car);
   battle.update(dt);
+  if (r.bust) { note(`${r.bust.name} pulled over — busted!`); audio.beep(880, 0.4); }
+  if (r.escape) note(`${r.escape.name} got away`);
   if (r.ko) { note(r.ko.you ? 'You were last: you are out' : `${r.ko.name} is out`); audio.beep(r.ko.you ? 220 : 700, 0.5); }
   if (r.sore && !r.ko) note(`${r.sore.name} will not forget that`);
   if (r.beep) audio.beep(r.beep, r.beep > 500 ? 0.5 : 0.18);
@@ -1659,6 +1692,7 @@ function autopilot(grade = 0.7, top = 1e9) {
 }
 function frame(now) {
   requestAnimationFrame(frame);   // asked for first, so one bad frame cannot stop the game for good
+  flashPatrol();
   if (pace.halve && (pace.odd = !pace.odd)) return;   // an even 60 a second on a faster screen
   const took = (now - last) / 1000, dt = Math.min(0.1, took);
   last = now;
@@ -1689,7 +1723,7 @@ function frame(now) {
       boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1, 1.3, 0.78, 0.62][car.index] ?? 1, car: Math.min(car.index, 2), near,
       inside: cameraMode === 2, crowd: crowdNoise(cs), sea: world.seaAt(cs.idx), calm: Math.max(0, 1 - Math.abs(cs.speed) / 14),
     });
-    audio.siren(police.active && police.state === 'chase' ? Math.max(0.12, 1 - police.nearest / 170) : police.state === 'busted' ? 0.5 : 0, sirenShift(cs));
+    audio.siren(race.rule === 'hunt' && race.state === 'racing' ? 0.5 : police.active && police.state === 'chase' ? Math.max(0.12, 1 - police.nearest / 170) : police.state === 'busted' ? 0.5 : 0, sirenShift(cs));
     updateHeli(dt);
     audio.chopper(heli.active ? Math.max(0.08, 1 - heli.dist / 240) : 0);
   }

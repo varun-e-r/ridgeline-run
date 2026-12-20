@@ -83,7 +83,8 @@ export function createRace(scene, track, info, envMap) {
   const me = { pen: 0, lap: -1, lastIdx: 0, prog: 0, time: 0, done: false };
   let results = null;
   let rule = null, ruleT = 0;              // 'knockout': the last car goes out every so often. 'last': the last car running wins
-  const EVERY = 30;
+  let huntLevel = 1;
+  const EVERY = 30, HUNT_TIME = 240, HOLD = 3, AWAY = 650;     // a pursuit: four minutes; three seconds held close to bust a racer; this far ahead and they have got away
 
   // How fast each bit of road can be taken: limited by the bend, and by having to brake for the next one.
   function speedProfile(aLat, top) {
@@ -275,7 +276,8 @@ export function createRace(scene, track, info, envMap) {
   // count: how many rivals. boss: { name, skill, car, paint }, who starts at the front
   function start({ laps: n = 1, level = 1, playerCar = 0, count: many = 3, rule: how = null, boss = null } = {}) {
     clear();
-    rule = how; ruleT = EVERY + 12; ended = false;
+    huntLevel = Math.max(0, Math.min(2, level));
+    rule = how; ruleT = rule === 'hunt' ? HUNT_TIME : EVERY + 12; ended = false;
     laps = rule ? 99 : n;
     const stopLap = !rule && n >= 7 ? Math.floor(n / 2) : 0;      // rivals stop once, on different laps
     const k = LEVELS[level] ?? LEVELS[1];
@@ -301,6 +303,7 @@ export function createRace(scene, track, info, envMap) {
         u: N - GRID[i][0], lat: GRID[i][1], latRate: 0, passing: null, passSide: 1, slipIn: 20 + Math.random() * 40 * d.skill, wide: 0, braking: false, v: 0, lap: -1, prog: -GRID[i][0], time: 0, done: false, wheelR: spec.wheelR,
       };
       rivals.push(r);
+      if (rule === 'hunt') { const k = (70 + i * 35) / ds; r.u = (r.u + k) % N; r.prog += k; }      // the racers get a head start on the patrol car
       pose(r, true);
     });
     setLights(lit, envLevel);
@@ -397,6 +400,20 @@ export function createRace(scene, track, info, envMap) {
       if (waitT > DNF_AFTER) { me.done = true; me.time = clock; out.finished = true; out.dnf = true; state = 'finished'; finish(); }
     }
 
+    if (rule === 'hunt' && state === 'racing') {
+      ruleT -= dt;
+      const close = running().reduce((a, r) => { const d = Math.hypot(r.x - s.x, r.z - s.z); return d < a.d ? { r, d } : a; }, { r: null, d: 1e9 }).r;
+      for (const r of running()) {
+        const d = Math.hypot(r.x - s.x, r.z - s.z), gap = (r.prog - me.prog) * ds;
+        // stay right on a racer and it gives up and pulls over; slow it down and it gives up sooner. One at a time.
+        if (d < 9 && r === close) r.held = (r.held || 0) + dt * (d < 4.5 ? 1.5 : 1) * (r.v < 12 ? 1.6 : 1);
+        else r.held = Math.max(0, (r.held || 0) - dt * 0.6);
+        if (r.held >= HOLD) { r.busted = true; out.bust = r; eliminate(r, out); }
+        else if (gap > AWAY) { r.escaped = true; r.mesh.visible = false; out.escape = r; eliminate(r, out); }
+        if (state !== 'racing') return out;
+      }
+      if (ruleT <= 0) { me.done = true; me.time = clock; state = 'finished'; finish(); out.finished = true; return out; }
+    }
     if (rule === 'knockout' && state === 'racing') {
       const was = ruleT; ruleT -= dt;
       for (const k of [5, 3, 2, 1]) if (was > k && ruleT <= k) out.beep = 520;
@@ -428,7 +445,7 @@ export function createRace(scene, track, info, envMap) {
       r.turn += (0 - r.turn) * Math.min(1, dt * 3);           // straightens up as it drives away
       // a little help for whoever is far behind, so the race stays close
       const gapToMe = (r.prog - me.prog) * ds;
-      const band = rule === 'last' ? (gapToMe > 45 ? 0.8 : gapToMe < -45 ? 1.12 : 1) : gapToMe > 120 ? 0.94 : gapToMe < -120 ? 1.05 : 1;      // the last car running: everyone stays together
+      const band = rule === 'hunt' ? (gapToMe > 320 ? 0.95 : gapToMe < 50 ? 1.12 : 1.06) * [0.9, 1, 1.04][huntLevel] : rule === 'last' ? (gapToMe > 45 ? 0.8 : gapToMe < -45 ? 1.12 : 1) : gapToMe > 120 ? 0.94 : gapToMe < -120 ? 1.05 : 1;      // the last car running: everyone stays together
       // tyres lose a little with every lap since the last stop
       let target = r.profile[Math.floor(r.u) % N] * band * live * (1 - 0.03 * Math.min(1, Math.max(0, r.prog - r.fresh) / (6 * N)));
       if (r.b) target *= r.b.drain > 0 ? 0.7 : r.b.surge > 0 ? 1.12 : 1;      // battle: nitro stolen, or a bottle to burn
@@ -523,6 +540,12 @@ export function createRace(scene, track, info, envMap) {
     return all;
   }
   function finish() {
+    if (rule === 'hunt') {                 // a pursuit: who was caught, and who got away
+      const caught = rivals.filter((r) => r.busted).length;
+      results = [{ name: 'You', you: true, ko: null, time: clock, place: caught === rivals.length ? 1 : 2, caught },
+        ...rivals.map((r) => ({ place: '–', name: r.name, car: r.car, ko: r.busted || r.escaped ? r.ko : null, busted: !!r.busted, escaped: !!r.escaped, time: r.ko ?? clock }))];
+      return;
+    }
     if (rule) {                            // the longer you lasted, the better your place
       results = [{ name: 'You', you: true, ko: me.ko, prog: me.prog }, ...rivals.map((r) => ({ name: r.name, car: r.car, ko: r.ko ?? (r.out ? 0 : null), prog: r.prog }))]
         .sort((a, b) => (b.ko ?? Infinity) - (a.ko ?? Infinity) || b.prog - a.prog).map((e, i) => ({ ...e, time: e.ko ?? clock, place: i + 1 }));
@@ -541,7 +564,7 @@ export function createRace(scene, track, info, envMap) {
     // the people models arrive a moment after the page: cars already on the grid get their drivers then
     setPeople(p) { api.people = p; rivals.forEach((r, i) => { if (!r.hasDriver) r.hasDriver = seatDriver(r.built, r.spec, i); }); },
     start, startOnline, place, sync, stop, update, eliminate: (r) => eliminate(r.you ? me : r, null),
-    get rule() { return rule; }, get next() { return Math.max(0, ruleT); }, get left() { return running().length + (me.done && me.ko !== null ? 0 : 1); },
+    get rule() { return rule; }, get next() { return Math.max(0, ruleT); }, get hunted() { return running().map((r) => ({ name: r.name, held: (r.held || 0) / HOLD, d: Math.hypot(r.x - meCar.x, r.z - meCar.z) })); }, get caught() { return rivals.filter((r) => r.busted).length; }, get left() { return running().length + (me.done && me.ko !== null ? 0 : 1); },
     get online() { return !!online; }, get mine() { return me; }, standings, upset, setLights, setGrip,
     repose() { for (const r of rivals) pose(r, true); },
     present(a) { for (const r of rivals) presentPose(r, a); },

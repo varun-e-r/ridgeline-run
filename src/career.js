@@ -21,6 +21,7 @@ export const EVENTS = [
   { name: 'White ridge', route: 0, time: 0, weather: 4, laps: 1, level: 1, place: 1, pay: 2200 },
   { name: 'Lighthouse run', route: 2, time: 3, weather: 0, laps: 1, level: 2, place: 2, rivals: 5, pay: 2600 },
   { name: 'Still running', route: 1, time: 2, weather: 0, level: 2, place: 1, rule: 'last', rivals: 5, pay: 3000 },
+  { name: 'On patrol', route: 2, time: 1, weather: 0, level: 1, place: 1, rule: 'hunt', rivals: 3, pay: 2200 },
   { name: 'Red rock', route: 3, time: 0, weather: 0, laps: 1, level: 1, place: 2, rivals: 5, pay: 2400 },
   { name: 'Over the pass', route: 4, time: 1, weather: 0, laps: 1, level: 2, place: 2, rivals: 5, pay: 2800 },
   { name: 'City lights', route: 5, time: 2, weather: 0, laps: 2, level: 2, place: 1, rivals: 7, battle: true, pay: 3400 },
@@ -29,23 +30,25 @@ export const EVENTS = [
 ];
 
 // e: { kind: 'race' | 'chase', place, dnf, level, laps, weather, time, battle, hits, taken, damage, drift, near, away, secs, pursuit, online }
+const won = (e) => e.place === 1 && e.rule !== 'hunt';      // a pursuit is not a race win
 export const GOALS = [
-  { id: 'win', text: 'Win a race', pay: 300, ok: (e) => e.place === 1 },
-  { id: 'winhard', text: 'Win against hard rivals', pay: 800, ok: (e) => e.place === 1 && e.level === 2 && !e.online },
-  { id: 'rain', text: 'Win in the rain', pay: 500, ok: (e) => e.place === 1 && e.weather === 1 },
-  { id: 'snow', text: 'Win in the snow', pay: 600, ok: (e) => e.place === 1 && e.weather === 4 },
-  { id: 'night', text: 'Win at night', pay: 500, ok: (e) => e.place === 1 && e.time === 2 },
-  { id: 'clean', text: 'Win without a scratch', pay: 700, ok: (e) => e.place === 1 && e.damage < 0.005 && !e.battle },
+  { id: 'win', text: 'Win a race', pay: 300, ok: (e) => won(e) },
+  { id: 'winhard', text: 'Win against hard rivals', pay: 800, ok: (e) => won(e) && e.level === 2 && !e.online },
+  { id: 'rain', text: 'Win in the rain', pay: 500, ok: (e) => won(e) && e.weather === 1 },
+  { id: 'snow', text: 'Win in the snow', pay: 600, ok: (e) => won(e) && e.weather === 4 },
+  { id: 'night', text: 'Win at night', pay: 500, ok: (e) => won(e) && e.time === 2 },
+  { id: 'clean', text: 'Win without a scratch', pay: 700, ok: (e) => won(e) && e.damage < 0.005 && !e.battle },
   { id: 'hits5', text: 'Land 5 hits in one battle', pay: 500, ok: (e) => e.battle && e.hits >= 5 },
   { id: 'untouched', text: 'Win a battle without being hit', pay: 900, ok: (e) => e.battle && e.place === 1 && e.taken === 0 },
   { id: 'drift', text: 'Score 1,500 in a single drift', pay: 400, ok: (e) => e.drift >= 1500 },
   { id: 'near', text: 'Pass 10 cars closely in one run', pay: 400, ok: (e) => e.near >= 10 },
-  { id: 'long', text: 'Win a race of 5 laps or more', pay: 1200, ok: (e) => e.place === 1 && e.laps >= 5 },
+  { id: 'long', text: 'Win a race of 5 laps or more', pay: 1200, ok: (e) => won(e) && e.laps >= 5 },
   { id: 'away', text: 'Get away from the police', pay: 600, ok: (e) => e.away },
   { id: 'away4', text: 'Get away from pursuit level 4', pay: 1500, ok: (e) => e.away && e.pursuit >= 4 },
   { id: 'knock', text: 'Win a knockout race', pay: 700, ok: (e) => e.rule === 'knockout' && e.place === 1 },
   { id: 'last', text: 'Be the last car running', pay: 800, ok: (e) => e.rule === 'last' && e.place === 1 },
-  { id: 'crowd', text: 'Win against seven rivals', pay: 1000, ok: (e) => e.place === 1 && e.rivals >= 7 },
+  { id: 'crowd', text: 'Win against seven rivals', pay: 1000, ok: (e) => won(e) && e.rivals >= 7 },
+  { id: 'cop', text: 'As the police, bust every racer', pay: 900, ok: (e) => e.rule === 'hunt' && e.place === 1 },
   { id: 'boss', text: 'Beat Vesper', pay: 3000, ok: (e) => e.boss && e.place === 1 },
   { id: 'friend', text: 'Finish an online race', pay: 400, ok: (e) => e.online && e.place > 0 && !e.dnf },
 ];
