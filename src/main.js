@@ -38,9 +38,11 @@ const effects = createEffects(scene);
 const race = createRace(scene, track, world.info, world.envMap);
 const traffic = createTraffic(scene, track, world.info, world.envMap);
 const rainFx = createRain(scene);
+let crowd = null;
 // People: the crowd, the marshals and the drivers appear as soon as their models have loaded.
 loadPeople().then((people) => {
-  scene.add(buildCrowd(people, world.trackside.userData.clusters, world.trackside.userData.marshals));
+  crowd = buildCrowd(people, world.trackside.userData.clusters, world.trackside.userData.marshals);
+  scene.add(crowd);
   race.people = people;
   car.setPeople(people);
 }).catch((e) => console.warn('People could not be loaded', e));
@@ -1010,6 +1012,7 @@ function frame(now) {
   updateEffects(menuOpen || replay.playing ? 0 : dt, inp);
   if (!replay.playing) updateCamera(dt);
   rainFx.update(dt, camera, car.state.vx, car.state.vz);
+  crowd?.userData.update(Math.min(dt, 0.05), car.mesh.position);
   world.follow(car.mesh.position);
   updateHud();
   draw();

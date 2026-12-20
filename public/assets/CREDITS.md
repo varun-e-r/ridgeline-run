@@ -30,4 +30,4 @@ Music and most sound effects are generated live by the game's own code; the one 
 
 ## People
 
-The spectators, marshals and drivers are five models by Quaternius, downloaded from Poly Pizza (https://poly.pizza/u/Quaternius), licence CC0: "Man", "Woman", "Woman Casual", "Woman in Dress" and "Worker" (`people/*.glb`). Each is frozen in a pose taken from its own animations (standing, clapping, sitting); some shirts are recoloured.
+The spectators, marshals and drivers are five models by Quaternius, downloaded from Poly Pizza (https://poly.pizza/u/Quaternius), licence CC0: "Man", "Woman", "Woman Casual", "Woman in Dress" and "Worker" (`people/*.glb`). They move using their own animations (standing, clapping, jumping, sitting); some shirts are recoloured, and the phones some of them hold are added by the game.
