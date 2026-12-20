@@ -225,7 +225,7 @@ export function glowTexture() {
   return glowTex;
 }
 
-// ----- The garage: three original cars. Each has its own shape, colour and handling.
+// ----- The garage: original cars. Each has its own shape, colour and handling.
 // body / cabin rows are [z, halfWidth, yBottom, yTop] from nose to tail.
 // The cabin always has six rows: screen base, screen top, roof, roof rear, rear glass, tail.
 export const CARS = [
@@ -261,6 +261,49 @@ export const CARS = [
     name: 'Wren Cup', blurb: 'Light mid-engined racer',
     paint: '#e3a50f', caliper: '#1d1f22', wheelR: 0.32, axleZ: 1.18, wheelX: 0.75, spoiler: 'roof', mouthTop: 0.0, pipes: 1,
     handling: { engine: 6.8, vmax: 50, grip: 12.5, brake: 16, lock: 0.7, wheelbase: 2.3 },
+    body: [
+      [1.95, 0.66, 0.32, 0.56], [1.80, 0.80, 0.25, 0.66], [1.50, 0.86, 0.22, 0.76], [1.05, 0.88, 0.21, 0.83],
+      [0.40, 0.88, 0.21, 0.88], [-0.30, 0.89, 0.21, 0.90], [-0.95, 0.90, 0.22, 0.92], [-1.50, 0.89, 0.25, 0.93],
+      [-1.82, 0.84, 0.30, 0.91], [-1.95, 0.74, 0.38, 0.84],
+    ],
+    cabin: [
+      [0.92, 0.66, 0.82, 0.86], [0.40, 0.73, 0.86, 1.32], [-0.30, 0.74, 0.88, 1.38],
+      [-1.05, 0.73, 0.88, 1.36], [-1.62, 0.69, 0.88, 1.16], [-1.90, 0.62, 0.88, 0.93],
+    ],
+  },
+  // the next three: body rows only for the rare case that their model does not load
+  {
+    name: 'Kestrel R', blurb: 'Light rally coupé, at home on dirt', rally: true,
+    paint: '#c41a12', caliper: '#d9d9d9', wheelR: 0.3, axleZ: 1.25, wheelX: 0.72, spoiler: 'lip', mouthTop: 0, pipes: 1,
+    handling: { engine: 7.6, vmax: 54, grip: 13.4, brake: 16, lock: 0.68, wheelbase: 2.49 },
+    body: [
+      [1.95, 0.66, 0.32, 0.56], [1.80, 0.80, 0.25, 0.66], [1.50, 0.86, 0.22, 0.76], [1.05, 0.88, 0.21, 0.83],
+      [0.40, 0.88, 0.21, 0.88], [-0.30, 0.89, 0.21, 0.90], [-0.95, 0.90, 0.22, 0.92], [-1.50, 0.89, 0.25, 0.93],
+      [-1.82, 0.84, 0.30, 0.91], [-1.95, 0.74, 0.38, 0.84],
+    ],
+    cabin: [
+      [0.92, 0.66, 0.82, 0.86], [0.40, 0.73, 0.86, 1.32], [-0.30, 0.74, 0.88, 1.38],
+      [-1.05, 0.73, 0.88, 1.36], [-1.62, 0.69, 0.88, 1.16], [-1.90, 0.62, 0.88, 0.93],
+    ],
+  },
+  {
+    name: 'Torrent V8', blurb: 'Big-engined muscle car', loud: true,
+    paint: '#c8701a', caliper: '#202020', wheelR: 0.33, axleZ: 1.37, wheelX: 0.86, spoiler: 'lip', mouthTop: 0, pipes: 2,
+    handling: { engine: 10.2, vmax: 67, grip: 11.2, brake: 14, lock: 0.55, wheelbase: 2.74 },
+    body: [
+      [1.95, 0.66, 0.32, 0.56], [1.80, 0.80, 0.25, 0.66], [1.50, 0.86, 0.22, 0.76], [1.05, 0.88, 0.21, 0.83],
+      [0.40, 0.88, 0.21, 0.88], [-0.30, 0.89, 0.21, 0.90], [-0.95, 0.90, 0.22, 0.92], [-1.50, 0.89, 0.25, 0.93],
+      [-1.82, 0.84, 0.30, 0.91], [-1.95, 0.74, 0.38, 0.84],
+    ],
+    cabin: [
+      [0.92, 0.66, 0.82, 0.86], [0.40, 0.73, 0.86, 1.32], [-0.30, 0.74, 0.88, 1.38],
+      [-1.05, 0.73, 0.88, 1.36], [-1.62, 0.69, 0.88, 1.16], [-1.90, 0.62, 0.88, 0.93],
+    ],
+  },
+  {
+    name: 'Bastion', blurb: 'Armoured truck: slow, but shrugs off hits', heavy: true,
+    paint: '#55603f', caliper: '#202020', wheelR: 0.48, axleZ: 2.0, wheelX: 1.0, spoiler: 'lip', mouthTop: 0, pipes: 1,
+    handling: { engine: 7.2, vmax: 46, grip: 11.8, brake: 13, lock: 0.5, wheelbase: 4.0 },
     body: [
       [1.95, 0.66, 0.32, 0.56], [1.80, 0.80, 0.25, 0.66], [1.50, 0.86, 0.22, 0.76], [1.05, 0.88, 0.21, 0.83],
       [0.40, 0.88, 0.21, 0.88], [-0.30, 0.89, 0.21, 0.90], [-0.95, 0.90, 0.22, 0.92], [-1.50, 0.89, 0.25, 0.93],

@@ -300,7 +300,8 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
 
     // Forward forces.
     let a = 0, drive = 0, spin = 0;
-    const traction = grip * (s.boost ? 0.95 : 0.82) * (off ? 0.55 : 1) * (1 + (api.tune.engine - 1) * 0.9);   // a tuned engine comes with the gearing to use it
+    const loose = spec.rally ? 0.82 : 0.55;                            // a rally car keeps more of its grip on dirt
+    const traction = grip * (s.boost ? 0.95 : 0.82) * (off ? loose : 1) * (1 + (api.tune.engine - 1) * 0.9);   // a tuned engine comes with the gearing to use it
      // the most the rear tyres can put down
     s.limiter = false;
     if (s.thr > 0 && !inp.hold) {
@@ -330,7 +331,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     }
     if (wl + wr > 0.1) a -= vf * 0.035 * (wl + wr);                    // ploughing through water
     if (s.y < WATER_Y - 0.35) a -= vf * 4 + (Math.abs(vf) > 1 ? Math.sign(vf) * 9 : vf * 9);   // in the lake or the sea
-    if (off) a -= vf * 0.9;                                           // grass slows you down
+    if (off) a -= vf * (spec.rally ? 0.45 : 0.9);                                           // grass slows you down
     a -= 9.81 * Math.sin(s.pitch);                                    // hills
     if (inp.handbrake || inp.hold) a -= Math.sign(vf) * Math.min(Math.abs(vf) / dt, 7);
     vf += a * dt;
@@ -345,7 +346,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     // brakes set to the rear leave the back of the car light under braking, so it turns in more keenly but slides sooner
     const rearLight = vf > 0.5 ? (U.balance - 1) * 0.1 * s.brk : 0;
     const share = Math.sqrt(1 - 0.3 * use * use) * (1 - 0.3 * s.spin) * (1 - 0.18 * sliding) * (1 - Math.max(0, rearLight));
-    const gripLimit = (inp.handbrake ? 5 : grip * share) * (off ? 0.55 : 1);
+    const gripLimit = (inp.handbrake ? 5 : grip * share) * (off ? loose : 1);
     const want = -vl * (1 - Math.exp(-(inp.handbrake ? 3 : 12) * dt));
     const dvl = clamp(want, -gripLimit * dt, gripLimit * dt);
     const lateral = Math.abs(want) > gripLimit * dt ? Math.min(1, Math.abs(vl) / 6) : 0;

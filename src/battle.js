@@ -217,8 +217,8 @@ export function createBattle(scene, track, info, game) {
       b.drain = 2; b.safe = 1.5;
       if (c.you) { car.nitro = 0; game.shake(0.3); }
     } else {
-      b.whirl = WHIRL; b.side = Math.random() < 0.5 ? 1 : -1; b.safe = SAFE; b.drain = 0;
-      if (c.you) { car.hurtBy(0.04); game.shake(1); } else { race.upset(c, 'whirl'); c.power = Math.max(0.7, c.power * 0.985); }
+      b.whirl = WHIRL * (c.you && car.spec.heavy ? 0.55 : 1); b.side = Math.random() < 0.5 ? 1 : -1; b.safe = SAFE; b.drain = 0;
+      if (c.you) { car.hurtBy(car.spec.heavy ? 0.015 : 0.04); game.shake(1); } else { race.upset(c, 'whirl'); c.power = Math.max(0.7, c.power * 0.985); }
       game.fx('spin', loud(c));
     }
     if (c.you) { me.taken++; game.note(by && !by.you ? by.name + SAY[way][0] : 'You hit the oil'); game.send([ACT.hit, by?.n ?? (by?.you ? game.myN() : 0), WAYS.indexOf(way), oil?.id ?? 0]); game.changed(); }
@@ -234,7 +234,7 @@ export function createBattle(scene, track, info, game) {
     const a = mine(), b = other(r), d = Math.hypot(b.x - a.x, b.z - a.z) || 1, nx = (b.x - a.x) / d, nz = (b.z - a.z) / d;
     const into = game.before ? game.before.x * nx + game.before.z * nz : a.vx * nx + a.vz * nz, back = -(b.vx * nx + b.vz * nz);
     const boosting = b.remote ? !!(b.net?.flags & 2) : b.b.surge > 0 || b.b.mad > 0;
-    if (into > back) { if (hit * (car.state.boost ? 1.8 : 1) >= RAM) strike(b, 'ram', a); }
+    if (into > back) { if (hit * (car.state.boost ? 1.8 : 1) * (car.spec.heavy ? 1.7 : 1) >= RAM) strike(b, 'ram', a); }
     else if (hit * (boosting ? (b.remote ? 1.8 : 3) : 1) >= RAM) strike(a, 'ram', b);
   }
 

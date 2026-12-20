@@ -863,7 +863,7 @@ function setQuality(q) {
 }
 
 // ---------- your progress: credits, and the cars and routes you own ----------
-const CAR_PRICE = [0, 6000, 2000];
+const CAR_PRICE = [0, 6000, 2000, 3500, 5500, 7000];
 const ROUTE_PRICE = [0, 1500, 3000, 2500, 3500, 4000];
 const PROFILE_KEY = 'ridgeline-run.profile';
 const profile = (() => {
@@ -1362,7 +1362,7 @@ const replay = (() => {
       while (next < marks.length && marks[next].at <= i) marks[next++].run();
       car.showHurt(a[e + 5], a[e + 6]); car.shakeParts(v);
       wreck.update(dt * rate); battle.replayStep(dt * rate);
-      audio.update({ rpm: mix(e) * (rate < 1 ? 0.6 : 1), throttle: mix(e + 1), speed: v, slip: mix(e + 3), offRoad: false, rain: look.weather === 1, voice: [1, 1.22, 1.1][car.index] ?? 1, car: car.index, boost: a[e + 4] > 0 });
+      audio.update({ rpm: mix(e) * (rate < 1 ? 0.6 : 1), throttle: mix(e + 1), speed: v, slip: mix(e + 3), offRoad: false, rain: look.weather === 1, voice: [1, 1.22, 1.1, 1.3, 0.78, 0.62][car.index] ?? 1, car: car.index, boost: a[e + 4] > 0 });
       race.rivals.forEach((r, n) => {
         const o = 6 + n * 4;
         if (o >= a.length - TAIL) return;
@@ -1686,7 +1686,7 @@ function frame(now) {
     }
     audio.update({
       rpm: cs.rpm, throttle: cs.thr, speed: cs.speed, slip: cs.slip, offRoad: cs.offRoad, rain: look.weather === 1,
-      boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1][car.index] ?? 1, car: car.index, near,
+      boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1, 1.3, 0.78, 0.62][car.index] ?? 1, car: Math.min(car.index, 2), near,
       inside: cameraMode === 2, crowd: crowdNoise(cs), sea: world.seaAt(cs.idx), calm: Math.max(0, 1 - Math.abs(cs.speed) / 14),
     });
     audio.siren(police.active && police.state === 'chase' ? Math.max(0.12, 1 - police.nearest / 170) : police.state === 'busted' ? 0.5 : 0, sirenShift(cs));

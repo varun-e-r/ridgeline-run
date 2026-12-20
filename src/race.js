@@ -36,13 +36,14 @@ export function touchCars(car, r) {
         const d = Math.hypot(dx, dz);
         if (d >= RADIUS * 2 || d < 1e-4) continue;
         const nx = dx / d, nz = dz / d, over = RADIUS * 2 - d;
-        s.x += nx * over * 0.6; s.z += nz * over * 0.6;          // you are pushed out most of the way
+        const heavy = car.spec?.heavy ? 0.5 : 1;                 // the truck pushes the others aside
+        s.x += nx * over * 0.6 * heavy; s.z += nz * over * 0.6 * heavy;          // you are pushed out most of the way
         pushed = true;
-        r.lat -= (nx * -r.fz + nz * r.fx) * over * 0.4;          // the rival gives a little too
+        r.lat -= (nx * -r.fz + nz * r.fx) * over * (0.4 + (1 - heavy) * 0.6);          // the rival gives a little too
         const rvx = r.fx * r.v, rvz = r.fz * r.v;
         const closing = (s.vx - rvx) * nx + (s.vz - rvz) * nz;
         if (closing < 0) {
-          s.vx -= closing * nx * 0.8; s.vz -= closing * nz * 0.8;
+          s.vx -= closing * nx * 0.8 * heavy; s.vz -= closing * nz * 0.8 * heavy;
           r.v = Math.max(0, r.v + closing * (r.fx * nx + r.fz * nz) * 0.25);
           if (-closing > hit) { hit = -closing; car.touchN = [nx, nz]; }
         }
@@ -283,7 +284,8 @@ export function createRace(scene, track, info, envMap) {
     const mySlot = slotOf(field.length);
     field.forEach((d, i) => {
       const GRID = { [i]: slotOf(i) };
-      const spec = CARS[(d.boss ? d.car : playerCar + 1 + (i % 2)) % CARS.length];
+      const pool = CARS.map((c, k) => k).filter((k) => k !== playerCar && !CARS[k].heavy);      // rivals do not race in the truck
+      const spec = CARS[d.boss ? d.car : pool[i % pool.length]];
       const built = buildCarModel(envMap, spec, d.paint ?? (i < 3 ? 0 : [4, 7, 3, 6][i - 3]), false, d.looks);
       const mesh = new THREE.Group();
       mesh.rotation.order = 'YXZ';

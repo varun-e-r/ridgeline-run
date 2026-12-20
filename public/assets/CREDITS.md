@@ -41,6 +41,10 @@ Downloaded from Sketchfab. Licence: https://creativecommons.org/licenses/by/4.0/
 | Tarn 8 | `cars/goblin.glb` | "Fictional supercar - V12 Goblin" — https://sketchfab.com/3d-models/fictional-supercar-v12-goblin-0a20e49ad5774d778567cb5c3f345786 | ollitei | Repainted from green to blue; materials converted; ground-shadow plane and outer clear-coat shell removed; windows made opaque |
 | Wren Cup | `cars/sport.glb` | The sports car from "Generic passenger car pack" — https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5 | Comrade1280 | The other cars in the pack were cut out of the file; rescaled and re-centred |
 
+| Kestrel R | `cars/rally.glb` | "Sanremo '70 - Low poly model" — https://sketchfab.com/3d-models/b2261c471645417a8b7e5882d541c248 | Daniel Zhabotinsky | Badges and number plates removed; rescaled and re-centred; packed smaller |
+| Torrent V8 | `cars/muscle.glb` | "Phoenix 455 '71 - Low poly model" — https://sketchfab.com/3d-models/955edc733c6d44fabc0ad7c246a15896 | Daniel Zhabotinsky | Badges and number plate removed; body recoloured from black to orange so it can be repainted; packed smaller |
+| Bastion | `cars/armour.glb` | "MD '84 Armored - Low poly model" — https://sketchfab.com/3d-models/26e809cce40e4359a3199649f12ef295 | Daniel Zhabotinsky | Badges and number plates removed; rescaled and re-centred; packed smaller |
+
 The traffic cars in free drive (`compact.glb`, `hatch.glb`, `minivan.glb`) are also cut from the "Generic passenger car pack" by Comrade1280 (CC Attribution 4.0), one car per file.
 
 The police helicopter is `cars/heli.glb`: "Helicopter" — https://sketchfab.com/3d-models/helicopter-91366449ce6842f784748a914e29d641 by irs1182 (CC Attribution 4.0). Changes made: repainted from green to white and blue with police lettering, rotors separated so they turn, rescaled, pictures made smaller.

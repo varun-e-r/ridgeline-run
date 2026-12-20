@@ -33,6 +33,14 @@ const DEFS = [
     paintMats: ['Body_6'], paintHue: 0, seat: [0.33, 0.8, 0.02],
     wheel: { c: [0.36, 0.67, 0.5], up: [0, 0.94, 0.33], r: 0.165, fixed: true },   // the wheel moulded into this model's cabin
   },
+  // three by the same maker, laid out alike. Their badges and number plates are left out.
+  ...[['rally', 'Sanremo70', 2.49, null, [0.36, 0.98, -0.25]], ['muscle', 'Phoenix445', 2.74, '#c8701a', [0.4, 1.02, -0.35]], ['armour', 'MD84Armored', 4.0, null, [0.5, 1.9, 0.9]]].map(([file, p, wheelbase, base, seat]) => ({
+    url: `assets/cars/${file}.glb`, wheelbase, sortWheels: true, flip: false, base,
+    wheels: ['FL', 'FR', 'RL', 'RR'].map((w) => `${p}_WheelStock_${w}`),
+    brakes: file === 'muscle' ? ['FL', 'FR', 'RL', 'RR'].map((w) => `Phoenix445_CaliperStock_${w}`) : null,
+    skip: ['Badges_Rear', 'Badges_Front', 'Body_Badges', 'Hood_Badges', 'Numberplate_Front', 'Numberplate_Rear', 'Numberplate_rear', 'np'].map((k) => `${p === 'Phoenix445' && k === 'np' ? 'Phoenix455' : p}_${k}`),
+    paintMats: [`${p}_Bodymat`], paintHue: base ? 0.07 : 0, seat, optional: true,
+  })),
 ];
 
 // Ordinary cars for the traffic in free drive (all from the same model pack as the third car).
@@ -143,6 +151,7 @@ async function loadOne(def, loader, envMap) {
   await convertSpecGloss(gltf, def);
   const root = gltf.scene;
   for (const name of def.skip) { const o = root.getObjectByName(name); if (o) o.removeFromParent(); }
+  if (def.base) root.traverse((o) => { if (o.isMesh && def.paintMats?.includes(o.material.name)) o.material.color.set(def.base); });      // a black car is given a colour the paint can turn into any other
   root.updateMatrixWorld(true);
   const find = (name) => {
     const o = root.getObjectByName(name) || root.getObjectByName(name.replace(/[ .]/g, (c) => (c === ' ' ? '_' : '')));
@@ -249,7 +258,7 @@ export function loadTraffic(envMap) {
 // Loads every car. A car that fails to load is left empty and the game falls back to its built-in shape.
 export async function loadCarAssets(envMap, specs) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const done = await Promise.allSettled(DEFS.map((d) => loadOne(d, loader, envMap)));
+  const done = await Promise.allSettled(DEFS.map((d, i) => (specs[i] ? loadOne(d, loader, envMap) : Promise.reject(new Error('no such car')))));
   done.forEach((r, i) => {
     if (r.status !== 'fulfilled') { console.warn('Car model not loaded:', DEFS[i].url, r.reason); return; }
     const t = carTemplates[i] = r.value, spec = specs[i], w = t.wheels;
