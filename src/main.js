@@ -653,6 +653,7 @@ function setQuality(q) {
 }
 
 // ---------- your progress: credits, and the cars and routes you own ----------
+const UNLOCK_ALL = true;   // for now every car and route is open without credits; set to false to bring the prices back
 const CAR_PRICE = [0, 6000, 2000];
 const ROUTE_PRICE = [0, 1500];
 const PROFILE_KEY = 'ridgeline-run.profile';
@@ -661,6 +662,7 @@ const profile = (() => {
   try { p = JSON.parse(localStorage.getItem(PROFILE_KEY)); } catch { /* start afresh */ }
   if (!p || !Array.isArray(p.cars)) p = { credits: 500, cars: [true, false, false], routes: [true, false] };
   p.cars[0] = true; p.routes[0] = true;
+  if (UNLOCK_ALL) { p.cars = CAR_PRICE.map(() => true); p.routes = ROUTE_PRICE.map(() => true); }
   return p;
 })();
 function saveProfile() { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); }
