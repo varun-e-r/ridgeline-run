@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, WATER_Y, WORLD_RADIUS } from './track.js';
 import { makeRng } from './scenery.js';
+import { metres } from './photo.js';
 
 function radialTexture() {
   const c = document.createElement('canvas');
@@ -29,7 +30,7 @@ const board = (text, bg, fg, w = 512, h = 128, size = 72) => canvasTexture(w, h,
   g.fillText(text, w / 2, h / 2 + 4);
 });
 
-export function buildPlaces(track, info, colliders, centres) {
+export function buildPlaces(track, info, colliders, centres, photo) {
   const { N, px, py, pz } = track;
   const ds = track.spacing;
   const group = new THREE.Group();
@@ -38,7 +39,7 @@ export function buildPlaces(track, info, colliders, centres) {
   const at = (i, lat) => { const j = J(i); const x = px[j] - info.fz[j] * lat, z = pz[j] + info.fx[j] * lat; return [x, track.groundHeight(x, z, j), z]; };
   const face = (i, sgn) => Math.atan2(info.fz[J(i)] * sgn, -info.fx[J(i)] * sgn);   // local +z towards the road
   const add = (geo, mat, x, y, z, yaw = 0, parent = group) => {
-    const m = new THREE.Mesh(geo, mat);
+    const m = new THREE.Mesh(mat.userData?.size ? metres(geo, mat.userData.size) : geo, mat);
     m.position.set(x, y, z); m.rotation.y = yaw; m.castShadow = m.receiveShadow = true;
     parent.add(m);
     return m;
@@ -54,10 +55,11 @@ export function buildPlaces(track, info, colliders, centres) {
   const M = (x, y, z, yaw = 0, sx = 1, sy = 1, sz = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(sx, sy, sz));
 
   const steel = new THREE.MeshStandardMaterial({ color: '#3a4047', roughness: 0.5, metalness: 0.6 });
-  const concrete = new THREE.MeshStandardMaterial({ color: '#9a9b97', roughness: 0.95 });
-  const white = new THREE.MeshStandardMaterial({ color: '#ecebe6', roughness: 0.8 });
+  const real = (name, size, o = {}) => { const m = new THREE.MeshStandardMaterial({ ...photo.surf[name], roughness: 0.95, ...o }); m.userData.size = size; return m; };
+  const concrete = real('concrete', 2.7);
+  const white = real('plaster', 2);
   const wood = new THREE.MeshStandardMaterial({ color: '#5a4636', roughness: 1 });
-  const slate = new THREE.MeshStandardMaterial({ color: '#4c4f55', roughness: 0.8, side: THREE.DoubleSide });
+  const slate = real('slate', 1.5, { side: THREE.DoubleSide });
   const glowTex = radialTexture();
   const nightMats = [];      // [material, property, value by day, value at night]
   const lampPoints = [];     // lamp heads that glow at night
@@ -116,16 +118,16 @@ export function buildPlaces(track, info, colliders, centres) {
       const g = new THREE.Group();
       g.position.set(s.x, s.y + 0.3, s.z); g.rotation.y = face(s.i, s.sgn);
       const lit = canvasTexture(256, 256, (c) => { c.fillStyle = '#000'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#ffcf7a'; for (const x of [40, 112, 184]) { c.beginPath(); c.roundRect(x, 70, 32, 110, [16, 16, 0, 0]); c.fill(); } });
-      const wallTex = canvasTexture(256, 256, (c) => {
-        const r = makeRng(5);
-        c.fillStyle = '#d9d3c4'; c.fillRect(0, 0, 256, 256);
-        for (let k = 0; k < 2200; k++) { const v = 170 + r() * 60; c.fillStyle = `rgba(${v},${v - 5},${v - 18},0.25)`; c.fillRect(r() * 256, r() * 256, 3 + r() * 9, 2 + r() * 5); }
+      const wallTex = canvasTexture(1024, 1024, (c) => {
+        c.scale(4, 4);
+        for (let a = 0; a < 9; a++) for (let b = 0; b < 5; b++) c.drawImage(photo.surf.stone.map.image, a * 30.1, b * 51.2, 30.2, 51.3);   // 2 m squares on a 17 m wall
         for (const x of [40, 112, 184]) { c.fillStyle = '#6b6457'; c.beginPath(); c.roundRect(x - 5, 64, 42, 122, [21, 21, 0, 0]); c.fill(); c.fillStyle = '#1d2a3a'; c.beginPath(); c.roundRect(x, 70, 32, 110, [16, 16, 0, 0]); c.fill(); }
       });
       const wall = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.95, emissive: '#ffffff', emissiveMap: lit, emissiveIntensity: 0 });
       nightMats.push([wall, 'emissiveIntensity', 0, 1.6]);
-      const plain = new THREE.MeshStandardMaterial({ color: '#d9d3c4', roughness: 0.95 });
-      add(new THREE.BoxGeometry(8, 10, 17).translate(0, 2.5, 0), [wall, wall, plain, plain, plain, plain], 0, 0, -3, 0, g);
+      const plain = real('stone', 2);
+      add(new THREE.BoxGeometry(8, 10, 17).translate(0, 2.5, 0), plain, 0, 0, -3, 0, g);
+      for (const e of [-1, 1]) add(new THREE.PlaneGeometry(17, 10), wall, e * 4.02, 2.5, -3, (e * Math.PI) / 2, g).castShadow = false;
       // the pitched roof of the nave
       const W = 4.5, y0 = 7.4, y1 = 11.6, z0 = -12, z1 = 6;
       const roof = new THREE.BufferGeometry();
@@ -137,7 +139,13 @@ export function buildPlaces(track, info, colliders, centres) {
       add(new THREE.ConeGeometry(3.4, 7.5, 4).rotateY(Math.PI / 4).translate(0, 19.2, 0), slate, 0, 0, 7.6, 0, g);
       add(new THREE.BoxGeometry(1.5, 2.6, 0.2), wood, 0, 1.3, 9.85, 0, g);
       // the clock face
-      add(new THREE.CircleGeometry(1.1, 24), new THREE.MeshStandardMaterial({ color: '#f1ecdc', roughness: 0.6 }), 0, 12.5, 9.83, 0, g).castShadow = false;
+      const dial = canvasTexture(256, 256, (c) => {
+        c.fillStyle = '#f1ecdc'; c.fillRect(0, 0, 256, 256); c.translate(128, 128); c.strokeStyle = '#1b1b1d'; c.lineCap = 'round';
+        c.lineWidth = 10; c.beginPath(); c.arc(0, 0, 119, 0, 7); c.stroke();
+        for (let k = 0; k < 12; k++) { c.lineWidth = k % 3 ? 5 : 10; c.beginPath(); c.moveTo(0, -104); c.lineTo(0, -84); c.stroke(); c.rotate(Math.PI / 6); }
+        for (const [a, l, w] of [[5.3, 52, 11], [1.05, 82, 7]]) { c.save(); c.rotate(a); c.lineWidth = w; c.beginPath(); c.moveTo(0, 12); c.lineTo(0, -l); c.stroke(); c.restore(); }
+      });
+      add(new THREE.CircleGeometry(1.1, 24), new THREE.MeshStandardMaterial({ map: dial, roughness: 0.6 }), 0, 12.5, 9.83, 0, g).castShadow = false;
       group.add(g);
       colliders.addZone(s.x, s.z, 17);
       const ax = Math.cos(g.rotation.y), az = -Math.sin(g.rotation.y), fx = Math.sin(g.rotation.y), fz = Math.cos(g.rotation.y);

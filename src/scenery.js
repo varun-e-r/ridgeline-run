@@ -291,165 +291,6 @@ export function buildGantry(track, info, colliders) {
   return group;
 }
 
-// ---------- village ----------
-function facadeTexture(seed, door) {
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 256;
-  const g = c.getContext('2d');
-  const rnd = makeRng(seed);
-  // a second picture, black except for the window panes, used to light them up in the evening
-  const lit = document.createElement('canvas');
-  lit.width = lit.height = 256;
-  const lg = lit.getContext('2d');
-  lg.fillStyle = '#000'; lg.fillRect(0, 0, 256, 256);
-  g.fillStyle = '#e9e2d2'; g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 2600; i++) { // plaster blotches
-    const v = 205 + Math.floor(rnd() * 40);
-    g.fillStyle = `rgba(${v},${v - 6},${v - 22},0.22)`;
-    g.fillRect(rnd() * 256, rnd() * 256, 2 + rnd() * 6, 2 + rnd() * 4);
-  }
-  g.fillStyle = 'rgba(90,80,70,0.25)'; g.fillRect(0, 232, 256, 24); // damp band at the foot of the wall
-  const window = (x, y, w, h) => {
-    g.fillStyle = '#5b4a3a'; g.fillRect(x - 5, y - 5, w + 10, h + 10);   // frame
-    g.fillStyle = '#1c2630'; g.fillRect(x, y, w, h);                     // glass
-    if (rnd() < 0.6) { lg.fillStyle = rnd() < 0.5 ? '#ffc56a' : '#ffe2a8'; lg.fillRect(x, y, w, h); }
-    g.fillStyle = 'rgba(150,190,220,0.25)'; g.fillRect(x, y, w, h * 0.45);
-    g.fillStyle = '#5b4a3a'; g.fillRect(x + w / 2 - 1.5, y, 3, h);       // glazing bar
-    g.fillStyle = '#3f6a52';                                             // shutters
-    g.fillRect(x - 5 - w * 0.42, y - 3, w * 0.42, h + 6);
-    g.fillRect(x + w + 5, y - 3, w * 0.42, h + 6);
-  };
-  for (const x of [34, 112, 190]) window(x, 40, 32, 50);
-  window(34, 150, 32, 50); window(190, 150, 32, 50);
-  if (door) {
-    g.fillStyle = '#4a382a'; g.fillRect(106, 150, 44, 90);
-    g.fillStyle = '#2f241b'; g.fillRect(110, 154, 36, 82);
-  } else {
-    window(112, 150, 32, 50);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  const glow = new THREE.CanvasTexture(lit);
-  glow.colorSpace = THREE.SRGBColorSpace;
-  return { map: t, glow };
-}
-
-// Overlapping clay tiles, each a slightly different shade, with moss here and there.
-function roofTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 512;
-  const g = c.getContext('2d');
-  const rnd = makeRng(64);
-  const ROWS = 12, COLS = 14, h = 512 / ROWS, w = 512 / COLS;
-  g.fillStyle = '#5a5a5a'; g.fillRect(0, 0, 512, 512);
-  for (let r = 0; r < ROWS; r++) for (let k = -1; k <= COLS; k++) {
-    const x = k * w + (r % 2) * w / 2, y = r * h, v = 178 + rnd() * 66;
-    const gr = g.createLinearGradient(0, y, 0, y + h);
-    gr.addColorStop(0, `rgb(${v * 0.62},${v * 0.6},${v * 0.58})`); gr.addColorStop(0.35, `rgb(${v},${v * 0.97},${v * 0.94})`); gr.addColorStop(1, `rgb(${v * 0.92},${v * 0.9},${v * 0.86})`);
-    g.fillStyle = gr; g.beginPath(); g.roundRect(x + 1, y, w - 2, h - 2, [0, 0, 9, 9]); g.fill();
-  }
-  for (let i = 0; i < 90; i++) { g.fillStyle = `rgba(96,112,60,${rnd() * 0.22})`; g.beginPath(); g.ellipse(rnd() * 512, rnd() * 512, 6 + rnd() * 26, 4 + rnd() * 12, 0, 0, 7); g.fill(); }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
-}
-
-function houseMesh(w, d, h, roofH, wall, roofMat) {
-  const wallMat = wall.plain;
-  const group = new THREE.Group();
-  const SINK = 2.5; // walls carry on below ground so a house on a slope never floats
-  const walls = new THREE.BoxGeometry(w, h + SINK, d);
-  walls.translate(0, (h + SINK) / 2 - SINK, 0);
-  const uv = walls.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setY(i, (uv.getY(i) * (h + SINK) - SINK) / h); // keep the windows on the visible part
-  // the door is only on the front wall (+z), which is turned to face the road
-  const body = new THREE.Mesh(walls, [wall.plain, wall.plain, wall.plain, wall.plain, wall.front, wall.plain]);
-  body.castShadow = body.receiveShadow = true;
-  group.add(body);
-
-  const W = w / 2 + 0.45, D = d / 2 + 0.45, y0 = h - 0.05, y1 = h + roofH;
-  const A = [-W, y0, -D], B = [W, y0, -D], C = [W, y0, D], Dv = [-W, y0, D], E = [-W, y1, 0], F = [W, y1, 0];
-  const tris = [Dv, C, F, Dv, F, E, B, A, E, B, E, F, A, Dv, E, C, B, F];
-  const roofGeo = new THREE.BufferGeometry();
-  roofGeo.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat(), 3));
-  // tiles run down the two slopes; the triangles at each end are wall, not roof
-  const slope = Math.hypot(D, roofH + 0.05);
-  roofGeo.setAttribute('uv', new THREE.Float32BufferAttribute(tris.flatMap(([x, y]) => [x / 3.2, ((y - y0) / (y1 - y0)) * slope / 3.2]), 2));
-  roofGeo.addGroup(0, 12, 0); roofGeo.addGroup(12, 6, 1);
-  roofGeo.computeVertexNormals();
-  const roof = new THREE.Mesh(roofGeo, [roofMat, wall.gable]);
-  roof.castShadow = roof.receiveShadow = true;
-  group.add(roof);
-
-  const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.6, roofH + 0.9, 0.6), wallMat);
-  chimney.position.set(w * 0.25, h + roofH * 0.6, -d * 0.15);
-  chimney.castShadow = true;
-  group.add(chimney);
-  return group;
-}
-
-export function buildVillages(track, info, colliders) {
-  const { N, px, pz } = track;
-  const { fx, fz, curv } = info;
-  const rnd = makeRng(4242);
-  // find the two straightest stretches, well away from the start and from each other
-  const SPAN = Math.round(110 / track.spacing);
-  const scores = [];
-  for (let i = 300; i < N - 300; i += 10) {
-    let s = 0;
-    for (let k = -SPAN; k <= SPAN; k += 4) s = Math.max(s, Math.abs(curv[(i + k + N) % N]));
-    scores.push([s, i]);
-  }
-  scores.sort((a, b) => a[0] - b[0]);
-  const centres = [];
-  for (const [, i] of scores) {
-    if (centres.every((c) => Math.min(Math.abs(c - i), N - Math.abs(c - i)) > N / 4)) centres.push(i);
-    if (centres.length === 2) break;
-  }
-  const frontTex = facadeTexture(30, true), plainTex = facadeTexture(31, false);
-  const wallMats = ['#ffffff', '#f3dcc0', '#e8c9a8', '#d9dfd6', '#f0e4b8'].map((col) => ({
-    gable: new THREE.MeshStandardMaterial({ color: new THREE.Color(col).multiply(new THREE.Color('#e9e2d2')), roughness: 0.95, side: THREE.DoubleSide }),
-    front: new THREE.MeshStandardMaterial({ map: frontTex.map, color: col, roughness: 0.9, emissive: '#ffffff', emissiveMap: frontTex.glow, emissiveIntensity: 0 }),
-    plain: new THREE.MeshStandardMaterial({ map: plainTex.map, color: col, roughness: 0.9, emissive: '#ffffff', emissiveMap: plainTex.glow, emissiveIntensity: 0 }),
-  }));
-  const tiles = roofTexture();
-  const roofMats = ['#b8603e', '#9a5a40', '#77706a'].map((col) =>
-    new THREE.MeshStandardMaterial({ map: tiles, color: col, roughness: 0.85, side: THREE.DoubleSide }));
-
-  const group = new THREE.Group();
-  const HOUSE_STEP = Math.round(19 / track.spacing);
-  for (const c of centres) {
-    for (let k = -4; k <= 4; k++) {
-      for (const sgn of [-1, 1]) {
-        if (rnd() < 0.22) continue; // leave gaps
-        const i = (c + k * HOUSE_STEP + Math.floor((rnd() - 0.5) * 4) + N) % N;
-        const w = 7 + rnd() * 3.5, d = 6 + rnd() * 2, h = rnd() < 0.55 ? 5.6 : 3.4, roofH = 1.9 + rnd() * 1.1;
-        const off = (ROAD_HALF + 4.5 + d / 2 + rnd() * 6) * sgn;
-        const x = px[i] - fz[i] * off, z = pz[i] + fx[i] * off;
-        if (colliders.blocked(x, z)) continue;
-        let y = Infinity;
-        for (const [ox, oz] of [[0, 0], [w / 2, d / 2], [-w / 2, d / 2], [w / 2, -d / 2], [-w / 2, -d / 2]]) {
-          y = Math.min(y, track.groundHeight(x + ox, z + oz));
-        }
-        if (y < WATER_Y + 1.5) continue;
-        const house = houseMesh(w, d, h, roofH, wallMats[Math.floor(rnd() * wallMats.length)], roofMats[Math.floor(rnd() * roofMats.length)]);
-        house.position.set(x, y + 0.35, z);
-        // the front door faces the road
-        house.rotation.y = Math.atan2(fz[i] * sgn, -fx[i] * sgn) + (rnd() - 0.5) * 0.12;
-        group.add(house);
-        colliders.addZone(x, z, Math.max(w, d) * 0.5 + 6.5); // no trees or grass inside or right beside it
-        // solid: a row of circles along the house's length
-        const ax = Math.cos(house.rotation.y), az = -Math.sin(house.rotation.y);
-        for (const e of [-0.3, 0, 0.3]) colliders.addCircle(x + ax * w * e, z + az * w * e, d * 0.52);
-      }
-    }
-  }
-  group.userData.centres = centres;
-  group.userData.wallMats = wallMats.flatMap((w) => [w.front, w.plain]);
-  return group;
-}
-
 // ---------- rocks ----------
 export function buildRocks(track, colliders, rockTex) {
   const rnd = makeRng(777);
@@ -523,34 +364,8 @@ export function buildRocks(track, colliders, rockTex) {
 }
 
 // ---------- dry-stone walls ----------
-function stoneTexture(maxAniso) {
-  const W = 512, H = 256;
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const g = c.getContext('2d');
-  const rnd = makeRng(88);
-  g.fillStyle = '#2b2924'; g.fillRect(0, 0, W, H);            // the dark gaps between stones
-  for (let row = 0, y = 0; y < H; row++) {
-    const h = 26 + rnd() * 22;
-    for (let x = -rnd() * 40; x < W;) {
-      const w = 34 + rnd() * 70, v = 96 + rnd() * 70;
-      g.fillStyle = `rgb(${v + 6},${v + 2},${v - 8})`;
-      g.beginPath(); g.roundRect(x + 2, y + 2, w - 4, h - 4, 5 + rnd() * 6); g.fill();
-      // lichen and shading, so no two stones match
-      for (let k = 0; k < 14; k++) { g.fillStyle = rnd() < 0.3 ? `rgba(150,160,90,${rnd() * 0.25})` : `rgba(0,0,0,${rnd() * 0.16})`; g.fillRect(x + 4 + rnd() * (w - 10), y + 4 + rnd() * (h - 10), 3 + rnd() * 9, 2 + rnd() * 6); }
-      x += w;
-    }
-    y += h;
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = maxAniso;
-  return tex;
-}
-
 // Field walls of piled stone along stretches of the road, as country roads have. They are solid.
-export function buildWalls(track, info, colliders, maxAniso) {
+export function buildWalls(track, info, colliders, photo) {
   const { N, px, py, pz } = track;
   const ds = track.spacing;
   const rnd = makeRng(4242);
@@ -578,9 +393,9 @@ export function buildWalls(track, info, colliders, maxAniso) {
           const h = (0.85 + 0.12 * Math.sin(k * 1.7) + (rnd() - 0.5) * 0.1) * Math.min(1, 0.3 + end / 3);
           const rx = -info.fz[j] * side, rz = info.fx[j] * side;
           const cx = px[j] + rx * OFF, cz = pz[j] + rz * OFF, y = track.groundHeight(cx, cz, j) - 0.12;
-          const u = (k * ds) / 2.6;
+          const u = (k * ds) / 1.52;
           // cross-section: wider at the foot than at the top
-          for (const [o, yy, v] of [[-HALF_W - 0.08, 0, 0], [-HALF_W + 0.04, h, h / 1.3], [HALF_W - 0.04, h, h / 1.3 + 0.2], [HALF_W + 0.08, 0, h / 0.65 + 0.2]]) {
+          for (const [o, yy, v] of [[-HALF_W - 0.08, 0, 0], [-HALF_W + 0.04, h, h / 1.52], [HALF_W - 0.04, h, h / 1.52 + 0.32], [HALF_W + 0.08, 0, h / 0.76 + 0.32]]) {
             pos.push(cx + rx * o, y + yy, cz + rz * o); uv.push(u, v);
           }
           if (k < len) { const a = base + k * 4; for (let f = 0; f < 3; f++) idx.push(a + f, a + f + 4, a + f + 1, a + f + 1, a + f + 4, a + f + 5); }
@@ -595,81 +410,35 @@ export function buildWalls(track, info, colliders, maxAniso) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setIndex(idx);
   geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: stoneTexture(maxAniso), roughness: 1, side: THREE.DoubleSide }));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ ...photo.surf.fieldstone, roughness: 1, side: THREE.DoubleSide }));
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.userData.metres = Math.round((pos.length / 12) * ds);
   return mesh;
 }
 
 // ---------- grass along the verges ----------
-// Tall grass gone to seed: thin pale stems with feathery heads.
-function seedGrassTexture() {
-  const c = document.createElement('canvas');
-  c.width = 128; c.height = 256;
-  const g = c.getContext('2d');
-  const rnd = makeRng(56);
-  g.lineCap = 'round';
-  for (let i = 0; i < 70; i++) {
-    const x = 8 + rnd() * 112, h = 110 + rnd() * 140, lean = (rnd() - 0.5) * 50, tx = x + lean, ty = 256 - h;
-    g.strokeStyle = ['#6f8f3c', '#8a9a4a', '#a8a55c', '#bfae6a'][Math.floor(rnd() * 4)];
-    g.lineWidth = 1.1 + rnd() * 1.2;
-    g.beginPath(); g.moveTo(x, 256); g.quadraticCurveTo(x + lean * 0.3, 256 - h * 0.6, tx, ty); g.stroke();
-    if (rnd() < 0.6) {   // the seed head
-      g.strokeStyle = ['#cdbb7a', '#d8c88d', '#b9a566'][Math.floor(rnd() * 3)];
-      g.lineWidth = 3 + rnd() * 2.5;
-      g.beginPath(); g.moveTo(tx, ty); g.lineTo(tx + lean * 0.12, ty - 16 - rnd() * 14); g.stroke();
+// Wild flowers of one colour, on stems among the grass.
+function flowerTexture(colour, seed, photo) {
+  return photo.plants.flowers((g, W, H) => {
+    const rnd = makeRng(seed);
+    g.lineCap = 'round';
+    for (let i = 0; i < 34; i++) {
+      const x = 20 + rnd() * (W - 40), h = H * (0.45 + rnd() * 0.45), lean = (rnd() - 0.5) * 50, hx = x + lean, hy = H - h, r = 6 + rnd() * 5, tilt = 0.45 + rnd() * 0.5;
+      g.strokeStyle = '#55702f'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(x, H); g.quadraticCurveTo(x + lean * 0.3, H - h * 0.6, hx, hy); g.stroke();
+      const n = 7 + Math.floor(rnd() * 4), a0 = rnd() * 6;
+      for (let k = 0; k < n; k++) {           // separate petals, seen a little from the side
+        const a = a0 + (k / n) * Math.PI * 2;
+        g.save(); g.translate(hx, hy); g.scale(1, tilt); g.rotate(a);
+        g.fillStyle = colour;
+        g.beginPath(); g.ellipse(r * 0.65, 0, r * 0.6, r * 0.26, 0, 0, 7); g.fill(); g.fillStyle = `rgba(40,25,10,${rnd() * 0.25})`; g.fill(); g.restore();
+      }
+      g.fillStyle = '#c98f1c'; g.beginPath(); g.ellipse(hx, hy, r * 0.28, r * 0.28 * tilt, 0, 0, 7); g.fill();
     }
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-// A clump of wild flowers of one colour among green stems.
-function flowerTexture(colour, seed) {
-  const c = document.createElement('canvas');
-  c.width = 128; c.height = 128;
-  const g = c.getContext('2d');
-  const rnd = makeRng(seed);
-  g.lineCap = 'round';
-  const heads = [];
-  for (let i = 0; i < 60; i++) {
-    const x = 8 + rnd() * 112, h = 40 + rnd() * 76, lean = (rnd() - 0.5) * 36;
-    g.strokeStyle = ['#4c6b2a', '#5d7d33', '#6f8f3c'][Math.floor(rnd() * 3)];
-    g.lineWidth = 1.3 + rnd() * 1.4;
-    g.beginPath(); g.moveTo(x, 128); g.quadraticCurveTo(x + lean * 0.3, 128 - h * 0.6, x + lean, 128 - h); g.stroke();
-    if (rnd() < 0.45) heads.push([x + lean, 128 - h]);
-  }
-  for (const [x, y] of heads) {
-    const r = 3.5 + rnd() * 2.5;
-    g.fillStyle = colour;
-    for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2; g.beginPath(); g.arc(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6, r * 0.55, 0, Math.PI * 2); g.fill(); }
-    g.fillStyle = '#e0a020'; g.beginPath(); g.arc(x, y, r * 0.35, 0, Math.PI * 2); g.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-function grassTexture() {
-  const c = document.createElement('canvas');
-  c.width = 128; c.height = 128;
-  const g = c.getContext('2d');
-  const rnd = makeRng(55);
-  g.lineCap = 'round';
-  const cols = ['#4c6b2a', '#5d7d33', '#6f8f3c', '#869a45', '#a3a557', '#3f5a24'];
-  for (let i = 0; i < 150; i++) {
-    const x = 6 + rnd() * 116, h = 40 + rnd() * 84, lean = (rnd() - 0.5) * 46;
-    g.strokeStyle = cols[Math.floor(rnd() * cols.length)];
-    g.lineWidth = 1.6 + rnd() * 2.2;
-    g.beginPath(); g.moveTo(x, 128);
-    g.quadraticCurveTo(x + lean * 0.3, 128 - h * 0.6, x + lean, 128 - h);
-    g.stroke();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  });
 }
 
-export function buildGrass(track, colliders) {
+export function buildGrass(track, colliders, photo) {
   const rnd = makeRng(909);
   // one tuft = two upright cards crossed, lit as if they were part of the ground
   const pos = [], uv = [], nor = [], col = [], idx = [];
@@ -687,7 +456,7 @@ export function buildGrass(track, colliders) {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx);
   const mat = new THREE.MeshStandardMaterial({
-    map: grassTexture(), vertexColors: true, alphaTest: 0.4, alphaToCoverage: true,
+    map: photo.plants.grass, vertexColors: true, alphaTest: 0.4, alphaToCoverage: true,
     side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.6,
   });
   mat.onBeforeCompile = (shader) => { // same shading on both faces of a card
@@ -726,9 +495,11 @@ export function buildGrass(track, colliders) {
 
   // Among the grass: tall seeding grass, and wild flowers in drifts of one colour.
   const tall = geo.clone().scale(0.8, 1.9, 0.8);
-  const tallMat = mat.clone(); tallMat.map = seedGrassTexture();
-  const flowerMats = ['#f4f1e6', '#f2cf3a', '#b06fd0', '#e8563c'].map((colour, k) => { const fm = mat.clone(); fm.map = flowerTexture(colour, 60 + k); return fm; });
-  const extra = [createChunker(90), ...flowerMats.map(() => createChunker(90))];
+  const tallMat = mat.clone(); tallMat.map = photo.plants.tall;
+  const fernMat = mat.clone(); fernMat.map = photo.plants.fern;
+  const fernGeo = geo.clone().scale(1.25, 1.5, 1.25);
+  const flowerMats = ['#f4f1e6', '#f2cf3a', '#b06fd0', '#e8563c'].map((colour, k) => { const fm = mat.clone(); fm.map = flowerTexture(colour, 60 + k, photo); return fm; });
+  const extra = [createChunker(90), ...flowerMats.map(() => createChunker(90)), createChunker(90)];
   for (let tries = 0; tries < 15000; tries++) {
     const i = Math.floor(rnd() * N), b = (i + 1) % N;
     let fx = px[b] - px[i], fz = pz[b] - pz[i];
@@ -749,10 +520,11 @@ export function buildGrass(track, colliders) {
     q.setFromAxisAngle(up, rnd() * Math.PI);
     s.set(k, k * (0.8 + rnd() * 0.5), k);
     c.setHSL(0.17 + rnd() * 0.08, 0.3 + rnd() * 0.15, flower ? 0.85 + rnd() * 0.15 : 0.55 + rnd() * 0.25, THREE.SRGBColorSpace);
-    extra[flower ? 1 + Math.min(3, Math.max(0, kind)) : 0].add(x, z, m.compose(p, q, s), c);
+    const damp = !flower && n.d > ROAD_HALF + 3 && Math.sin(x * 0.03) * Math.sin(z * 0.034 + 2) > 0.1;   // ferns in the damper hollows
+    extra[flower ? 1 + Math.min(3, Math.max(0, kind)) : damp ? 5 : 0].add(x, z, m.compose(p, q, s), c);
   }
   for (const [k, ch] of extra.entries()) {
-    const part = ch.build([[k === 0 ? tall : geo, k === 0 ? tallMat : flowerMats[k - 1], true]], { receiveShadow: true });
+    const part = ch.build([[k === 0 ? tall : k === 5 ? fernGeo : geo, k === 0 ? tallMat : k === 5 ? fernMat : flowerMats[k - 1], true]], { receiveShadow: true });
     while (part.children.length) group.add(part.children[0]);
   }
   return group;

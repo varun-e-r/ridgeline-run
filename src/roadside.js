@@ -4,11 +4,12 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, WATER_Y } from './track.js';
 import { makeRng } from './scenery.js';
+import { metres } from './photo.js';
 import { buildFromTemplate } from './carModel.js';
 
 const GRID = [[10, -1.8], [17, 1.8], [24, -1.8], [31, 1.8]];   // the same places race.js starts the cars from
 
-export function buildRoadside(track, info, colliders, centres) {
+export function buildRoadside(track, info, colliders, centres, photo) {
   const { N, px, py, pz } = track;
   const ds = track.spacing;
   const group = new THREE.Group();
@@ -87,8 +88,7 @@ export function buildRoadside(track, info, colliders, centres) {
     if (best) {
       const { i, sgn } = best, W = 6.5, H = 5.6;
       const tex = sign(512, 512, (g) => {
-        g.fillStyle = '#8f8f8a'; g.fillRect(0, 0, 512, 512);
-        for (let k = 0; k < 5000; k++) { const v = 110 + rnd() * 70; g.fillStyle = `rgba(${v},${v},${v - 5},0.22)`; g.fillRect(rnd() * 512, rnd() * 512, 2 + rnd() * 7, 2 + rnd() * 7); }
+        for (const a of [0, 256]) for (const b of [0, 256]) g.drawImage(photo.surf.concrete.map.image, a, b, 256, 256);
         g.fillStyle = 'rgba(40,40,38,0.5)'; for (const x of [0, 256]) g.fillRect(x, 0, 3, 512);       // joints between the pours
         for (let k = 0; k < 40; k++) { g.fillStyle = `rgba(45,48,40,${0.05 + rnd() * 0.12})`; g.fillRect(rnd() * 512, rnd() * 300, 4 + rnd() * 22, 120 + rnd() * 260); }   // damp streaks
       });
@@ -154,10 +154,10 @@ export function buildRoadside(track, info, colliders, centres) {
     const s = spot(c, ROAD_HALF + 11, 5) || spot(c, ROAD_HALF + 18, 5);
     if (!s) return;
     const g = new THREE.Group(); g.position.set(s.x, s.y, s.z); g.rotation.y = face(s.i, s.sgn);
-    const wall = new THREE.MeshStandardMaterial({ color: '#e5d3b0', roughness: 0.95 });
+    const wall = new THREE.MeshStandardMaterial({ ...photo.surf.plaster, color: '#f0dcb6', roughness: 0.95 });
     const win = new THREE.MeshStandardMaterial({ color: '#2b3a44', roughness: 0.1, metalness: 0.4, emissive: '#ffd79a', emissiveIntensity: 0 });
     nightMats.push([win, 0, 1.7]);
-    add(new THREE.BoxGeometry(9, 6, 5.5), wall, 0, 0.9, -1.6, 0, g);
+    add(metres(new THREE.BoxGeometry(9, 6, 5.5), 2), wall, 0, 0.9, -1.6, 0, g);
     add(new THREE.BoxGeometry(9.5, 0.25, 6), steel, 0, 4, -1.6, 0, g);
     for (const x of [-2.6, 2.6]) add(new THREE.BoxGeometry(3, 1.8, 0.08), win, x, 1.5, 1.17, 0, g).castShadow = false;
     add(new THREE.BoxGeometry(1.1, 2.3, 0.1), wood, 0, 1.15, 1.17, 0, g);

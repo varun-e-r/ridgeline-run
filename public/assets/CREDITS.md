@@ -10,6 +10,27 @@ No attribution is required; it is given here as a courtesy.
 | `aerial_grass_rock_*_1k.jpg` | Aerial Grass Rock | Rob Tuytel |
 | `rock_face_03_*_1k.jpg` | Rock Face 03 | Dario Barresi, Rico Cilliers |
 
+## Plant, wall and roof photographs (`photo/*.webp`)
+
+Also from Poly Haven, CC0. Made smaller, and the plants cut out of their texture sheets, for this game.
+
+| File(s) | Asset | Authors |
+|---|---|---|
+| `fir` | Fir Tree 01 | Rob Tuytel, Rico Cilliers |
+| `frond` | Jacaranda Tree | see polyhaven.com/a/jacaranda_tree |
+| `leaf` | Island Tree 01 | Rob Tuytel, Rico Cilliers |
+| `tuft`, `tuftdry` | Grass Medium 01 | Rob Tuytel, Rico Cilliers |
+| `fern` | Fern 02 | Rob Tuytel, Rico Cilliers |
+| `plaster*` | Painted Plaster Wall | Amal Kumar |
+| `tiles*` | Clay Roof Tiles 03 | Amal Kumar |
+| `slate*` | Grey Roof Tiles 02 | Rob Tuytel |
+| `stone*` | Old Stone Wall | Charlotte Baglioni |
+| `fieldstone*` | Rustic Stone Wall | Dimitrios Savva |
+| `concrete*` | Concrete Wall 008 | Dario Barresi, Charlotte Baglioni |
+| `gravel` | Gravel Floor 02 | Jenelle van Heerden, Dimitrios Savva |
+| `bark_pine*` | Pine Bark | Dimitrios Savva |
+| `bark_oak` | Jolcham Oak Bark 01 | Charlotte Baglioni |
+
 ## Car models (Creative Commons Attribution 4.0 — credit required)
 
 Downloaded from Sketchfab. Licence: https://creativecommons.org/licenses/by/4.0/

@@ -6,9 +6,11 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, WATER_Y, WORLD_RADIUS, smoothstep } from './track.js';
 import { buildPlaces } from './places.js';
+import { loadPhotos } from './photo.js';
+import { buildVillages } from './village.js';
 import { createSky } from './sky.js';
 import { buildRoadside } from './roadside.js';
-import { makeRng, createChunker, createColliders, roadInfo, buildRails, buildSigns, buildGantry, buildVillages, buildRocks, buildGrass, buildTrackside, buildWalls } from './scenery.js';
+import { makeRng, createChunker, createColliders, roadInfo, buildRails, buildSigns, buildGantry, buildRocks, buildGrass, buildTrackside, buildWalls } from './scenery.js';
 
 const ASSETS = 'assets/'; // relative, so the game also works from a sub-folder of a website
 
@@ -30,9 +32,9 @@ async function loadAssets(renderer) {
     ]);
     return { map, normalMap, arm };
   };
-  const [sky, asphalt, grass, rock] = await Promise.all([
+  const [sky, asphalt, grass, rock, photo] = await Promise.all([
     new HDRLoader().loadAsync(ASSETS + 'kloofendal_48d_partly_cloudy_puresky_2k.hdr'),
-    set('asphalt_track'), set('aerial_grass_rock'), set('rock_face_03'),
+    set('asphalt_track'), set('aerial_grass_rock'), set('rock_face_03'), loadPhotos(maxAniso),
   ]);
   sky.mapping = THREE.EquirectangularReflectionMapping;
 
@@ -62,7 +64,7 @@ async function loadAssets(renderer) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envMap = pmrem.fromEquirectangular(sky).texture; // blurred copies of the sky for lighting and reflections
   pmrem.dispose();
-  return { sky, envMap, sunDir, horizon, asphalt, grass, rock };
+  return { sky, envMap, sunDir, horizon, asphalt, grass, rock, photo };
 }
 
 // Painted lines only, on a see-through background. Laid over the asphalt as a second layer.
@@ -292,30 +294,26 @@ function puddleTexture(maxAniso) {
 }
 
 // Loose stones for the strip between the tarmac and the grass, fading out raggedly into the grass.
-function gravelTexture(maxAniso) {
-  const S = 256;
+function gravelTexture(photo) {
+  const { maxAniso } = photo;
+  const S = 512;
   const c = document.createElement('canvas');
-  c.width = c.height = S;
+  c.width = S; c.height = 682;                                  // 1.5 m across, 2 m along, the size of the photo
   const g = c.getContext('2d');
   const rnd = makeRng(58);
-  g.fillStyle = '#7d766a'; g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 9000; i++) {
-    const v = 70 + rnd() * 120, w = 0.8 + rnd() * rnd() * 3.4;
-    g.fillStyle = `rgb(${v + 8},${v + 2},${v - 8})`;
-    g.fillRect(rnd() * S, rnd() * S, w, w * (0.6 + rnd() * 0.8));
-  }
+  g.drawImage(photo.img.gravel, 0, 0, S * 4 / 3, 682);
   // dirt worked in near the grass, then nothing: the edge is broken up, not a ruled line
   const dirt = g.createLinearGradient(0, 0, S, 0);
   dirt.addColorStop(0.35, 'rgba(70,58,40,0)'); dirt.addColorStop(1, 'rgba(70,58,40,0.75)');
-  g.fillStyle = dirt; g.fillRect(0, 0, S, S);
+  g.fillStyle = dirt; g.fillRect(0, 0, S, 682);
   g.globalCompositeOperation = 'destination-out';
   const fade = g.createLinearGradient(0, 0, S, 0);
   fade.addColorStop(0.5, 'rgba(0,0,0,0)'); fade.addColorStop(1, 'rgba(0,0,0,1)');
-  g.fillStyle = fade; g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 2600; i++) {
-    const x = S * (0.4 + Math.pow(rnd(), 0.6) * 0.6), r = 1 + rnd() * 5;
+  g.fillStyle = fade; g.fillRect(0, 0, S, 682);
+  for (let i = 0; i < 5200; i++) {
+    const x = S * (0.4 + Math.pow(rnd(), 0.6) * 0.6), r = 1 + rnd() * 7;
     g.fillStyle = `rgba(0,0,0,${0.3 + rnd() * 0.6})`;
-    g.beginPath(); g.arc(x, rnd() * S, r, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(x, rnd() * 682, r, 0, Math.PI * 2); g.fill();
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -325,7 +323,7 @@ function gravelTexture(maxAniso) {
 }
 
 const SHOULDER = 1.5;   // metres of gravel beside the tarmac
-function buildShoulders(track, maxAniso) {
+function buildShoulders(track, photo) {
   const { N, px, py, pz } = track;
   const pos = [], uv = [], idx = [];
   for (const side of [-1, 1]) {
@@ -341,7 +339,7 @@ function buildShoulders(track, maxAniso) {
       const ix = px[i] + rx * (ROAD_HALF - 0.08), iz = pz[i] + rz * (ROAD_HALF - 0.08);
       const ox = px[i] + rx * (ROAD_HALF + SHOULDER), oz = pz[i] + rz * (ROAD_HALF + SHOULDER);
       pos.push(ix, py[i] + 0.03, iz, ox, Math.min(py[i] + 0.03, track.groundHeight(ox, oz, i) + 0.035), oz);
-      uv.push(0, dist / 3, 1, dist / 3);
+      uv.push(0, dist / 2, 1, dist / 2);
       if (k < N) { const o = base + k * 2; if (side > 0) idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2); else idx.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); }
     }
   }
@@ -351,7 +349,7 @@ function buildShoulders(track, maxAniso) {
   geo.setIndex(idx);
   geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-    map: gravelTexture(maxAniso), transparent: true, depthWrite: false, roughness: 1, side: THREE.DoubleSide,
+    map: gravelTexture(photo), color: '#a39a8b', transparent: true, depthWrite: false, roughness: 1, side: THREE.DoubleSide,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   }));
   mesh.receiveShadow = true;
@@ -437,64 +435,6 @@ function buildStartLine(track) {
 // picture of a needle branch with see-through gaps. Arranged in rings up the trunk,
 // drooping low down and reaching up near the top, they read as a real conifer.
 
-// Paints one fir branch (base at the bottom, tip at the top) onto a transparent canvas.
-function branchTexture(maxAniso) {
-  const W = 256, H = 512;
-  const c = document.createElement('canvas');
-  c.width = W * 2; c.height = H * 2;   // drawn at twice the size, so the needles are fine, not brush strokes
-  const g = c.getContext('2d');
-  g.scale(2, 2);
-  const rnd = makeRng(99);
-  g.lineCap = 'round';
-  const greens = ['#16301a', '#1d3d1f', '#274d24', '#31602b', '#3f7434', '#52883f'];
-  const needles = (x0, y0, x1, y1, len, density) => {
-    const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy);
-    const ux = dx / L, uy = dy / L;
-    for (let s = 0; s < L; s += density) {
-      const x = x0 + ux * s, y = y0 + uy * s;
-      for (const side of [-1, 1]) {
-        // needles sweep forwards along the twig
-        const a = Math.atan2(uy, ux) + side * (0.75 + rnd() * 0.5);
-        const l = len * (0.7 + rnd() * 0.6);
-        g.strokeStyle = greens[Math.floor(rnd() * rnd() * greens.length * 1.6) % greens.length];
-        g.lineWidth = 0.9 + rnd() * 0.9;
-        g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
-      }
-    }
-  };
-  const twig = (x0, y0, x1, y1, w) => {
-    g.strokeStyle = '#3a2a1c'; g.lineWidth = w;
-    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
-  };
-  const cx = W / 2;
-  // side twigs, longest about a quarter of the way up, shrinking to the tip
-  for (let y = H - 30; y > 40; y -= 17) {
-    const f = 1 - (y - 40) / (H - 70);                    // 0 at base, 1 at tip
-    const reach = (f < 0.25 ? 0.55 + f * 1.8 : 1 - (f - 0.25) / 0.75 * 0.85) * (cx - 14);
-    for (const side of [-1, 1]) {
-      const jitter = (rnd() - 0.5) * 8;
-      const ex = cx + side * reach * (0.85 + rnd() * 0.3), ey = y - reach * 0.55 + jitter;
-      twig(cx, y, ex, ey, 1.6);
-      needles(cx, y, ex, ey, 13, 2.2);
-      // smaller twigs off each side twig, so the branch is full rather than a comb
-      for (let t = 0.3; t < 0.95; t += 0.22) {
-        const bx = cx + (ex - cx) * t, by = y + (ey - y) * t, l = reach * (0.34 - t * 0.14);
-        for (const up of [-1, 1]) {
-          const tx = bx + side * l * 0.55, ty = by + up * l * 0.8 - l * 0.25;
-          twig(bx, by, tx, ty, 1);
-          needles(bx, by, tx, ty, 9, 2.2);
-        }
-      }
-    }
-  }
-  twig(cx, H, cx, 22, 3);
-  needles(cx, H - 10, cx, 14, 11, 2.2);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(4, maxAniso);
-  return tex;
-}
-
 // Builds the foliage of one tree as a single mesh of branch cards.
 // levels = rings of branches, perRing = branches in each ring.
 function firFoliageGeometry(levels, perRing, seed) {
@@ -546,39 +486,7 @@ function firFoliageGeometry(levels, perRing, seed) {
   return geo;
 }
 
-// A clump of leaves on a see-through background, for broadleaf trees and bushes.
-function leafTexture(maxAniso) {
-  const S = 512;
-  const c = document.createElement('canvas');
-  c.width = c.height = S;
-  const g = c.getContext('2d');
-  const rnd = makeRng(314);
-  g.lineCap = 'round';
-  // a few twigs from the middle
-  for (let i = 0; i < 9; i++) {
-    const a = rnd() * Math.PI * 2, l = 90 + rnd() * 120;
-    g.strokeStyle = '#33271b'; g.lineWidth = 1.5 + rnd() * 2;
-    g.beginPath(); g.moveTo(S / 2, S / 2); g.quadraticCurveTo(S / 2 + Math.cos(a + 0.4) * l * 0.5, S / 2 + Math.sin(a + 0.4) * l * 0.5, S / 2 + Math.cos(a) * l, S / 2 + Math.sin(a) * l); g.stroke();
-  }
-  // leaves: dark ones underneath first, the sunlit ones last
-  const N = 1500;
-  for (let i = 0; i < N; i++) {
-    const f = i / N;
-    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * (S * 0.47) * (0.75 + 0.25 * Math.sin(a * 5 + 1));   // a lumpy outline
-    const x = S / 2 + Math.cos(a) * r, y = S / 2 + Math.sin(a) * r;
-    const l = 26 + f * 34 + rnd() * 12;
-    g.fillStyle = `hsl(${92 + rnd() * 26}, ${38 + rnd() * 22}%, ${l * 0.62}%)`;
-    g.save(); g.translate(x, y); g.rotate(rnd() * Math.PI);
-    g.beginPath(); g.ellipse(0, 0, 7 + rnd() * 6, 3.2 + rnd() * 2.6, 0, 0, Math.PI * 2); g.fill();
-    g.restore();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(4, maxAniso);
-  return tex;
-}
-
-// Bark: upright furrows. pale = a birch, white with dark marks.
+// The white, dark-marked bark of a birch.
 function barkTexture(pale) {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 256;
@@ -666,22 +574,25 @@ function leafy(mat) {
   return mat;
 }
 
-function buildTrees(track, maxAniso, colliders) {
+function buildTrees(track, photo, colliders) {
   const rnd = makeRng(2026);
   const NEAR = 55;       // trees within this distance of the road get the detailed version
   const MAX = 6500;
 
   const foliageMat = new THREE.MeshStandardMaterial({
-    map: branchTexture(maxAniso), vertexColors: true, roughness: 0.9, metalness: 0,
+    map: photo.plants.fir, vertexColors: true, roughness: 0.9, metalness: 0,
     alphaTest: 0.35, alphaToCoverage: true, side: THREE.DoubleSide, envMapIntensity: 0.7,
   });
   leafy(foliageMat);
   const leafMat = leafy(new THREE.MeshStandardMaterial({
-    map: leafTexture(maxAniso), vertexColors: true, roughness: 0.85, metalness: 0,
+    map: photo.plants.ash, vertexColors: true, roughness: 0.85, metalness: 0,
     alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide, envMapIntensity: 0.7,
   }));
+  const smallMat = leafy(leafMat.clone()); smallMat.map = photo.plants.small;     // birches and bushes have smaller leaves
+  const bark = (name, x, y) => { const r = {}; for (const [k, t] of Object.entries(photo.surf[name])) { r[k] = t.clone(); r[k].repeat.set(x, y); } return r; };
   const trunkGeo = new THREE.CylinderGeometry(0.05, 0.24, 9.6, 6).translate(0, 4.8, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ map: barkTexture(false), roughness: 1 });
+  const trunkMat = new THREE.MeshStandardMaterial({ ...bark('bark_pine', 1, 5), roughness: 1 });
+  const oakMat = new THREE.MeshStandardMaterial({ ...bark('bark_oak', 2, 3), roughness: 1 });
   const birchMat = new THREE.MeshStandardMaterial({ map: barkTexture(true), roughness: 0.9 });
   const boughs = boughGeometry();
   const CROWN = [[0, 7.3, 0, 3.0], [1.7, 6.0, 0.9, 2.2], [-1.5, 6.3, 1.2, 2.1], [0.2, 5.9, -1.8, 2.2], [0, 9.0, 0.2, 1.9]];
@@ -690,13 +601,13 @@ function buildTrees(track, maxAniso, colliders) {
 
   // 0, 1: firs near and far. 2, 3: broadleaf. 4, 5: birch (pale trunk). 6: bushes.
   const kinds = [
-    { parts: [[firFoliageGeometry(16, 6, 11), foliageMat, true], [trunkGeo, trunkMat, false]], chunks: createChunker(160), count: 0 },
-    { parts: [[firFoliageGeometry(9, 5, 12), foliageMat, true], [trunkGeo, trunkMat, false]], chunks: createChunker(260), count: 0 },
-    { parts: [[crownNear, leafMat, true], [boughs, trunkMat, false]], chunks: createChunker(160), count: 0 },
-    { parts: [[crownFar, leafMat, true], [boughs, trunkMat, false]], chunks: createChunker(260), count: 0 },
-    { parts: [[crownNear, leafMat, true], [boughs, birchMat, false]], chunks: createChunker(160), count: 0 },
-    { parts: [[crownFar, leafMat, true], [boughs, birchMat, false]], chunks: createChunker(260), count: 0 },
-    { parts: [[bushGeo, leafMat, true]], chunks: createChunker(120), count: 0 },
+    { parts: [[firFoliageGeometry(19, 6, 11), foliageMat, true], [trunkGeo, trunkMat, false]], chunks: createChunker(160), count: 0 },
+    { parts: [[firFoliageGeometry(13, 5, 12), foliageMat, true], [trunkGeo, trunkMat, false]], chunks: createChunker(260), count: 0 },
+    { parts: [[crownNear, leafMat, true], [boughs, oakMat, false]], chunks: createChunker(160), count: 0 },
+    { parts: [[crownFar, leafMat, true], [boughs, oakMat, false]], chunks: createChunker(260), count: 0 },
+    { parts: [[crownNear, smallMat, true], [boughs, birchMat, false]], chunks: createChunker(160), count: 0 },
+    { parts: [[crownFar, smallMat, true], [boughs, birchMat, false]], chunks: createChunker(260), count: 0 },
+    { parts: [[bushGeo, smallMat, true]], chunks: createChunker(120), count: 0 },
   ];
 
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
@@ -779,7 +690,21 @@ function buildTrees(track, maxAniso, colliders) {
 
 // Red and white kerbs on the inside of the tighter bends. Also marks where they are (track.kerb:
 // 1 = right edge, 2 = left edge) so the car can feel them.
-function buildKerbs(track, info) {
+// Kerb paint over concrete: scuffed through in places, black with rubber along the road edge.
+function kerbTexture(photo) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 1024;
+  const g = c.getContext('2d'), rnd = makeRng(71);
+  g.fillStyle = '#f0efec'; g.fillRect(0, 0, 256, 1024);
+  g.globalAlpha = 0.55; g.globalCompositeOperation = 'multiply'; g.drawImage(photo.surf.concrete.map.image, 0, 0, 256, 1024);
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  for (let i = 0; i < 420; i++) { const v = 95 + rnd() * 50; g.fillStyle = `rgba(${v},${v - 3},${v - 9},${0.25 + rnd() * 0.5})`; g.beginPath(); g.ellipse(rnd() * 256, rnd() * 1024, 1 + rnd() * 5, 1 + rnd() * 9, rnd() * 3, 0, 7); g.fill(); }
+  for (let i = 0; i < 70; i++) { g.strokeStyle = `rgba(18,17,17,${0.06 + rnd() * 0.16})`; g.lineWidth = 5 + rnd() * 22; const x = rnd() * rnd() * 190, y = rnd() * 1024; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rnd() - 0.5) * 40, y + 120 + rnd() * 380); g.stroke(); }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = photo.maxAniso;
+  return t;
+}
+function buildKerbs(track, info, photo) {
   const { N, px, py, pz } = track;
   const kerb = new Uint8Array(N);
   const SPREAD = Math.round(9 / track.spacing);
@@ -790,7 +715,7 @@ function buildKerbs(track, info) {
   }
   for (let k = -20; k <= 20; k++) kerb[(k + N) % N] = 0; // none on the start straight
   track.kerb = kerb;
-  const pos = [], col = [];
+  const pos = [], col = [], uv = [];
   const RED = [0.72, 0.07, 0.06], WHITE = [0.9, 0.9, 0.87];
   for (let i = 0; i < N; i++) {
     const b = (i + 1) % N;
@@ -800,6 +725,8 @@ function buildKerbs(track, info) {
       const p = (j, w, lift) => { const o = side * (ROAD_HALF - 0.1 + w); return [px[j] - info.fz[j] * o, py[j] + lift, pz[j] + info.fx[j] * o]; };
       const a0 = p(i, 0, 0.05), a1 = p(i, 0.85, 0.085), b0 = p(b, 0, 0.05), b1 = p(b, 0.85, 0.085);
       pos.push(...a0, ...a1, ...b0, ...a1, ...b1, ...b0);
+      const v0 = (i * track.spacing) / 6, v1 = v0 + track.spacing / 6;
+      uv.push(0, v0, 1, v0, 0, v1, 1, v0, 1, v1, 0, v1);
       const c = i % 2 ? RED : WHITE;
       for (let v = 0; v < 6; v++) col.push(...c);
     }
@@ -807,8 +734,9 @@ function buildKerbs(track, info) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: kerbTexture(photo), vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }));
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -841,12 +769,7 @@ function buildPosts(track, railSide) {
 
 // Thin smoke from some of the village chimneys, bending away in the wind.
 function buildSmoke(villages) {
-  const PUFFS = 12, from = [];
-  villages.updateMatrixWorld(true);
-  villages.children.forEach((house, i) => {
-    if (i % 3 || !house.children[2]) return;
-    from.push(house.children[2].localToWorld(new THREE.Vector3(0, 1.3, 0)));
-  });
+  const PUFFS = 12, from = villages.userData.smokes;
   const n = from.length * PUFFS, pos = new Float32Array(n * 3), col = new Float32Array(n * 4);
   const c = document.createElement('canvas');
   c.width = c.height = 64;
@@ -903,24 +826,24 @@ export async function buildWorld(scene, track, renderer) {
   const roadGroup = buildRoad(track, assets, maxAniso);
   const puddles = roadGroup.userData.puddles;
   scene.add(roadGroup);
-  scene.add(buildShoulders(track, maxAniso));
+  scene.add(buildShoulders(track, assets.photo));
   scene.add(buildStartLine(track));
   // Order matters: the village marks out no-build zones that trees, rocks and grass respect.
   let road = null;
   scene.traverse((o) => { if (o.material?.name === 'asphalt') road = o.material; });
   const colliders = createColliders();
   const info = roadInfo(track);
-  const villages = buildVillages(track, info, colliders);
-  const places = buildPlaces(track, info, colliders, villages.userData.centres);   // before the plants, so nothing grows through a building
+  const villages = buildVillages(track, info, colliders, assets.photo);
+  const places = buildPlaces(track, info, colliders, villages.userData.centres, assets.photo);   // before the plants, so nothing grows through a building
   scene.add(places);
-  const roadside = buildRoadside(track, info, colliders, villages.userData.centres);
+  const roadside = buildRoadside(track, info, colliders, villages.userData.centres, assets.photo);
   scene.add(roadside);
-  const grass = buildGrass(track, colliders);
+  const grass = buildGrass(track, colliders, assets.photo);
   { const seen = new Set(); grass.traverse((o) => { if (o.material && !seen.has(o.material)) { seen.add(o.material); leafy(o.material); } }); }   // the verge moves in the wind too
   scene.add(villages, grass);
   const trackside = buildTrackside(track, info, colliders);
   scene.add(trackside);
-  const trees = buildTrees(track, maxAniso, colliders);
+  const trees = buildTrees(track, assets.photo, colliders);
   scene.add(trees);
   const sky = createSky(scene, assets.sunDir);
   const smoke = buildSmoke(villages);
@@ -932,9 +855,9 @@ export async function buildWorld(scene, track, renderer) {
   scene.add(buildRocks(track, colliders, assets.rock));
   scene.add(buildRails(track, info, colliders, assets.envMap));
   scene.add(buildSigns(track, info));
-  scene.add(buildWalls(track, info, colliders, maxAniso));
+  scene.add(buildWalls(track, info, colliders, assets.photo));
   scene.add(buildGantry(track, info, colliders));
-  scene.add(buildKerbs(track, info));
+  scene.add(buildKerbs(track, info, assets.photo));
   scene.add(buildPosts(track, colliders.railSide));
 
   const water = new THREE.Mesh(
@@ -959,7 +882,7 @@ export async function buildWorld(scene, track, renderer) {
       const dim = fog ? 0.7 : 1 - 0.55 * rain;                           // cloud cover
       const night = Math.min(1, t);
       scene.backgroundIntensity = mix([1, 0.06, 0.025]) * dim;
-      scene.environmentIntensity = mix([0.6, 0.09, 0.05]) * (fog ? 0.85 : 1 - 0.15 * rain);
+      scene.environmentIntensity = mix([0.8, 0.11, 0.06]) * (fog ? 0.85 : 1 - 0.15 * rain);
       sun.intensity = mix([3.6, 0.3, 0.13]) * (fog ? 0.4 : 1 - 0.75 * rain);
       sun.color.set(fog || rain > 0.5 ? '#e4e8ee' : '#fff0dc').lerp(new THREE.Color('#9db6ee'), night);
       scene.fog.color.copy(assets.horizon).multiplyScalar(mix([1, 0.06, 0.025]) * dim);
