@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, WATER_Y, WORLD_RADIUS, smoothstep } from './track.js';
+import { buildPlaces } from './places.js';
 import { makeRng, createChunker, createColliders, roadInfo, buildRails, buildSigns, buildGantry, buildVillages, buildRocks, buildGrass, buildTrackside, buildWalls } from './scenery.js';
 
 const ASSETS = 'assets/'; // relative, so the game also works from a sub-folder of a website
@@ -847,6 +848,8 @@ export async function buildWorld(scene, track, renderer) {
   const colliders = createColliders();
   const info = roadInfo(track);
   const villages = buildVillages(track, info, colliders);
+  const places = buildPlaces(track, info, colliders, villages.userData.centres);   // before the plants, so nothing grows through a building
+  scene.add(places);
   const grass = buildGrass(track, colliders);
   { const seen = new Set(); grass.traverse((o) => { if (o.material && !seen.has(o.material)) { seen.add(o.material); leafy(o.material); } }); }   // the verge moves in the wind too
   scene.add(villages, grass);
@@ -890,6 +893,7 @@ export async function buildWorld(scene, track, renderer) {
       scene.fog.near = fog ? 12 : 200 - 140 * rain;
       scene.fog.far = fog ? 190 : 1500 - 850 * rain;
       for (const m of villages.userData.wallMats) m.emissiveIntensity = 2.2 * Math.min(1, Math.max(0, (t - 0.35) * 3));
+      places.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
       // a wet road is darker and shiny
       if (road) { road.roughness = 1 - 0.58 * wetRoad; road.color.set('#e0e0e0').lerp(new THREE.Color('#8c8f94'), wetRoad); }
       // puddles fill once the road is properly wet, and are the last thing to dry
@@ -899,6 +903,7 @@ export async function buildWorld(scene, track, renderer) {
     // keep the shadow area centred on the car
     follow(p) {
       wind.value = performance.now() / 1000;
+      places.userData.update(wind.value);
       for (const ch of grass.children) { // grass is only drawn near the car
         const b = ch.boundingSphere;
         ch.visible = Math.hypot(b.center.x - p.x, b.center.z - p.z) < 230 + b.radius;
