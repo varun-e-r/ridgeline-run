@@ -55,6 +55,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     H = spec.handling;
     PT = powertrain(H, GEARING[api?.setup.gearing ?? 1]);
     if (model) {
+      repairBody();
       mesh.remove(model);
       model.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.isLight) o.dispose(); });
     }
@@ -232,7 +233,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     s.x += s.vx * dt;
     s.z += s.vz * dt;
     collide(n.lat);
-    if (s.impact > 3) api.damage = Math.min(1, api.damage + (s.impact - 3) * 0.012); // hard knocks hurt the car
+    if (s.impact > 3) { api.damage = Math.min(1, api.damage + (s.impact - 3) * 0.012); dentFrom(hitNx, hitNz, s.impact); } // hard knocks hurt the car
     s.speed = s.vx * fx + s.vz * fz;
 
     // Sit on the ground: height from the centre, tilt from four points around the car.
@@ -296,6 +297,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
   // Solid things: guardrails, tree trunks, rocks, houses, gantry legs.
   // The car is treated as two circles, one over each axle.
   const CAR_R = 0.92;
+  let hitNx = 0, hitNz = 0;
   const n2 = {};
   function bounce(nx, nz, depth) {
     // (nx, nz) points from the obstacle to the car
@@ -304,7 +306,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     if (vn < 0) {
       s.vx -= nx * vn * 1.15; s.vz -= nz * vn * 1.15;   // stop moving into it, with a small bounce
       s.vx *= 0.985; s.vz *= 0.985;                      // scraping friction
-      s.impact = Math.max(s.impact, -vn);
+      if (-vn > s.impact) { s.impact = -vn; hitNx = nx; hitNz = nz; }
     }
   }
   function collide(prevLat) {
@@ -355,6 +357,53 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     const d = api.damage;
     if (bodyG) { bodyG.position.y = view.bodyHeave - d * 0.025; bodyG.rotation.set(view.bodyPitch + d * 0.012, 0, -view.bodyRoll - d * 0.03); }
   }
+  // ----- Dents: a hard knock pushes the bodywork in where it was hit -----
+  const dented = new Map();   // mesh -> its undamaged shape, kept so the car can be repaired
+  let lastDent = 0;
+  const _m = new THREE.Matrix4(), _mi = new THREE.Matrix4(), _v = new THREE.Vector3();
+  // (nx, nz): direction from the thing that was hit towards the car, in the world. impact in m/s.
+  function dentFrom(nx, nz, impact) {
+    const now = performance.now();
+    if (!bodyG || impact < 4 || now - lastDent < 250) return;
+    lastDent = now;
+    // where on the body: the point of the car's outline facing the obstacle
+    const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
+    const lz = -(nx * fx + nz * fz), lx = -(nx * fz - nz * fx);   // towards the obstacle, in the car's own axes (x = left)
+    const halfW = 0.95, mid = (api.noseZ + api.tailZ) / 2, halfL = (api.noseZ - api.tailZ) / 2;
+    const k = Math.min(halfW / Math.max(1e-3, Math.abs(lx)), halfL / Math.max(1e-3, Math.abs(lz)));
+    const px = lx * k, pz = mid + lz * k, py = 0.55;
+    const depth = Math.min(0.32, 0.08 + (impact - 4) * 0.03), R = 0.95;
+    model.updateWorldMatrix(true, true);
+    const inv = new THREE.Matrix4().copy(model.matrixWorld).invert();
+    bodyG.traverse((o) => {
+      if (!o.isMesh || !o.geometry?.attributes.position || o.name === 'ground-shadow') return;
+      _m.multiplyMatrices(inv, o.matrixWorld); _mi.copy(_m).invert();
+      // quick skip: is this part anywhere near the knock?
+      if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+      _v.copy(o.geometry.boundingSphere.center).applyMatrix4(_m);
+      const reach = o.geometry.boundingSphere.radius * _m.getMaxScaleOnAxis() + R;
+      if (Math.hypot(_v.x - px, _v.y - py, _v.z - pz) > reach) return;
+      if (!dented.has(o)) { const shared = o.geometry; o.geometry = shared.clone(); dented.set(o, shared); }  // this car's own copy
+      const pos = o.geometry.attributes.position;
+      let changed = false;
+      for (let i = 0; i < pos.count; i++) {
+        _v.fromBufferAttribute(pos, i).applyMatrix4(_m);
+        const d = Math.hypot(_v.x - px, (_v.y - py) * 0.7, _v.z - pz);
+        if (d > R) continue;
+        const f = (1 - d / R) ** 1.5 * depth * (0.6 + 0.8 * Math.abs(Math.sin(_v.x * 9 + _v.y * 13 + _v.z * 7)));   // crumpled, not smooth
+        _v.x -= lx * f; _v.z -= lz * f; _v.y -= f * 0.15;
+        _v.applyMatrix4(_mi);
+        pos.setXYZ(i, _v.x, _v.y, _v.z);
+        changed = true;
+      }
+      if (changed) { pos.needsUpdate = true; o.geometry.computeVertexNormals(); }
+    });
+  }
+  function repairBody() {
+    for (const [mesh, original] of dented) { mesh.geometry.dispose(); mesh.geometry = original; }
+    dented.clear();
+  }
+
   // Paint shows the mud picked up off the road and the scuffs from knocks.
   function showWear() {
     const level = Math.round((api.dirt * 0.55 + api.damage * 0.3) * 40) / 40;
@@ -381,7 +430,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     });
   }
 
-  const api = { nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+  const api = { dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;

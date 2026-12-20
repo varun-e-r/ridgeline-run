@@ -366,6 +366,8 @@ function updateHud() {
   hud.best.textContent = fmt(lap.best);
   const health = Math.round((1 - car.damage) * 100);
   el('damage').textContent = `Car ${health}%`;
+  // a badly knocked car has a cracked windscreen, seen from the bonnet and driver's views
+  el('crack').style.opacity = cameraMode !== 0 && !menuOpen && !replay.playing ? Math.min(1, Math.max(0, (car.damage - 0.3) * 2.5)) : 0;
   el('damage').style.color = health < 40 ? '#ff7a5c' : health < 75 ? '#ffd27a' : '';
   document.body.classList.toggle('race', race.active);
   if (race.active) {
@@ -630,7 +632,7 @@ function startSession() {
   showResults(false);
   replay.clear();
   lap.running = false; lap.time = 0;
-  car.nitro = 1; car.damage = 0; car.dirt = 0; // repaired and washed before every start
+  car.nitro = 1; car.damage = 0; car.dirt = 0; car.repairBody(); // repaired and washed before every start
   let L = { time, weather }, laps = raceLaps;
   if (mode === 1) {
     if (!champ || champ.round >= ROUNDS.length) champ = { round: 0, points: {} };
@@ -813,7 +815,7 @@ function knock(impact) {
   if (impact <= 1) return;
   shake = Math.min(1.5, shake + impact * 0.1);
   audio.impact(impact);
-  if (impact > 3) car.damage = Math.min(1, car.damage + (impact - 3) * 0.01);
+  if (impact > 3) { car.damage = Math.min(1, car.damage + (impact - 3) * 0.01); if (car.touchN) car.dentFrom(car.touchN[0], car.touchN[1], impact); }
 }
 function tick(dt, inp) {
   inp.shiftUp = shiftQueue > 0; inp.shiftDown = shiftQueue < 0; shiftQueue = 0;

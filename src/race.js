@@ -35,7 +35,7 @@ export function touchCars(car, r) {
         if (closing < 0) {
           s.vx -= closing * nx * 0.8; s.vz -= closing * nz * 0.8;
           r.v = Math.max(0, r.v + closing * (r.fx * nx + r.fz * nz) * 0.25);
-          hit = Math.max(hit, -closing);
+          if (-closing > hit) { hit = -closing; car.touchN = [nx, nz]; }
         }
       }
     }
