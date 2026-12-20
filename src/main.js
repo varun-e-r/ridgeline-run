@@ -920,6 +920,7 @@ function frame(now) {
       boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1][car.index] ?? 1, near,
     });
   }
+  car.showCockpit(cameraMode === 2 && !menuOpen && !replay.playing && !photo.on);
   ghostDelta = ghost.update();
   updateEffects(menuOpen || replay.playing ? 0 : dt, inp);
   if (!replay.playing) updateCamera(dt);
