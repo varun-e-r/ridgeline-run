@@ -804,7 +804,17 @@ function frame(now) {
     while (acc >= STEP) { tick(STEP, inp); acc -= STEP; }
     car.present(acc / STEP);
     race.present(acc / STEP); traffic.present(acc / STEP);
-    audio.update({ rpm: car.state.rpm, throttle: inp.throttle, speed: car.state.speed, slip: car.state.slip, offRoad: car.state.offRoad, rain: look.weather === 1 });
+    const cs = car.state;
+    // the nearest other car, for its engine note
+    let near = null;
+    for (const r of [...race.rivals, ...traffic.cars]) {
+      const dx = r.x - cs.x, dz = r.z - cs.z, dist = Math.hypot(dx, dz);
+      if (dist < 60 && (!near || dist < near.dist)) near = { dist, v: r.v, closing: dist > 1 ? ((cs.vx - r.fx * r.v) * dx + (cs.vz - r.fz * r.v) * dz) / dist : 0 };
+    }
+    audio.update({
+      rpm: cs.rpm, throttle: cs.thr, speed: cs.speed, slip: cs.slip, offRoad: cs.offRoad, rain: look.weather === 1,
+      kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1][car.index] ?? 1, near,
+    });
   }
   ghostDelta = ghost.update();
   updateEffects(menuOpen || replay.playing ? 0 : dt, inp);

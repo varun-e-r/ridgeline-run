@@ -3,6 +3,7 @@ export function createAudio() {
   let ctx = null, master, on = true, paused = false;
   let osc1, osc2, osc3, engFilter, engGain, squealGain, squealFilter, windGain, rumbleGain, noiseBuf;
   let sub, subGain, intakeGain, intakeFilter, rainGain, wobble, wobbleGain;
+  let whine, whineGain, kerbOsc, kerbGain, scrubGain, scrubFilter, otherOsc, otherFilter, otherGain, limitT = 0;
   let musicOn = true, musicGain = null, musicTimer = 0, nextBar = 0, bar = 0;
   const noiseLoop = (filterType, freq, q) => {
     const src = ctx.createBufferSource();
@@ -85,6 +86,20 @@ export function createAudio() {
         musicGain.connect(ctx.destination);
         musicTimer = setInterval(schedule, 250);
 
+        // gearbox whine, the buzz of a kerb, tyres scrubbing before they squeal, and the nearest other car
+        whine = ctx.createOscillator(); whine.type = 'sine';
+        whineGain = ctx.createGain(); whineGain.gain.value = 0;
+        whine.connect(whineGain).connect(master); whine.start();
+        kerbOsc = ctx.createOscillator(); kerbOsc.type = 'square';
+        const kf = ctx.createBiquadFilter(); kf.type = 'lowpass'; kf.frequency.value = 260;
+        kerbGain = ctx.createGain(); kerbGain.gain.value = 0;
+        kerbOsc.connect(kf).connect(kerbGain).connect(master); kerbOsc.start();
+        [scrubGain, scrubFilter] = noiseLoop('bandpass', 420, 1.2);
+        otherOsc = ctx.createOscillator(); otherOsc.type = 'sawtooth';
+        otherFilter = ctx.createBiquadFilter(); otherFilter.type = 'lowpass'; otherFilter.frequency.value = 900;
+        otherGain = ctx.createGain(); otherGain.gain.value = 0;
+        otherOsc.connect(otherFilter).connect(otherGain).connect(master); otherOsc.start();
+
         [squealGain, squealFilter] = noiseLoop('bandpass', 1900, 7);
         [windGain] = noiseLoop('lowpass', 520, 0.4);
         [rumbleGain] = noiseLoop('lowpass', 110, 0.8);
@@ -92,9 +107,22 @@ export function createAudio() {
     },
     toggle() { on = !on; if (ctx) master.gain.setTargetAtTime(level(), ctx.currentTime, 0.03); return on; },
     setPaused(p) { paused = p; if (ctx) master.gain.setTargetAtTime(level(), ctx.currentTime, 0.03); },
-    update({ rpm, throttle, speed, slip, offRoad, rain = false }) {
+    // voice: how high this car's engine sings (1 = normal). near: the closest other car { dist, v, closing }.
+    update({ rpm, throttle, speed, slip, offRoad, rain = false, kerb = 0, limiter = false, spin = 0, lateral = 0, voice = 1, near = null }) {
       if (!ctx) return;
-      const t = ctx.currentTime, f = rpm / 38, v = Math.abs(speed);
+      const t = ctx.currentTime, f = (rpm / 38) * voice, v = Math.abs(speed);
+      whine.frequency.setTargetAtTime(300 + v * 26, t, 0.05);
+      whineGain.gain.setTargetAtTime(Math.min(0.012, v * 0.0003) * (0.4 + throttle * 0.6), t, 0.1);
+      kerbOsc.frequency.setTargetAtTime(Math.max(12, v * 1.1), t, 0.03);    // one thump per ridge
+      kerbGain.gain.setTargetAtTime(kerb * 0.16, t, 0.03);
+      // tyres hum and scrub as they load up in a corner, well before they slide
+      scrubFilter.frequency.setTargetAtTime(300 + v * 6, t, 0.1);
+      scrubGain.gain.setTargetAtTime(offRoad ? 0 : Math.min(0.07, Math.max(0, lateral - 3) * 0.008 + spin * 0.05), t, 0.08);
+      if (near && near.dist < 60) {
+        // pitch rises as a car closes on you and falls as it pulls away
+        otherOsc.frequency.setTargetAtTime((50 + near.v * 2.6) * (1 + Math.max(-0.12, Math.min(0.12, near.closing / 340))), t, 0.05);
+        otherGain.gain.setTargetAtTime(0.11 / (1 + (near.dist * near.dist) / 60), t, 0.08);
+      } else otherGain.gain.setTargetAtTime(0, t, 0.2);
       sub.frequency.setTargetAtTime(f / 4, t, 0.03);
       subGain.gain.setTargetAtTime(0.05 + throttle * 0.05, t, 0.08);
       wobble.frequency.setTargetAtTime(f / 6, t, 0.05);              // lumpy at idle, smooth when revved
@@ -106,7 +134,10 @@ export function createAudio() {
       osc2.frequency.setTargetAtTime(f / 2, t, 0.03);
       osc3.frequency.setTargetAtTime(f * 1.503, t, 0.03);
       engFilter.frequency.setTargetAtTime(420 + rpm * 0.28 + throttle * 1700, t, 0.05);
-      engGain.gain.setTargetAtTime(0.03 + throttle * 0.04 + rpm * 0.000003, t, 0.05);
+      // on the rev limiter the engine cuts in and out
+      limitT = limiter ? limitT + 1 : 0;
+      const cut = limiter && limitT % 6 < 3 ? 0.35 : 1;
+      engGain.gain.setTargetAtTime((0.03 + throttle * 0.04 + rpm * 0.000003) * cut, t, limiter ? 0.01 : 0.05);
       squealGain.gain.setTargetAtTime(offRoad ? 0 : Math.min(0.11, slip * 0.14), t, 0.06);
       squealFilter.frequency.setTargetAtTime(1500 + v * 14, t, 0.1);
       windGain.gain.setTargetAtTime(Math.min(0.16, v * v * 0.00004), t, 0.2);
@@ -125,6 +156,22 @@ export function createAudio() {
       g.gain.exponentialRampToValueAtTime(0.001, t + seconds);
       o.connect(g).connect(ctx.destination);
       o.start(t); o.stop(t + seconds + 0.02);
+    },
+    // a crackle from the exhaust on a gear change or when lifting off
+    pop() {
+      if (!ctx || !level()) return;
+      const t = ctx.currentTime;
+      for (let k = 0; k < 2 + Math.floor(Math.random() * 2); k++) {
+        const at = t + k * (0.05 + Math.random() * 0.05);
+        const src = ctx.createBufferSource(); src.buffer = noiseBuf;
+        const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 180 + Math.random() * 220; f.Q.value = 0.9;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.linearRampToValueAtTime(0.32 - k * 0.07, at + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.001, at + 0.07);
+        src.connect(f).connect(g).connect(master);
+        src.start(at, Math.random()); src.stop(at + 0.1);
+      }
     },
     // a thump when the car hits something; strength is the impact speed in m/s
     impact(strength) {
