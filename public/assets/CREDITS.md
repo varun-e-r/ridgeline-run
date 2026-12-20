@@ -43,6 +43,8 @@ Downloaded from Sketchfab. Licence: https://creativecommons.org/licenses/by/4.0/
 
 The traffic cars in free drive (`compact.glb`, `hatch.glb`, `minivan.glb`) are also cut from the "Generic passenger car pack" by Comrade1280 (CC Attribution 4.0), one car per file.
 
+All six car files were also packed smaller for this game: pictures converted to WebP, shape data compressed, and unused parts of the pack removed. The shapes are unchanged.
+
 Music and most sound effects are generated live by the game's own code; the one audio file is credited below.
 
 ## Sound

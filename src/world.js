@@ -144,8 +144,10 @@ function buildTerrain(track, assets) {
   });
   // Small shader add-on: blend in the rock photo where rockMix says so, and vary the
   // brightness over large distances so the repeating grass photo is not obvious.
+  const noise = noiseTexture();
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.rockMap = { value: assets.rock.map };
+    shader.uniforms.noiseMap = { value: noise };
     shader.uniforms.uWind = wind;
     shader.uniforms.uCloud = cloudShade;
     shader.vertexShader = 'attribute float rockMix;\nattribute float wornMix;\nvarying float vRock;\nvarying float vWorn;\nvarying vec2 vGround;\n'
@@ -156,12 +158,10 @@ varying float vWorn;
 varying vec2 vGround;
 uniform float uWind;
 uniform float uCloud;
-float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float gNoise(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), f.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-float gFbm(vec2 p) { return 0.5 * gNoise(p) + 0.27 * gNoise(p * 2.3 + 7.1) + 0.15 * gNoise(p * 5.1 + 3.3) + 0.08 * gNoise(p * 11.0); }
+uniform sampler2D noiseMap;
+// looked up in a ready-made picture (see noiseTexture): far quicker than working it out for every dot
+float gNoise(vec2 p) { return texture2D(noiseMap, p / 64.0).g; }
+float gFbm(vec2 p) { return texture2D(noiseMap, p / 64.0).r; }
 `
       + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
   {
@@ -193,9 +193,46 @@ float gFbm(vec2 p) { return 0.5 * gNoise(p) + 0.27 * gNoise(p * 2.3 + 7.1) + 0.1
     diffuseColor.rgb *= 1.0 - uCloud * smoothstep(0.48, 0.64, gNoise(vGround * 0.0042 + uWind * vec2(0.012, 0.007)) * 0.7 + gNoise(vGround * 0.011 + uWind * vec2(0.03, 0.018)) * 0.3);
   }`);
   };
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.receiveShadow = true;
-  return mesh;
+  // Cut into squares, so only the ground in view is drawn. They share one set of points.
+  const g = new THREE.Group(), TILES = 12, V = SEG + 1, src = geo.index.array, box = new THREE.Box3(), pt = new THREE.Vector3();
+  for (let tz = 0; tz < TILES; tz++) for (let tx = 0; tx < TILES; tx++) {
+    const x0 = Math.floor((tx * SEG) / TILES), x1 = Math.floor(((tx + 1) * SEG) / TILES), z0 = Math.floor((tz * SEG) / TILES), z1 = Math.floor(((tz + 1) * SEG) / TILES);
+    const idx = new Uint32Array((x1 - x0) * (z1 - z0) * 6);
+    let k = 0;
+    for (let z = z0; z < z1; z++) { const from = (z * SEG + x0) * 6, n = (x1 - x0) * 6; idx.set(src.subarray(from, from + n), k); k += n; }
+    const part = new THREE.BufferGeometry();
+    for (const name of Object.keys(geo.attributes)) part.setAttribute(name, geo.attributes[name]);
+    part.setIndex(new THREE.BufferAttribute(idx, 1));
+    box.makeEmpty();
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) box.expandByPoint(pt.fromBufferAttribute(pos, z * V + x));
+    part.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(part, mat);
+    mesh.receiveShadow = true;
+    mesh.renderOrder = 1;         // after the trees and houses: ground hidden behind them is never coloured in
+    g.add(mesh);
+  }
+  return g;
+}
+
+// Cloudy patterns in a picture that repeats without a seam. Red: rough, several sizes mixed. Green: smooth.
+function noiseTexture() {
+  const S = 1024, P = 64, rnd = makeRng(7), data = new Uint8Array(S * S * 4), sum = new Float32Array(S * S);
+  for (const [f, amp] of [[1, 0.5], [2, 0.27], [5, 0.15], [11, 0.08]]) {
+    const n = P * f, grid = new Float32Array(n * n).map(() => rnd()), lo = new Uint16Array(S), hi = new Uint16Array(S), w = new Float32Array(S);
+    for (let i = 0; i < S; i++) { const t = (i * n) / S, b = Math.floor(t), u = t - b; lo[i] = b; hi[i] = (b + 1) % n; w[i] = u * u * (3 - 2 * u); }
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const a = grid[lo[y] * n + lo[x]], b = grid[lo[y] * n + hi[x]], c = grid[hi[y] * n + lo[x]], d = grid[hi[y] * n + hi[x]];
+      const top = a + (b - a) * w[x], v = top + (c + (d - c) * w[x] - top) * w[y], o = y * S + x;
+      sum[o] += v * amp;
+      if (f === 1) data[o * 4 + 1] = v * 255;
+    }
+  }
+  for (let o = 0; o < S * S; o++) { data[o * 4] = sum[o] * 255; data[o * 4 + 3] = 255; }
+  const t = new THREE.DataTexture(data, S, S);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true; t.needsUpdate = true;
+  return t;
 }
 
 // Years of use, on a see-through background: darker lines where the tyres run, patches of newer
@@ -601,11 +638,11 @@ function buildTrees(track, photo, colliders) {
 
   // 0, 1: firs near and far. 2, 3: broadleaf. 4, 5: birch (pale trunk). 6: bushes.
   const kinds = [
-    { parts: [[firFoliageGeometry(19, 6, 11), foliageMat, true], [trunkGeo, trunkMat, false]], chunks: createChunker(160), count: 0 },
+    { parts: [[firFoliageGeometry(19, 6, 11), foliageMat, true], [trunkGeo, trunkMat, false]], chunks: createChunker(80), count: 0 },
     { parts: [[firFoliageGeometry(13, 5, 12), foliageMat, true], [trunkGeo, trunkMat, false]], chunks: createChunker(260), count: 0 },
-    { parts: [[crownNear, leafMat, true], [boughs, oakMat, false]], chunks: createChunker(160), count: 0 },
+    { parts: [[crownNear, leafMat, true], [boughs, oakMat, false]], chunks: createChunker(80), count: 0 },
     { parts: [[crownFar, leafMat, true], [boughs, oakMat, false]], chunks: createChunker(260), count: 0 },
-    { parts: [[crownNear, smallMat, true], [boughs, birchMat, false]], chunks: createChunker(160), count: 0 },
+    { parts: [[crownNear, smallMat, true], [boughs, birchMat, false]], chunks: createChunker(80), count: 0 },
     { parts: [[crownFar, smallMat, true], [boughs, birchMat, false]], chunks: createChunker(260), count: 0 },
     { parts: [[bushGeo, smallMat, true]], chunks: createChunker(120), count: 0 },
   ];
@@ -849,7 +886,7 @@ export async function buildWorld(scene, track, renderer) {
   const smoke = buildSmoke(villages);
   scene.add(smoke);
   // how far things are drawn, in metres, for each graphics setting (Low, Medium, High, Ultra)
-  const REACH = [{ tree: 0, all: 600, bush: 70, grass: 0 }, { tree: 45, all: 1000, bush: 150, grass: 110 }, { tree: 110, all: 1600, bush: 260, grass: 190 }, { tree: 170, all: 1600, bush: 320, grass: 230 }];
+  const REACH = [{ tree: 0, all: 600, bush: 70, grass: 0 }, { tree: 40, all: 1000, bush: 150, grass: 110 }, { tree: 75, all: 1600, bush: 260, grass: 190 }, { tree: 140, all: 1600, bush: 320, grass: 230 }];
   let reach = REACH[2];
   const lastP = new THREE.Vector3(), ahead = new THREE.Vector3(), step = new THREE.Vector3();
   scene.add(buildRocks(track, colliders, assets.rock));

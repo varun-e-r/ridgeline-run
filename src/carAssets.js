@@ -3,6 +3,7 @@
 // wheels standing on y = 0, origin midway between the axles.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';   // the car files are packed small
 
 // One entry per car in CARS (same order).
 // wheels: node names, front pair first. skip: nodes to throw away.
@@ -234,7 +235,7 @@ let trafficPromise = null;
 // Loaded the first time free drive is started, not at start-up.
 export function loadTraffic(envMap) {
   if (!trafficPromise) {
-    const loader = new GLTFLoader();
+    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     trafficPromise = Promise.allSettled(TRAFFIC.map((d) => loadOne(d, loader, envMap)))
       .then((done) => {
         const ok = done.filter((r) => r.status === 'fulfilled').map((r) => r.value);
@@ -247,7 +248,7 @@ export function loadTraffic(envMap) {
 
 // Loads every car. A car that fails to load is left empty and the game falls back to its built-in shape.
 export async function loadCarAssets(envMap, specs) {
-  const loader = new GLTFLoader();
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const done = await Promise.allSettled(DEFS.map((d) => loadOne(d, loader, envMap)));
   done.forEach((r, i) => {
     if (r.status !== 'fulfilled') { console.warn('Car model not loaded:', DEFS[i].url, r.reason); return; }

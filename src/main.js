@@ -62,13 +62,14 @@ const race = createRace(scene, track, world.info, world.envMap);
 const traffic = createTraffic(scene, track, world.info, world.envMap);
 const police = createPolice(scene, track, world.info, world.envMap);
 const rainFx = createRain(scene);
-let crowd = null;
+let crowd = null, warmed = false;
 // People: the crowd, the marshals and the drivers appear as soon as their models have loaded.
 loadPeople().then((people) => {
   crowd = buildCrowd(people, world.trackside.userData.clusters, world.trackside.userData.marshals);
   scene.add(crowd);
   race.setPeople(people);
   car.setPeople(people);
+  if (warmed) warmUp();
 }).catch((e) => console.warn('People could not be loaded', e));
 
 // ---------- pit box: stop in it for three seconds to repair, clean and refill the car ----------
@@ -706,33 +707,63 @@ function setWeather(w) {
 }
 const setEvening = (on, quiet) => setTime(on ? 1 : 0, quiet);
 let quality = savedInt('ridgeline-run.quality', 0, 3, window.matchMedia('(pointer: coarse)').matches ? 1 : 2);   // phones start on Medium
-// If the picture cannot keep up while driving, it is drawn a little less sharply, a step at a time.
-let slowFor = 0;
-function keepUp(dt) {
-  if (dt > 0.09) return;                        // a one-off pause, not a slow computer
-  slowFor = Math.max(0, slowFor + (dt > 0.027 ? dt : -dt * 2));
-  if (slowFor < 3) return;
-  slowFor = 0;
-  const now = renderer.getPixelRatio();
-  if (now <= 0.75) return;
-  renderer.setPixelRatio(Math.max(0.75, now * 0.85));
+// Keeping the picture smooth. Every second of driving the frames that came late are counted; when there
+// are too many, the picture is drawn a little less sharply, then with less detail, until it keeps up.
+// It is sharpened again if there turns out to be time to spare, and what suited this computer is remembered.
+const PACE_KEY = 'ridgeline-run.pace';
+const SHARP = [1, 1.25, 1.5, 2];                  // the sharpest each graphics setting goes
+const STEPS = [1, 0.88, 0.77, 0.67, 0.58];        // then one step with less detail, then one without shadows
+const LAST = STEPS.length + 1;
+const pace = { level: 0, best: 0, frames: 0, late: 0, quick: 0, calm: 0, settle: 30, gaps: [], refresh: 1 / 60, halve: false, odd: false };
+function applyPace() {
+  const q = quality, sharp = Math.min(window.devicePixelRatio, SHARP[q]) * STEPS[Math.min(pace.level, STEPS.length - 1)];
+  renderer.setPixelRatio(sharp);
+  world.setDetail(pace.level >= STEPS.length ? Math.max(0, q - 1) : q);
+  world.sun.castShadow = q > 0 && pace.level < LAST;
+  pace.settle = 30;                              // changing it costs a moment, which must not be counted
+  pace.frames = pace.late = pace.quick = 0;
   resize();
 }
+function keepUp(dt) {
+  if (dt > 0.09 || document.hidden) { pace.settle = 20; return; }      // a one-off pause, not a slow computer
+  if (pace.settle > 0) { pace.settle--; return; }
+  pace.frames++;
+  if (dt > 0.0225) pace.late++;
+  if (!pace.halve) {
+    if (dt < pace.refresh * 1.4) pace.quick++;
+    pace.gaps.push(dt);
+    if (pace.gaps.length >= 90) { pace.gaps.sort((a, b) => a - b); pace.refresh = Math.max(1 / 240, Math.min(1 / 50, pace.gaps[12])); pace.gaps.length = 0; }
+  }
+  if (pace.frames < 60) return;
+  const { late, quick, frames } = pace;
+  pace.frames = pace.late = pace.quick = 0;
+  // A fast screen (100 Hz and up) the game only sometimes keeps up with looks jerky: an even 60 looks better.
+  if (!pace.halve && pace.refresh < 0.0105 && quick < frames * 0.9) { if (++pace.uneven >= 3) { pace.halve = true; pace.settle = 20; return; } } else pace.uneven = 0;
+  if (late > frames * 0.1) {
+    pace.calm = 0;
+    if (pace.level < LAST) { pace.level++; pace.best = Math.max(pace.best, pace.tried ? pace.level : 0); pace.tried = false; applyPace(); savePace(); }
+  } else if (late <= 1) {
+    if (++pace.calm >= 25 && pace.level > pace.best) { pace.calm = 0; pace.level--; pace.tried = true; applyPace(); savePace(); }
+  } else pace.calm = 0;
+}
+pace.uneven = 0; pace.tried = false;
+function savePace() { localStorage.setItem(PACE_KEY, JSON.stringify({ q: quality, level: pace.level })); }
+
 function setQuality(q) {
   quality = q;
   localStorage.setItem('ridgeline-run.quality', String(q));
-  renderer.setPixelRatio(q === 0 ? 1 : Math.min(window.devicePixelRatio, q === 1 ? 1.5 : 2));
-  world.sun.castShadow = q > 0;
   const size = q >= 2 ? 2048 : 1024;
   if (world.sun.shadow.mapSize.x !== size) {
     world.sun.shadow.mapSize.set(size, size);
     world.sun.shadow.map?.dispose();
     world.sun.shadow.map = null;
   }
-  world.setDetail(q);
-  slowFor = 0;
+  const kept = savedJson(PACE_KEY);
+  pace.level = kept?.q === q && Number.isInteger(kept.level) ? Math.min(LAST, Math.max(0, kept.level)) : 0;
+  pace.best = 0; pace.calm = 0; pace.tried = false;
+  savePace();
   if (q === 3 && !post) { try { post = createPost(renderer, scene, camera); post.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio()); } catch (e) { console.warn('No picture effects on this device', e); post = null; } }
-  resize();
+  applyPace();
   syncMenu();
 }
 
@@ -846,7 +877,8 @@ function startSession() {
   dirty = false;
   resetSky();
   applyLook(L.time, L.weather);
-  if (mode >= 3) loadTraffic(world.envMap).then((t) => world.roadside.userData.park(t));   // the same models also stand parked in the villages
+  pace.halve = false; pace.uneven = 0; pace.settle = 30;      // each event gets a fresh chance at the screen's full speed
+  loadTraffic(world.envMap).then((t) => world.roadside.userData.park(t));   // in case they did not arrive the first time
   traffic.stop(); police.stop(); chaseOver = false; chaseRun++; audio.siren(0); later = null;
   ending = null; heli.stop(); audio.chopper(0); el('bustFx').className = ''; document.body.classList.remove('ending');
   flagKind = ''; flagHold = 0; el('flag').className = 'hud';   // no flag left over from the last run
@@ -1200,8 +1232,22 @@ function draw() {
     post.render(blur, look.time === 0 ? 0.16 : 0.26);
   } else renderer.render(scene, camera);
 }
+// Draws everything once behind the menu, however far away it is. The graphics card prepares each
+// material and picture the first time it is used, and that must not happen in the middle of a drive.
+function warmUp() {
+  const off = [], uncull = [];
+  scene.traverse((o) => {
+    if (o.isLight) return;
+    if (!o.visible) { off.push(o); o.visible = true; }
+    if (o.frustumCulled) { uncull.push(o); o.frustumCulled = false; }
+  });
+  try { draw(); } catch (e) { console.warn('Warm-up skipped', e); }
+  for (const o of off) o.visible = false;
+  for (const o of uncull) o.frustumCulled = true;
+}
 function frame(now) {
   requestAnimationFrame(frame);   // asked for first, so one bad frame cannot stop the game for good
+  if (pace.halve && (pace.odd = !pace.odd)) return;   // an even 60 a second on a faster screen
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   let inp = readInput();
@@ -1252,6 +1298,9 @@ applyLook(time, weather);
 setMenu(true);
 // a championship round on the other route: the page reloaded to build it, so carry straight on
 // the next championship round starts by itself; on a phone the Start button is needed again, to get full screen back
+warmUp(); warmed = true;
+// The everyday cars (traffic, patrol cars, parked cars) are fetched behind the menu, ready before they are needed.
+loadTraffic(world.envMap).then((t) => { world.roadside.userData.park(t); if (menuOpen) warmUp(); });
 if (localStorage.getItem('ridgeline-run.autostart')) { localStorage.removeItem('ridgeline-run.autostart'); if (!isTouch()) startSession(); }
 requestAnimationFrame(frame);
 
@@ -1260,7 +1309,7 @@ requestAnimationFrame(frame);
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
-  police, heli, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  police, heli, pace, warmUp, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
     for (let k = 0; k < n; k++) tick(STEP, i);
