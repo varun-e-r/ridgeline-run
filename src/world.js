@@ -477,7 +477,8 @@ export async function buildWorld(scene, track, renderer) {
   const villages = buildVillages(track, info, colliders);
   const grass = buildGrass(track, colliders);
   scene.add(villages, grass);
-  scene.add(buildTrackside(track, info, colliders));
+  const trackside = buildTrackside(track, info, colliders);
+  scene.add(trackside);
   scene.add(buildTrees(track, maxAniso, colliders));
   scene.add(buildRocks(track, colliders, assets.rock));
   scene.add(buildRails(track, info, colliders, assets.envMap));
@@ -496,7 +497,7 @@ export async function buildWorld(scene, track, renderer) {
   return {
     envMap: assets.envMap,
     sunDir: assets.sunDir,
-    colliders, info, grass, sun, villages: villages.userData.centres,
+    colliders, info, grass, sun, trackside, villages: villages.userData.centres,
     // evening: dim blue light, dark sky, lit windows
     // time: 0 day, 1 evening, 2 night. weather: 0 clear, 1 rain, 2 fog.
     // t: 0 day .. 1 evening .. 2 night, any value between. weather: 0 clear, 2 fog.

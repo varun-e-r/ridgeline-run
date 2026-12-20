@@ -583,14 +583,18 @@ export function buildTrackside(track, info, colliders) {
   }
 
   // People: a body and a head each, drawn in one go.
-  const spots = [];   // [x, y, z, r, g, b]
-  const SHIRTS = [[0.75, 0.12, 0.1], [0.12, 0.3, 0.7], [0.9, 0.8, 0.2], [0.9, 0.9, 0.9], [0.15, 0.5, 0.25], [0.5, 0.2, 0.55], [0.1, 0.1, 0.12], [0.9, 0.5, 0.1]];
+  // Where the people stand: [x, y, z, which way they face]. The figures themselves are added
+  // once their models have loaded (see people.js).
+  const clusters = [], marshals = [];
+  const facing = (i, x, z) => { const j = ((i % N) + N) % N; return Math.atan2(px[j] - x, pz[j] - z) + (rnd() - 0.5) * 0.7; };
   const crowd = (i0, i1, side, count) => {
+    const spots = [];
+    clusters.push(spots);
     for (let k = 0; k < count; k++) {
       const i = Math.round(i0 + rnd() * (i1 - i0));
       const [x, y, z] = at(i, side * (ROAD_HALF + 4.2 + rnd() * 4.5));
       if (y < py[((i % N) + N) % N] - 2.5) continue;             // not down a bank or in the lake
-      spots.push([x, y, z, ...SHIRTS[Math.floor(rnd() * SHIRTS.length)]]);
+      spots.push([x, y, z, facing(i, x, z)]);
     }
     const [cx, , cz] = at(Math.round((i0 + i1) / 2), side * (ROAD_HALF + 6.5));
     colliders.addZone(cx, cz, Math.max(8, ((i1 - i0) * ds) / 2 + 3));
@@ -622,24 +626,11 @@ export function buildTrackside(track, info, colliders) {
     const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.45), flagMat);
     flag.position.set(x + 0.3, y + 2.4, z + 0.3); flag.rotation.y = Math.PI / 2;
     group.add(stand, pole, flag);
-    spots.push([x, y + 0.5, z, 1.0, 0.42, 0.05]);
+    marshals.push([x, y + 0.5, z, facing(i, x, z)]);
     colliders.addCircle(x, z, 0.8);
     colliders.addZone(x, z, 4);
   }
 
-  const bodyGeo = new THREE.CapsuleGeometry(0.2, 0.75, 3, 8).translate(0, 0.78, 0);
-  const headGeo = new THREE.SphereGeometry(0.13, 8, 6).translate(0, 1.5, 0);
-  const bodies = new THREE.InstancedMesh(bodyGeo, new THREE.MeshStandardMaterial({ roughness: 0.9 }), spots.length);
-  const heads = new THREE.InstancedMesh(headGeo, new THREE.MeshStandardMaterial({ color: '#c99a7a', roughness: 0.8 }), spots.length);
-  const m = new THREE.Matrix4(), col = new THREE.Color();
-  spots.forEach((p, k) => {
-    const sc = 0.92 + rnd() * 0.16;
-    m.makeScale(sc, sc, sc).setPosition(p[0], p[1], p[2]);
-    bodies.setMatrixAt(k, m); heads.setMatrixAt(k, m);
-    bodies.setColorAt(k, col.setRGB(p[3], p[4], p[5]));
-  });
-  bodies.castShadow = true;
-  bodies.frustumCulled = heads.frustumCulled = false;
-  group.add(bodies, heads);
+  group.userData = { clusters, marshals };
   return group;
 }

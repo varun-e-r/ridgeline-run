@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { ROAD_HALF } from './track.js';
 import { buildCarModel, splitBody, glowTexture, CARS } from './carModel.js';
 import { RAIL_OFFSET } from './scenery.js';
+import { buildDriver } from './people.js';
 
 // The tarmac is drawn a few centimetres above the ground the physics uses; lift the car to match.
 export const ROAD_LIFT = 0.045;
@@ -42,7 +43,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
   let spec = CARS[0];
   let H = spec.handling;          // engine, vmax, grip, brake, lock, wheelbase
   let PT = powertrain(H);
-  let paintMats = [], heatGlow = [], shownDirt = -1, cockpit = null, steerWheel = null;
+  let paintMats = [], heatGlow = [], shownDirt = -1, cockpit = null, steerWheel = null, driver = null;
   const DIRT = new THREE.Color(0.36, 0.29, 0.21);
   let gear = 1, shiftT = 0;       // forward gear in use, and seconds left of the current gear change
   // The body rides on springs above the wheels: lean in corners, dive under braking, squat under power.
@@ -74,6 +75,9 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
       model.add(sp); heatGlow.push(sp);
     }
     shownDirt = -1;
+    // the driver, once the people models have loaded
+    driver = null;
+    if (api.people && spec.seat) { driver = buildDriver(api.people, spec.seat); bodyG.add(driver); }
     // A plain dashboard and a steering wheel for the driver's view, for cars whose model has no cabin.
     cockpit = null; steerWheel = null;
     if (spec.seat && index === 1) {   // the other two models have their own cabins
@@ -461,7 +465,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     });
   }
 
-  const api = { liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+  const api = { people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; if (driver) driver.visible = !on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;

@@ -1,6 +1,7 @@
 // Game entry point: sets up the renderer, reads input, runs the loop, drives the camera and HUD.
 import * as THREE from 'three';
 import { createPost } from './post.js';
+import { loadPeople, buildCrowd } from './people.js';
 import { buildTrack } from './track.js';
 import { buildWorld } from './world.js';
 import { createCar } from './car.js';
@@ -37,6 +38,12 @@ const effects = createEffects(scene);
 const race = createRace(scene, track, world.info, world.envMap);
 const traffic = createTraffic(scene, track, world.info, world.envMap);
 const rainFx = createRain(scene);
+// People: the crowd, the marshals and the drivers appear as soon as their models have loaded.
+loadPeople().then((people) => {
+  scene.add(buildCrowd(people, world.trackside.userData.clusters, world.trackside.userData.marshals));
+  race.people = people;
+  car.setPeople(people);
+}).catch((e) => console.warn('People could not be loaded', e));
 
 // ---------- pit box: stop in it for three seconds to repair, clean and refill the car ----------
 const PIT = { idx: 26, lat: 3.1, t: 0, done: false };

@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { buildCarModel, CARS } from './carModel.js';
 import { ROAD_LIFT, powertrain } from './car.js';
+import { buildDriver } from './people.js';
 
 const DRIVERS = [
   { name: 'Marlow', skill: 1.0, home: -1.5 },
@@ -136,6 +137,7 @@ export function createRace(scene, track, info, envMap) {
       const mesh = new THREE.Group();
       mesh.rotation.order = 'YXZ';
       mesh.add(built.car);
+      if (api.people && spec.seat) built.car.add(buildDriver(api.people, spec.seat));
       scene.add(mesh);
       const r = {
         name: d.name, car: spec.name, d, mesh, built,
@@ -264,7 +266,8 @@ export function createRace(scene, track, info, envMap) {
       .map((e, i) => ({ ...e, place: i + 1 }));
   }
 
-  return {
+  const api = {
+    people: null,
     start, stop, update, standings, setLights, setGrip,
     repose() { for (const r of rivals) pose(r, true); },
     present(a) { for (const r of rivals) presentPose(r, a); },
@@ -280,4 +283,5 @@ export function createRace(scene, track, info, envMap) {
     get rivals() { return rivals; },
     get time() { return state === 'racing' || state === 'finished' ? me.time : 0; },
   };
+  return api;
 }
