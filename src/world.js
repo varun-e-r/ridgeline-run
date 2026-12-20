@@ -7,6 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, WATER_Y, WORLD_RADIUS, smoothstep } from './track.js';
 import { buildPlaces } from './places.js';
 import { createSky } from './sky.js';
+import { buildRoadside } from './roadside.js';
 import { makeRng, createChunker, createColliders, roadInfo, buildRails, buildSigns, buildGantry, buildVillages, buildRocks, buildGrass, buildTrackside, buildWalls } from './scenery.js';
 
 const ASSETS = 'assets/'; // relative, so the game also works from a sub-folder of a website
@@ -912,6 +913,8 @@ export async function buildWorld(scene, track, renderer) {
   const villages = buildVillages(track, info, colliders);
   const places = buildPlaces(track, info, colliders, villages.userData.centres);   // before the plants, so nothing grows through a building
   scene.add(places);
+  const roadside = buildRoadside(track, info, colliders, villages.userData.centres);
+  scene.add(roadside);
   const grass = buildGrass(track, colliders);
   { const seen = new Set(); grass.traverse((o) => { if (o.material && !seen.has(o.material)) { seen.add(o.material); leafy(o.material); } }); }   // the verge moves in the wind too
   scene.add(villages, grass);
@@ -944,7 +947,7 @@ export async function buildWorld(scene, track, renderer) {
   return {
     envMap: assets.envMap,
     sunDir: assets.sunDir,
-    colliders, info, grass, sun, trackside, villages: villages.userData.centres,
+    colliders, info, grass, sun, trackside, roadside, villages: villages.userData.centres,
     // evening: dim blue light, dark sky, lit windows
     // time: 0 day, 1 evening, 2 night. weather: 0 clear, 1 rain, 2 fog.
     // t: 0 day .. 1 evening .. 2 night, any value between. weather: 0 clear, 2 fog.
@@ -964,6 +967,7 @@ export async function buildWorld(scene, track, renderer) {
       scene.fog.far = fog ? 190 : 1500 - 850 * rain;
       for (const m of villages.userData.wallMats) m.emissiveIntensity = 2.2 * Math.min(1, Math.max(0, (t - 0.35) * 3));
       places.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
+      roadside.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
       const clear = fog ? 0 : 1 - Math.min(1, rain * 1.4);
       sky.setLook(night * 0.6 + Math.max(0, t - 1) * 0.4, scene.fog.color, Math.max(0, clear));
       smoke.userData.light = mix([1, 0.12, 0.05]);
@@ -985,6 +989,7 @@ export async function buildWorld(scene, track, renderer) {
     follow(p) {
       wind.value = performance.now() / 1000;
       sky.update(wind.value, p);
+      scene.backgroundRotation.y = 0.06 * Math.sin(wind.value / 150);   // the clouds drift, too slowly to part from the sun
       if (smoke.visible) smoke.userData.update(wind.value);
       const far = Math.min(reach.all, scene.fog.far);
       const away = (m) => Math.hypot(m.boundingSphere.center.x - p.x, m.boundingSphere.center.z - p.z) - m.boundingSphere.radius;

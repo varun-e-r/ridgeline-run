@@ -6,7 +6,7 @@ import { buildTrack } from './track.js';
 import { buildWorld } from './world.js';
 import { createCar } from './car.js';
 import { CARS, PAINTS, buildCarModel, disposeCar } from './carModel.js';
-import { loadCarAssets } from './carAssets.js';
+import { loadCarAssets, loadTraffic } from './carAssets.js';
 import { createRace } from './race.js';
 import { createTraffic } from './traffic.js';
 import { createPolice } from './police.js';
@@ -846,6 +846,7 @@ function startSession() {
   dirty = false;
   resetSky();
   applyLook(L.time, L.weather);
+  if (mode >= 3) loadTraffic(world.envMap).then((t) => world.roadside.userData.park(t));   // the same models also stand parked in the villages
   traffic.stop(); police.stop(); chaseOver = false; chaseRun++; audio.siren(0); later = null;
   ending = null; heli.stop(); audio.chopper(0); el('bustFx').className = ''; document.body.classList.remove('ending');
   flagKind = ''; flagHold = 0; el('flag').className = 'hud';   // no flag left over from the last run
