@@ -9,7 +9,7 @@ import { buildFromTemplate } from './carModel.js';
 
 const GRID = [[10, -1.8], [17, 1.8], [24, -1.8], [31, 1.8]];   // the same places race.js starts the cars from
 
-export function buildRoadside(track, info, colliders, centres, photo) {
+export function buildRoadside(track, info, colliders, centres, photo, knock) {
   const { N, px, py, pz } = track;
   const ds = track.spacing;
   const group = new THREE.Group();
@@ -20,7 +20,7 @@ export function buildRoadside(track, info, colliders, centres, photo) {
   const face = (i, sgn) => Math.atan2(info.fz[J(i)] * sgn, -info.fx[J(i)] * sgn);   // local +z towards the road
   const M = (x, y, z, yaw = 0, s = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(s, s, s));
   const add = (geo, mat, x, y, z, yaw = 0, parent = group) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = yaw; m.castShadow = m.receiveShadow = true; parent.add(m); return m; };
-  const inst = (geo, mat, list) => { if (!list.length) return; const m = new THREE.InstancedMesh(geo, mat, list.length); list.forEach((q, k) => m.setMatrixAt(k, q)); m.castShadow = m.receiveShadow = true; group.add(m); };
+  const inst = (geo, mat, list) => { if (!list.length) return; const m = new THREE.InstancedMesh(geo, mat, list.length); list.mesh = m; list.forEach((q, k) => m.setMatrixAt(k, q)); m.castShadow = m.receiveShadow = true; group.add(m); };
   const sign = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
   const nightMats = [];
   const steel = new THREE.MeshStandardMaterial({ color: '#4a5158', roughness: 0.5, metalness: 0.6 });
@@ -179,7 +179,7 @@ export function buildRoadside(track, info, colliders, centres, photo) {
 
   // ---------- post-and-rail fences round the fields ----------
   {
-    const posts = [], rails = [], SPAN = Math.max(1, Math.round(2.6 / ds));
+    const posts = [], rails = [], spots = [], SPAN = Math.max(1, Math.round(2.6 / ds));
     for (const sgn of [-1, 1]) {
       let i = 60 + Math.floor(rnd() * 80);
       while (i < N - 90) {
@@ -188,7 +188,7 @@ export function buildRoadside(track, info, colliders, centres, photo) {
         for (let k = 0; k < n; k++) {
           const a = i + k * SPAN, [x, y, z] = at(a, sgn * LAT);
           if (colliders.blocked(x, z) || y < WATER_Y + 1 || Math.abs(info.curv[J(a)]) > 1 / 90 || (last && Math.abs(y - last[1]) > 1.2)) { last = null; continue; }
-          posts.push(M(x, y + 0.5, z, along(a))); colliders.addCircle(x, z, 0.3);
+          posts.push(M(x, y + 0.5, z, along(a))); spots.push([x, y, z, posts.length - 1, last ? rails.length : -1]);
           if (last) for (const h of [0.45, 0.95]) {
             const p0 = new THREE.Vector3(last[0], last[1] + h, last[2]), d = new THREE.Vector3(x, y + h, z).sub(p0), L = d.length();
             rails.push(new THREE.Matrix4().compose(p0.addScaledVector(d, 0.5), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), d.normalize()), new THREE.Vector3(1, 1, L)));
@@ -201,6 +201,8 @@ export function buildRoadside(track, info, colliders, centres, photo) {
     inst(new THREE.BoxGeometry(0.11, 1.3, 0.11), wood, posts);
     inst(new THREE.BoxGeometry(0.04, 0.12, 1), wood, rails);
     placed.fence = posts.length;
+    // a post goes down with the two rails nailed to it
+    for (const [x, y, z, p, r] of spots) knock.push({ x, y: y - 0.15, z, r: 0.25, half: [0.07, 0.65, 0.07], mass: 0.05, metal: false, parts: [[posts.mesh, p], ...(r >= 0 ? [[rails.mesh, r], [rails.mesh, r + 1]] : [])] });
   }
 
   // ---------- tyre walls at both ends of the pits and either side of the start ----------
@@ -209,11 +211,15 @@ export function buildRoadside(track, info, colliders, centres, photo) {
     const tyre = new THREE.TorusGeometry(0.24, 0.12, 8, 16).rotateX(Math.PI / 2);
     for (const [i0, lat, sgn] of [[N - 56, 3.5, 1], [N - 56, 3.5, -1], [43, 3.5, -1], [44, 3.9, 1]]) for (let k = 0; k < 5; k++) {
       const [x, y, z] = at(i0 + (k * 0.72) / ds, sgn * (ROAD_HALF + lat));
-      for (let h = 0; h < 4; h++) (h % 2 ? painted : black).push(M(x, y + 0.12 + h * 0.23, z));
-      colliders.addCircle(x, z, 0.4);
+      for (let h = 0; h < 4; h++) {
+        const l = h % 2 ? painted : black;
+        l.push(M(x, y + 0.12 + h * 0.23, z));
+        knock.push({ x, y: y + h * 0.23, z, r: 0.36, half: [0.34, 0.12, 0.34], mass: 0.022, metal: false, parts: [[l, l.length - 1]] });
+      }
     }
     inst(tyre, new THREE.MeshStandardMaterial({ color: '#17181a', roughness: 0.95 }), black);
     inst(tyre, new THREE.MeshStandardMaterial({ color: '#d9d8d2', roughness: 0.9 }), painted);
+    for (const it of knock) for (const p of it.parts) if (p[0].mesh) p[0] = p[0].mesh;
     placed.tyres = black.length + painted.length;
   }
 

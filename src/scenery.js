@@ -171,6 +171,33 @@ export function buildRails(track, info, colliders, envMap) {
   }
   postMesh.castShadow = true;
   group.add(rail, postMesh);
+  // A hard knock leaves the rail pushed back and its posts leaning. (ox, oz): away from the road.
+  const now = geo.attributes.position, straight = now.array.slice(), leaning = [];
+  let bent = false;
+  group.userData.bend = (x, z, ox, oz, impact) => {
+    const depth = Math.min(0.5, impact * 0.045), R = 2.8, a = now.array;
+    for (let i = 0; i < a.length; i += 3) {
+      const d = Math.hypot(straight[i] - x, straight[i + 2] - z);
+      if (d > R) continue;
+      const f = (0.5 + 0.5 * Math.cos((Math.PI * d) / R)) * depth, gone = Math.hypot(a[i] - straight[i], a[i + 2] - straight[i + 2]);
+      const k = Math.min(f, Math.max(0, 0.75 - gone));
+      a[i] += ox * k; a[i + 2] += oz * k; a[i + 1] -= k * 0.35;
+    }
+    now.needsUpdate = true; geo.computeVertexNormals(); bent = true;
+    const tilt = new THREE.Matrix4(), axis = new THREE.Vector3(oz, 0, -ox);
+    for (let i = 0; i < posts.length; i += 3) {
+      const d = Math.hypot(posts[i] - x, posts[i + 2] - z);
+      if (d > R) continue;
+      postMesh.setMatrixAt(i / 3, tilt.makeRotationAxis(axis, depth * 1.3 * (1 - d / R)).setPosition(posts[i], posts[i + 1], posts[i + 2]));
+      leaning.push(i); postMesh.instanceMatrix.needsUpdate = true;
+    }
+  };
+  group.userData.straighten = () => {
+    if (!bent) return;
+    now.array.set(straight); now.needsUpdate = true; geo.computeVertexNormals(); bent = false;
+    for (const i of leaning.splice(0)) postMesh.setMatrixAt(i / 3, m.makeTranslation(posts[i], posts[i + 1], posts[i + 2]));
+    postMesh.instanceMatrix.needsUpdate = true;
+  };
   return group;
 }
 
@@ -193,7 +220,7 @@ function chevronTexture() {
   return t;
 }
 
-export function buildSigns(track, info) {
+export function buildSigns(track, info, knock) {
   const { N, px, py, pz } = track;
   const { fx, fz, curv } = info;
   const apexes = [];
@@ -232,6 +259,7 @@ export function buildSigns(track, info) {
     p.set(x, y + 1.55, z);
     s.set(1, 1, 1);
     m.compose(p, q, s);
+    knock.push({ x, y, z, r: 0.6, half: [0.75, 0.95, 0.05], mass: 0.045, metal: true, parts: [right ? [boardR, nR] : [boardL, nL], [legs, n * 2], [legs, n * 2 + 1]] });
     if (right) boardR.setMatrixAt(nR++, m); else boardL.setMatrixAt(nL++, m);
     for (const e of [-0.55, 0.55]) {
       p.set(x - fz[i] * e, y + 0.75, z + fx[i] * e);

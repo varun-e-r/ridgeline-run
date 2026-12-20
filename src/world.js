@@ -778,7 +778,7 @@ function buildKerbs(track, info, photo) {
   return mesh;
 }
 
-function buildPosts(track, railSide) {
+function buildPosts(track, railSide, knock) {
   const { N, px, py, pz } = track;
   const STEP = Math.round(14 / track.spacing); // a post every 14 m
   const geo = new THREE.BoxGeometry(0.14, 0.9, 0.14);
@@ -796,10 +796,40 @@ function buildPosts(track, railSide) {
       if (track.kerb && track.kerb[i] & (side > 0 ? 1 : 2)) continue; // no post standing on a kerb
       const off = side * (ROAD_HALF + 0.9);
       m.makeTranslation(px[i] - fz * off, py[i], pz[i] + fx * off);
+      knock.push({ x: px[i] - fz * off, y: py[i], z: pz[i] + fx * off, r: 0.07, half: [0.07, 0.45, 0.07], mass: 0.012, metal: false, parts: [[mesh, count]] });
       mesh.setMatrixAt(count++, m);
     }
   }
   mesh.count = count;
+  mesh.castShadow = true;
+  return mesh;
+}
+
+// Traffic cones along the shoulder, as if somebody were about to mend the road.
+function buildCones(track, info, colliders, knock) {
+  const { N, px, py, pz } = track, ds = track.spacing;
+  const c = document.createElement('canvas'); c.width = 16; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#e2541b'; g.fillRect(0, 0, 16, 128); g.fillStyle = '#f4f3ee'; g.fillRect(0, 34, 16, 26); g.fillRect(0, 76, 16, 16);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const cone = new THREE.LatheGeometry([[0, 0.7], [0.035, 0.7], [0.14, 0.05], [0.2, 0.045], [0.2, 0], [0, 0]].map(([x, y]) => new THREE.Vector2(x, y)), 14);
+  const uv = cone.attributes.uv, p = cone.attributes.position;
+  for (let i = 0; i < uv.count; i++) uv.setY(i, p.getY(i) / 0.7);
+  const spots = [];
+  for (const frac of [0.17, 0.43, 0.71, 0.88]) {
+    let i = Math.round(N * frac);
+    for (let k = 0; k < 160 && (Math.abs(info.curv[i % N]) > 1 / 260 || colliders.railSide[i % N]); k++) i++;
+    if (colliders.railSide[i % N]) continue;
+    for (let k = 0; k < 9; k++) {
+      const j = Math.round(i + (k * 4) / ds) % N, off = ROAD_HALF + 0.75 - Math.min(k, 8 - k) * 0.09;
+      if (!colliders.railSide[j]) spots.push([px[j] - info.fz[j] * off, py[j], pz[j] + info.fx[j] * off]);
+    }
+  }
+  const mesh = new THREE.InstancedMesh(cone, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, side: THREE.DoubleSide }), spots.length), m = new THREE.Matrix4();
+  spots.forEach(([x, y, z], k) => {
+    mesh.setMatrixAt(k, m.makeTranslation(x, y + 0.02, z));
+    knock.push({ x, y: y + 0.02, z, r: 0.18, half: [0.17, 0.35, 0.17], mass: 0.006, metal: false, parts: [[mesh, k]] });
+  });
   mesh.castShadow = true;
   return mesh;
 }
@@ -869,11 +899,12 @@ export async function buildWorld(scene, track, renderer) {
   let road = null;
   scene.traverse((o) => { if (o.material?.name === 'asphalt') road = o.material; });
   const colliders = createColliders();
+  const knock = [];                 // things beside the road that can be knocked over (see wreck.js)
   const info = roadInfo(track);
   const villages = buildVillages(track, info, colliders, assets.photo);
   const places = buildPlaces(track, info, colliders, villages.userData.centres, assets.photo);   // before the plants, so nothing grows through a building
   scene.add(places);
-  const roadside = buildRoadside(track, info, colliders, villages.userData.centres, assets.photo);
+  const roadside = buildRoadside(track, info, colliders, villages.userData.centres, assets.photo, knock);
   scene.add(roadside);
   const grass = buildGrass(track, colliders, assets.photo);
   { const seen = new Set(); grass.traverse((o) => { if (o.material && !seen.has(o.material)) { seen.add(o.material); leafy(o.material); } }); }   // the verge moves in the wind too
@@ -891,12 +922,14 @@ export async function buildWorld(scene, track, renderer) {
   let reach = REACH[2];
   const lastP = new THREE.Vector3(), ahead = new THREE.Vector3(), step = new THREE.Vector3();
   scene.add(buildRocks(track, colliders, assets.rock));
-  scene.add(buildRails(track, info, colliders, assets.envMap));
-  scene.add(buildSigns(track, info));
+  const rails = buildRails(track, info, colliders, assets.envMap);
+  scene.add(rails);
+  scene.add(buildSigns(track, info, knock));
   scene.add(buildWalls(track, info, colliders, assets.photo));
   scene.add(buildGantry(track, info, colliders));
   scene.add(buildKerbs(track, info, assets.photo));
-  scene.add(buildPosts(track, colliders.railSide));
+  scene.add(buildPosts(track, colliders.railSide, knock));
+  scene.add(buildCones(track, info, colliders, knock));
 
   const water = new THREE.Mesh(
     new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.PI / 2),
@@ -908,7 +941,7 @@ export async function buildWorld(scene, track, renderer) {
   return {
     envMap: assets.envMap,
     sunDir: assets.sunDir,
-    colliders, info, grass, sun, trackside, roadside, villages: villages.userData.centres,
+    colliders, knock, rails, info, grass, sun, trackside, roadside, villages: villages.userData.centres,
     // evening: dim blue light, dark sky, lit windows
     // time: 0 day, 1 evening, 2 night. weather: 0 clear, 1 rain, 2 fog.
     // t: 0 day .. 1 evening .. 2 night, any value between. weather: 0 clear, 2 fog.

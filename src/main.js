@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { createPost } from './post.js';
 import { loadPeople, buildCrowd } from './people.js';
+import { createWreck } from './wreck.js';
 import { buildTrack } from './track.js';
 import { buildWorld } from './world.js';
 import { createCar } from './car.js';
@@ -62,6 +63,14 @@ const race = createRace(scene, track, world.info, world.envMap);
 const traffic = createTraffic(scene, track, world.info, world.envMap);
 const police = createPolice(scene, track, world.info, world.envMap);
 const rainFx = createRain(scene);
+const wreck = createWreck(scene, track, world, (name, vol, rate) => audio.shot(name, vol, rate));
+// what happens when something on your own car gives way
+car.onBreak = (what, a, half, away) => {
+  const s = car.state;
+  if (what === 'part') { wreck.dropPart(a, half, s, away); audio.shot('crash_small', 0.7, 0.8); }
+  else if (what === 'glass') { wreck.glass(a, { x: s.vx, z: s.vz }, 55, s.idx); audio.shot('glass', 0.8); }
+  else audio.shot('crash_small', 0.5, 1.2);
+};
 let crowd = null, warmed = false;
 // People: the crowd, the marshals and the drivers appear as soon as their models have loaded.
 loadPeople().then((people) => {
@@ -883,7 +892,7 @@ function startSession() {
   showResults(false);
   replay.clear();
   lap.running = false; lap.time = 0;
-  car.nitro = 1; car.damage = 0; car.dirt = 0; car.repairBody(); // repaired and washed before every start
+  car.nitro = 1; car.damage = 0; car.dirt = 0; car.repairBody(); wreck.reset(); // repaired and washed before every start
   let L = { time, weather }, laps = raceLaps;
   if (mode === 1) {
     if (!champ || champ.round >= ROUNDS.length) champ = { round: 0, points: {} };
@@ -1139,6 +1148,15 @@ function knock(impact) {
   shake = Math.min(1.5, shake + impact * 0.1);
   audio.impact(impact);
   if (impact > 3) { car.damage = Math.min(1, car.damage + (impact - 3) * 0.01); if (car.touchN) car.dentFrom(car.touchN[0], car.touchN[1], impact); }
+  if (impact > 2.5 && car.touchN) sparkAt(car.touchN, Math.min(40, 6 + impact * 2.5));
+}
+// Sparks where the side or end of the car touches something. n: from that thing towards the car.
+function sparkAt(n, count) {
+  const s = car.state, fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
+  const a = -(n[0] * fx + n[1] * fz), b = -(n[0] * fz - n[1] * fx);             // forward and left shares
+  const k = Math.min(0.95 / Math.max(1e-3, Math.abs(b)), (a > 0 ? car.noseZ : -car.tailZ) / Math.max(1e-3, Math.abs(a)));
+  const along = Math.abs(a) < 0.5 ? (Math.random() - 0.3) * 2.4 : 0;
+  wreck.spark(s.x + fx * (a * k + along) + fz * b * k, s.y + 0.35 + Math.random() * 0.3, s.z + fz * (a * k + along) - fx * b * k, s.vx * 0.6 + n[0] * 2, 1.2, s.vz * 0.6 + n[1] * 2, count, 4.5);
 }
 function tick(dt, inp) {
   inp.shiftUp = shiftQueue > 0; inp.shiftDown = shiftQueue < 0; shiftQueue = 0;
@@ -1172,6 +1190,14 @@ function tick(dt, inp) {
   updateLap(dt);
   const s = car.state;
   if (s.impact > 1.5) { shake = Math.min(1.5, shake + s.impact * 0.12); audio.impact(s.impact); }
+  if (s.rub) {
+    const v = Math.hypot(s.vx, s.vz);
+    if (s.impact > 4) world.rails.userData.bend?.(s.x - s.rub[0] * 0.95, s.z - s.rub[1] * 0.95, -s.rub[0], -s.rub[1], s.impact);
+    if (s.impact > 7) wreck.jolt(s.x - s.rub[0] * 0.95, s.z - s.rub[1] * 0.95, -s.rub[0], -s.rub[1], s, s.impact);
+    if (v > 6 && Math.random() < 0.65) sparkAt(s.rub, 2 + Math.round(v * 0.12 + s.impact * 3));
+  }
+  const bump = wreck.touch(car);
+  if (bump) shake = Math.min(1.5, shake + bump * 0.05);
   // facing against the road direction for a while = wrong way
   const along = Math.sin(s.yaw) * world.info.fx[s.idx] + Math.cos(s.yaw) * world.info.fz[s.idx];
   wrongWay = along < -0.4 && s.speed > 3 ? wrongWay + dt : 0;
@@ -1180,6 +1206,12 @@ function tick(dt, inp) {
 // smoke, dust and skid marks from the rear wheels
 let wasShifting = false, lastThr = 0;
 function updateEffects(dt, inp) {
+  wreck.update(dt);
+  const drag = dt > 0 ? car.shakeParts() : null;
+  if (drag && Math.random() < dt * 45) {                        // a hanging bumper scrapes along the road
+    const c = car.state, f0 = Math.sin(c.yaw), f1 = Math.cos(c.yaw), l = drag.side * 0.8;
+    wreck.spark(c.x + f0 * drag.z + f1 * l, c.y + 0.1, c.z + f1 * drag.z - f0 * l, c.vx * 0.5, 0.6, c.vz * 0.5, 2, 2);
+  }
   const s = car.state, sp = car.spec;
   const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), rx = -fz, rz = fx;
   const speed = Math.abs(s.speed);
@@ -1356,7 +1388,7 @@ requestAnimationFrame(frame);
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
-  police, heli, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  police, heli, wreck, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
     for (let k = 0; k < n; k++) tick(STEP, i);

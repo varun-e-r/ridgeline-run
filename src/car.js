@@ -4,6 +4,7 @@ import { ROAD_HALF } from './track.js';
 import { buildCarModel, disposeCar, splitBody, glowTexture, CARS } from './carModel.js';
 import { RAIL_OFFSET } from './scenery.js';
 import { buildDriver } from './people.js';
+import { cutGeometry } from './wreck.js';
 
 // The tarmac is drawn a few centimetres above the ground the physics uses; lift the car to match.
 export const ROAD_LIFT = 0.045;
@@ -154,6 +155,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
       if (api.people) { driver = buildDriver(api.people, spec.seat, wheelAt); bodyG.add(driver); }
     }
     api.noseZ = built.noseZ; api.tailZ = built.tailZ;
+    findParts();
     mesh.add(model);
     api.index = index;
     api.spec = spec;
@@ -400,7 +402,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     }
   }
   function collide(prevLat) {
-    s.impact = 0;
+    s.impact = 0; s.rub = null;
     if (!colliders) return;
     // Guardrail: only stops a car that is crossing it from the road side, so a car
     // that is already behind a rail is never yanked through it.
@@ -410,6 +412,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     if (n2.i >= 0 && (colliders.railSide[n2.i] & side) && Math.abs(prevLat) < lim + 0.05 && Math.abs(n2.lat) > lim) {
       const sg = Math.sign(n2.lat);
       bounce(n2.fz * sg, -n2.fx * sg, Math.abs(n2.lat) - lim); // push back towards the road
+      s.rub = [n2.fz * sg, -n2.fx * sg];                       // metal on metal: sparks (see main.js)
       s.lat = sg * lim;
       // nose swings along the rail
       const along = Math.atan2(n2.fx, n2.fz);
@@ -463,6 +466,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     const k = Math.min(halfW / Math.max(1e-3, Math.abs(lx)), halfL / Math.max(1e-3, Math.abs(lz)));
     const px = lx * k, pz = mid + lz * k, py = 0.55;
     const depth = Math.min(0.32, 0.08 + (impact - 4) * 0.03), R = 0.95;
+    loosen(lx, lz, impact);
     model.updateWorldMatrix(true, true);
     const inv = new THREE.Matrix4().copy(model.matrixWorld).invert();
     bodyG.traverse((o) => {
@@ -489,7 +493,99 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
       if (changed) { pos.needsUpdate = true; o.geometry.computeVertexNormals(); }
     });
   }
+  // ----- Parts that work loose: the bumpers (and the bonnet, on the car that has a separate one), and the windows -----
+  let parts = {}, windows = {};
+  const inBody = (o) => { _m.copy(bodyG.matrixWorld).invert().multiply(o.matrixWorld); return _m; };
+  function findParts() {
+    parts = {}; windows = {};
+    model.updateWorldMatrix(true, true);
+    const solid = [], panes = [];
+    bodyG.traverse((o) => {
+      if (!o.isMesh || o.isSkinnedMesh || o.name === 'ground-shadow') return;
+      for (let p = o; p && p !== bodyG; p = p.parent) if (p === cockpit || p.name === 'driver') return;
+      const mat = o.material?.name || '';
+      if (/glass/i.test(mat) && !/red|clear/i.test(mat)) panes.push(o); else solid.push(o);
+    });
+    const NZ = api.noseZ, TZ = api.tailZ, belongs = { front: [], rear: [], hood: [] };
+    const split = (o, key, test, use) => {
+      const g = cutGeometry(o.geometry, key, inBody(o), test);
+      const made = {};
+      for (const name in g) {
+        const m = o.clone(false); m.geometry = g[name]; m.userData.piece = true;
+        o.parent.add(m); made[name] = m;
+      }
+      o.parent.remove(o);
+      use(made);
+    };
+    const named = solid.some((o) => /^front-bumper/.test(o.name));
+    if (named) {
+      for (const o of solid) {
+        if (/^front-(bumper|grille)/.test(o.name)) belongs.front.push(o);
+        else if (/^rear-(bumper|diffusor)/.test(o.name)) belongs.rear.push(o);
+        else if (/^hood/.test(o.name)) belongs.hood.push(o);
+      }
+    } else if (solid.length) {
+      const size = (o) => (o.geometry.index?.count ?? o.geometry.attributes.position.count);
+      const shell = solid.reduce((a, b) => (size(b) > size(a) ? b : a));
+      split(shell, 'shell', (c) => (c.z > NZ - 0.4 && c.y < 0.47 ? 'front' : c.z < TZ + 0.36 && c.y < 0.5 ? 'rear' : 'rest'), (m) => { if (m.front) belongs.front.push(m.front); if (m.rear) belongs.rear.push(m.rear); });
+    }
+    const mid = (NZ + TZ) / 2;
+    for (const o of panes) split(o, 'pane', (c, n) => (Math.abs(n.x) > 0.6 ? (c.x > 0 ? 'left' : 'right') : c.z > mid - 0.1 ? 'front' : 'rear'), (m) => { for (const k in m) (windows[k] ??= []).push(m[k]); });
+    for (const k in belongs) {
+      if (!belongs[k].length) continue;
+      const g = new THREE.Group(), end = k === 'rear' ? -1 : 1;
+      g.position.set(0, k === 'hood' ? 0.8 : 0.45, k === 'hood' ? NZ * 0.42 : end > 0 ? NZ - 0.3 : TZ + 0.3);
+      bodyG.add(g); g.updateWorldMatrix(true, false);
+      for (const o of belongs[k]) g.attach(o);
+      let beam = null;
+      if (k !== 'hood') {          // the steel beam behind the bumper, seen once it has gone
+        beam = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.16, 0.09), new THREE.MeshStandardMaterial({ color: '#26282b', roughness: 0.6, metalness: 0.6 }));
+        beam.material.userData.own = true; beam.position.set(0, 0.42, end > 0 ? NZ - 0.42 : TZ + 0.4); beam.visible = false; bodyG.add(beam);
+      }
+      parts[k] = { g, at: g.position.clone(), beam, state: 0, hurt: 0, side: 1, half: k === 'hood' ? [0.7, 0.06, 0.5] : [0.85, 0.16, 0.2] };
+    }
+  }
+  // lx, lz: which way the knock came from, in the car's own axes (x = left, z = forward)
+  function loosen(lx, lz, impact) {
+    const hit = (k, hurt) => {
+      const p = parts[k]; if (!p || p.state === 2) return;
+      p.hurt += hurt;
+      if (p.hurt > 22 || hurt > 17) {
+        p.state = 2;
+        const a = Math.sin(s.yaw), b = Math.cos(s.yaw), z = k === 'rear' ? -1 : 1;
+        api.onBreak?.('part', p.g, p.half, { x: a * z, z: b * z });
+        p.g.visible = false; if (p.beam) p.beam.visible = true;
+      } else if (p.hurt > 8 && p.state === 0) {
+        p.state = 1; p.side = lx > 0 ? 1 : -1;       // the end that was hit drops
+        if (p.beam) p.beam.visible = true;
+        api.onBreak?.('hang');
+      }
+    };
+    if (lz > 0.45) { hit('front', impact); if (impact > 8) hit('hood', impact * 0.8); } else if (lz < -0.45) hit('rear', impact);
+    const pane = Math.abs(lx) > 0.75 ? (lx > 0 ? 'left' : 'right') : lz > 0 ? 'front' : 'rear';
+    if (impact > (pane === 'front' ? 15 : 8.5) && windows[pane]?.some((m) => m.visible)) {
+      for (const m of windows[pane]) m.visible = false;
+      _v.set(pane === 'left' ? 0.8 : pane === 'right' ? -0.8 : 0, 0.95, pane === 'front' ? 0.8 : pane === 'rear' ? -1.1 : 0).applyMatrix4(bodyG.matrixWorld);
+      api.onBreak?.('glass', _v.clone());
+    }
+  }
+  // hanging parts shake as the car moves; returns true while one drags along the road
+  function shakeParts() {
+    const t = performance.now() / 1000, v = Math.min(1, Math.abs(s.speed) / 30);
+    let drag = null;
+    for (const k in parts) {
+      const p = parts[k]; if (p.state !== 1) continue;
+      const j = Math.sin(t * 31) * 0.018 * v + Math.sin(t * 47) * 0.012 * v;
+      if (k === 'hood') { p.g.rotation.set(-0.16 - j * 2 - v * 0.1, 0, p.side * 0.02); p.g.position.y = p.at.y + 0.05; } else {
+        p.g.rotation.set(j * 1.5, p.side * 0.05, -p.side * (0.12 + j)); p.g.position.set(p.at.x, p.at.y - 0.09 - Math.abs(j), p.at.z + (k === 'front' ? 0.05 : -0.05));
+        if (v > 0.2) drag = { k, side: p.side, z: p.at.z };
+      }
+    }
+    return drag;
+  }
   function repairBody() {
+    for (const k in parts) { const p = parts[k]; p.state = 0; p.hurt = 0; p.g.visible = true; p.g.rotation.set(0, 0, 0); p.g.position.copy(p.at); if (p.beam) p.beam.visible = false; }
+    for (const k in windows) for (const m of windows[k]) m.visible = true;
     for (const [mesh, original] of dented) { mesh.geometry.dispose(); mesh.geometry = original; }
     dented.clear();
   }
@@ -526,7 +622,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     });
   }
 
-  const api = { keepInRail, people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+  const api = { keepInRail, shakeParts, onBreak: null, get parts() { return parts; }, get windows() { return windows; }, people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;
