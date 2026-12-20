@@ -2,6 +2,7 @@
 // each is frozen into a still pose here so that hundreds can be drawn cheaply.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const FILES = ['man', 'woman', 'womancasual', 'dress', 'worker'];
 const CLOTHES = /shirt|dress|jacket/i;            // the parts that get a different colour from person to person
@@ -102,6 +103,7 @@ export function loadPeople() {
     const loader = new GLTFLoader();
     loading = Promise.all(FILES.map((f) => loader.loadAsync(`assets/people/${f}.glb`))).then((g) => {
       const [man, woman, womanCasual, dress, worker] = g;
+      const driverSrc = SkeletonUtils.clone(man.scene);      // taken before any posing, in its rest pose
       const crowd = [];
       let n = 0;
       const shirt = () => SHIRTS[(n++ * 3) % SHIRTS.length];
@@ -115,15 +117,8 @@ export function loadPeople() {
         crowd.push(animated(model, M, pre + 'Punch', 4, shirt(), { from: 0.3, to: 0.5, loop: false, speed: 0.12, phone: true })); // holding up a phone
         crowd.push(animated(model, M, pre + 'Standing', 6, shirt()));
       }
-      const Mm = measure(man, 'Man_Idle');
-      const S = pose(man, 'Man_Sitting', 0.5, '#d8d8d2');                                            // a pale race suit
-      const sg = new THREE.BufferGeometry();
-      sg.setAttribute('position', new THREE.BufferAttribute(fit(S.pos, Mm), 3));
-      sg.setAttribute('color', new THREE.Float32BufferAttribute(S.col, 3));
-      sg.setIndex(S.idx); sg.computeVertexNormals();
-      const seated = { geo: sg, head: S.head ? fitPoint(S.head, Mm) : null };
       const marshal = animated(worker, measure(worker, 'Idle'), 'Idle', 6, null);
-      return { crowd, marshal, seated };
+      return { crowd, marshal, driverSrc };
     });
   }
   return loading;
@@ -220,21 +215,126 @@ function flashTexture() {
   return flashTex;
 }
 
-// A driver sitting in a car. seat: the driver's eye point in the car's own space [x, y, z].
-export function buildDriver(people, seat) {
+// ---- the driver: a jointed figure sitting in the seat with both hands on the steering wheel ----
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _e = new THREE.Vector3();
+const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
+const wpos = (o, out) => out.setFromMatrixPosition(o.matrixWorld);
+// Turns a joint so that the point `tip` (which moves with it) ends up in the direction of `target`.
+function aim(bone, tip, target) {
+  wpos(bone, _a);
+  _b.copy(tip).sub(_a).normalize(); _c.copy(target).sub(_a).normalize();
+  _q.setFromUnitVectors(_b, _c);
+  bone.getWorldQuaternion(_q2); bone.parent.getWorldQuaternion(_q3);
+  bone.quaternion.copy(_q3.invert()).multiply(_q).multiply(_q2);
+  bone.updateMatrixWorld(true);
+}
+function lean(bone, axis, angle) {       // turn a joint about an axis given in the outside world
+  _q.setFromAxisAngle(axis, angle);
+  bone.getWorldQuaternion(_q2); bone.parent.getWorldQuaternion(_q3);
+  bone.quaternion.copy(_q3.invert()).multiply(_q).multiply(_q2);
+  bone.updateMatrixWorld(true);
+}
+
+// seat: the driver's eye point in the car's own space [x, y, z] (x = left, z = forward).
+// wheel: { c: centre, up: the direction across the wheel face that points up, r: radius } in the same space.
+// Returns a group with update(turn, firstPerson): turn = how far the steering wheel is turned, in radians.
+export function buildDriver(people, seat, wheel, suit = '#d8d8d2') {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(people.seated.geo, material());
-  const h = people.seated.head || new THREE.Vector3(0, 1.1, 0);
-  body.position.set(seat[0] - h.x, seat[1] - 0.06 - h.y, seat[2] - 0.02 - h.z);
-  // a crash helmet with a dark visor
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.155, 20, 14), new THREE.MeshStandardMaterial({ color: '#f2f2f0', roughness: 0.3, metalness: 0.1 }));
-  helmet.position.set(seat[0], seat[1] + 0.02, seat[2] - 0.02);
-  helmet.scale.set(0.95, 1.05, 1.12);
-  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.157, 20, 10, 0, Math.PI * 2, Math.PI * 0.32, Math.PI * 0.22), new THREE.MeshStandardMaterial({ color: '#0c0e12', roughness: 0.15, metalness: 0.6 }));
-  visor.position.copy(helmet.position); visor.scale.set(0.96, 1.05, 1.14);
-  // only the front half of the band is visor
-  visor.geometry = new THREE.SphereGeometry(0.157, 20, 10, Math.PI * 0.18, Math.PI * 0.64, Math.PI * 0.32, Math.PI * 0.22).rotateY(-Math.PI / 2);
-  g.add(body, helmet, visor);
   g.name = 'driver';
+  const fig = SkeletonUtils.clone(people.driverSrc);
+  g.add(fig);
+  const bone = {};
+  fig.traverse((o) => {
+    if (o.name && !o.isSkinnedMesh) bone[o.name.replace(/[^A-Za-z]/g, '')] = o;       // 'UpperArm.L' or 'UpperArmL' → UpperArmL
+    if (o.isSkinnedMesh) {
+      o.frustumCulled = false;                                        // its bounds do not follow the pose
+      o.material = (Array.isArray(o.material) ? o.material : [o.material]).map((m) => {
+        const c = m.clone();
+        if (/shirt/i.test(m.name)) c.color.set(suit);
+        if (/pants/i.test(m.name)) c.color.set('#2a3140');
+        if (/socks/i.test(m.name)) c.color.set('#1b1c1f');            // dark boots
+        return c;
+      });
+      if (o.material.length === 1) o.material = o.material[0];
+    }
+  });
+  // size: a 1.7 m person
+  fig.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  wpos(bone.Headend, _a); wpos(bone.FootL, _b);
+  // a little smaller in a low car, so the head clears the roof
+  const tall = 1.6 * Math.min(1, Math.max(0.84, (seat[1] - 0.15) / 0.75));
+  fig.scale.multiplyScalar(tall / Math.max(1e-6, _a.y - _b.y));
+  fig.updateMatrixWorld(true);
+
+  const X = new THREE.Vector3(1, 0, 0);
+  // sit: lean the back into the seat, thighs forward, shins down to the pedals
+  const ankle0 = {}, foot0 = {};
+  for (const sd of ['L', 'R']) { ankle0[sd] = wpos(bone['LowerLeg' + sd + 'end'], new THREE.Vector3()); foot0[sd] = wpos(bone['Foot' + sd], new THREE.Vector3()); }
+  lean(bone.Body, X, -0.32);
+  lean(bone.Neck, X, 0.26);                                           // head back upright
+  for (const sd of ['L', 'R']) {
+    const side = sd === 'L' ? 1 : -1;
+    const up = bone['UpperLeg' + sd], lo = bone['LowerLeg' + sd], end = bone['LowerLeg' + sd + 'end'], foot = bone['Foot' + sd];
+    wpos(up, _d); aim(up, wpos(lo, _e), _d.add(_c.set(side * 0.1, 0.16, 1)));
+    wpos(lo, _d); aim(lo, wpos(end, _e), _d.add(_c.set(-side * 0.04, -0.5, 0.86)));
+    // the foot is steered by its own handle: carry it to the end of the shin, toes up on the pedal
+    wpos(end, _d).add(_e.copy(foot0[sd]).sub(ankle0[sd]).applyAxisAngle(X, -0.9));
+    foot.position.copy(foot.parent.worldToLocal(_d));
+    foot.updateMatrixWorld(true);
+    lean(foot, X, -0.9);
+  }
+  // put the head where the driver's eyes are
+  wpos(bone.Head, _a);
+  const hx = wheel ? wheel.c[0] : seat[0];
+  // ...but never closer to the wheel than a bent arm's length
+  const hz = wheel ? Math.min(seat[2] - 0.07, wheel.c[2] - 0.47) : seat[2] - 0.07;
+  fig.position.add(_b.set(hx, seat[1] - 0.09, hz).sub(_a));
+  fig.updateMatrixWorld(true);
+
+  const arms = ['L', 'R'].map((sd) => ({
+    side: sd === 'L' ? 1 : -1, upper: bone['UpperArm' + sd], lower: bone['LowerArm' + sd], palm: bone['Palm' + sd], mid: bone['MiddleHand' + sd],
+  }));
+  for (const arm of arms) { arm.q = [arm.upper.quaternion.clone(), arm.lower.quaternion.clone(), arm.palm.quaternion.clone()]; }
+  const neckScale = bone.Neck.scale.clone();
+  const C = new THREE.Vector3(), U = new THREE.Vector3(), N = new THREE.Vector3(), T = new THREE.Vector3(), E = new THREE.Vector3(), S = new THREE.Vector3(), P = new THREE.Vector3(), G = new THREE.Vector3();
+  const gq = new THREE.Quaternion();
+
+  g.userData.update = (turn = 0, firstPerson = false) => {
+    bone.Neck.scale.copy(neckScale).multiplyScalar(firstPerson ? 0.0001 : 1);    // from the driver's own eyes there is no head in the way
+    if (!wheel) return;
+    g.updateWorldMatrix(true, true);
+    g.getWorldQuaternion(gq);
+    C.fromArray(wheel.c); g.localToWorld(C);
+    U.fromArray(wheel.up).applyQuaternion(gq).normalize();
+    _e.set(1, 0, 0).applyQuaternion(gq);                               // across the wheel, towards the driver's left
+    N.crossVectors(U, _e).normalize();                                 // out of the wheel face, towards the driver
+    // the hands go round with the wheel, but only so far: past that they let the rim slide through
+    const follow = wheel.fixed ? 0.7 * Math.tanh(turn / 1.2) : 1.5 * Math.tanh(turn / 1.5);
+    for (const arm of arms) {
+      arm.upper.quaternion.copy(arm.q[0]); arm.lower.quaternion.copy(arm.q[1]); arm.palm.quaternion.copy(arm.q[2]);
+      arm.upper.updateMatrixWorld(true);
+      const ang = (arm.side > 0 ? 0.22 : Math.PI - 0.22) + follow;
+      G.copy(C).addScaledVector(_e, Math.cos(ang) * wheel.r).addScaledVector(U, Math.sin(ang) * wheel.r);     // the spot on the rim it holds
+      wpos(arm.upper, S);
+      const l1 = wpos(arm.lower, _a).distanceTo(S), l2 = wpos(arm.palm, _b).distanceTo(_a), hand = wpos(arm.mid, _c).distanceTo(_b) * 1.6;
+      // the wrist sits a hand's length short of the rim, on the driver's side
+      T.copy(G).addScaledVector(N, hand * 0.75).addScaledVector(U, -hand * 0.35);
+      let d = T.distanceTo(S);
+      const reach = (l1 + l2) * 0.985;
+      if (d > reach) { T.sub(S).multiplyScalar(reach / d).add(S); d = reach; }
+      const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d), out = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+      _d.copy(T).sub(S).normalize();
+      // elbows hang down and a little outwards
+      P.set(arm.side * 0.55, -1, -0.15).applyQuaternion(gq);
+      P.addScaledVector(_d, -P.dot(_d)).normalize();
+      E.copy(S).addScaledVector(_d, along).addScaledVector(P, out);
+      aim(arm.upper, wpos(arm.lower, _e), E);
+      aim(arm.lower, wpos(arm.palm, _e), T);
+      aim(arm.palm, wpos(arm.mid, _e), G);
+      _e.set(1, 0, 0).applyQuaternion(gq);
+    }
+  };
+  g.userData.update(0, false);
   return g;
 }

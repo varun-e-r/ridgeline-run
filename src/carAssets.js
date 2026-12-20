@@ -14,7 +14,7 @@ const DEFS = [
     skip: [],
     head: [0.74, 0.69, 1.86], tail: [0.6, 0.95, -2.3], bonnet: [0.55, 1.12],
     tailMats: ['Glass_-_Red', 'Glass_-_Red_-_Rough'], headMats: ['Glass_-_Clear_-_Bumps'],
-    paintMats: ['car-body'],
+    paintMats: ['car-body'], seat: [0.44, 1.14, -0.42],   // eyes behind the steering wheel, so its top and the hands show
   },
   {
     url: 'assets/cars/goblin.glb', wheelbase: 2.74,
@@ -29,7 +29,8 @@ const DEFS = [
     wheels: ['Wheel_H', 'Wheel_H001', 'Wheel_H002', 'Wheel_H003'], sortWheels: true, flip: false,
     skip: [],
     head: [0.6, 0.6, 1.5], tail: [0.6, 0.62, -2.17], bonnet: [0.55, 1.0],
-    paintMats: ['Body_6'], paintHue: 0, seat: [0.3, 0.8, 0.05],
+    paintMats: ['Body_6'], paintHue: 0, seat: [0.33, 0.8, 0.02],
+    wheel: { c: [0.36, 0.67, 0.5], up: [0, 0.94, 0.33], r: 0.165, fixed: true },   // the wheel moulded into this model's cabin
   },
 ];
 
@@ -250,6 +251,7 @@ export async function loadCarAssets(envMap, specs) {
     // bonnet camera: ahead of the windscreen, just below roof height
     const bz = t.def.bonnetZ ?? t.dims.noseZ * 0.45, by = t.dims.top * (t.def.bonnetY ?? 0.86);
     spec.cabin = [[bz - 0.3, 0, 0, by - 0.24]];
+    spec.wheelDef = t.def.wheel ?? null;
     spec.seat = t.def.seat ?? [t.dims.halfW * 0.33, t.dims.top * 0.84, -0.2]; // driver's eyes: left, up, forward
   });
 }

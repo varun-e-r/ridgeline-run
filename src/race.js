@@ -137,7 +137,10 @@ export function createRace(scene, track, info, envMap) {
       const mesh = new THREE.Group();
       mesh.rotation.order = 'YXZ';
       mesh.add(built.car);
-      if (api.people && spec.seat) built.car.add(buildDriver(api.people, spec.seat));
+      if (api.people && spec.seat) {
+        const [sx, sy, sz] = spec.seat;
+        built.car.add(buildDriver(api.people, spec.seat, spec.wheelDef ?? { c: [sx, sy - 0.36, sz + 0.5], up: [0, 0.94, 0.34], r: 0.17 }, ['#2f5fb0', '#2f8f4a', '#c9a227'][i % 3]));
+      }
       scene.add(mesh);
       const r = {
         name: d.name, car: spec.name, d, mesh, built,

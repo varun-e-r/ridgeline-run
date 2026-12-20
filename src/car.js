@@ -43,7 +43,19 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
   let spec = CARS[0];
   let H = spec.handling;          // engine, vmax, grip, brake, lock, wheelbase
   let PT = powertrain(H);
-  let paintMats = [], heatGlow = [], shownDirt = -1, cockpit = null, steerWheel = null, driver = null;
+  let paintMats = [], heatGlow = [], shownDirt = -1, cockpit = null, steerWheel = null, driver = null, wheelParts = [], wheelAt = null, firstPerson = false;
+  const _wq = new THREE.Quaternion(), _wv = new THREE.Vector3();
+  // Turns the steering wheel, and the driver's hands with it. steer: the road wheels' angle.
+  function turnWheel(steer) {
+    const turn = (steer / H.lock) * 2.6;   // the wheel in your hands turns further than the road wheels
+    if (steerWheel) steerWheel.rotation.z = turn;
+    for (const w of wheelParts) {
+      _wq.setFromAxisAngle(w.axis, turn);
+      w.o.position.copy(_wv.copy(w.pos).sub(w.pivot).applyQuaternion(_wq).add(w.pivot));
+      w.o.quaternion.copy(_wq).multiply(w.quat);
+    }
+    driver?.userData.update(turn, firstPerson);
+  }
   const DIRT = new THREE.Color(0.36, 0.29, 0.21);
   let gear = 1, shiftT = 0;       // forward gear in use, and seconds left of the current gear change
   // The body rides on springs above the wheels: lean in corners, dive under braking, squat under power.
@@ -76,8 +88,6 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     }
     shownDirt = -1;
     // the driver, once the people models have loaded
-    driver = null;
-    if (api.people && spec.seat) { driver = buildDriver(api.people, spec.seat); bodyG.add(driver); }
     // A plain dashboard and a steering wheel for the driver's view, for cars whose model has no cabin.
     cockpit = null; steerWheel = null;
     if (spec.seat && index === 1) {   // the other two models have their own cabins
@@ -97,11 +107,50 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
       const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 20).rotateX(Math.PI / 2), dark);
       steerWheel.add(rim, spoke, spoke2, hub);
       const column = new THREE.Group();
-      column.position.set(sx, sy - 0.36, sz + 0.56); column.rotation.x = 0.35;
+      column.position.set(sx, sy - 0.36, sz + 0.5); column.rotation.x = 0.35;
       column.add(steerWheel);
       cockpit.add(dash, hood, column);
       cockpit.visible = false;
       bodyG.add(cockpit);
+    }
+    // Where the steering wheel is, so the driver can hold it. One model has a real wheel that can turn;
+    // the others get one built here.
+    wheelParts = []; wheelAt = null; driver = null;
+    if (spec.seat) {
+      const [sx, sy, sz] = spec.seat;
+      model.updateWorldMatrix(true, true);
+      const rim = model.getObjectByName('steering-wheel-rim');
+      if (rim) {
+        const inv = new THREE.Matrix4().copy(bodyG.matrixWorld).invert(), box = new THREE.Box3(), v = new THREE.Vector3();
+        let top = null, bot = null;
+        rim.traverse((o) => {
+          if (!o.isMesh) return;
+          const p = o.geometry.attributes.position;
+          for (let i = 0; i < p.count; i++) {
+            v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).applyMatrix4(inv); box.expandByPoint(v);
+            if (!top || v.y > top.y) top = v.clone();
+            if (!bot || v.y < bot.y) bot = v.clone();
+          }
+        });
+        const c = top.clone().add(bot).multiplyScalar(0.5), up = top.clone().sub(bot);
+        const r = up.length() / 2 - 0.012;
+        up.x = 0; up.normalize();
+        wheelAt = { c: c.toArray(), up: up.toArray(), r };
+        // the parts that turn, with the pivot and axis in their parent's own space
+        const parent = rim.parent, pinv = new THREE.Matrix4().copy(parent.matrixWorld).invert();
+        const pivot = c.clone().applyMatrix4(bodyG.matrixWorld).applyMatrix4(pinv);
+        const axis = new THREE.Vector3().crossVectors(new THREE.Vector3(1, 0, 0), up).transformDirection(bodyG.matrixWorld).transformDirection(pinv);
+        for (const nm of ['steering-wheel-rim', 'steering-wheel-frame', 'steering-wheel-center']) {
+          const o = model.getObjectByName(nm);
+          if (o && o.parent === parent) wheelParts.push({ o, pos: o.position.clone(), quat: o.quaternion.clone(), pivot, axis });
+        }
+      } else if (spec.wheelDef) {
+        wheelAt = spec.wheelDef;
+      } else {
+        const tilt = 0.35;
+        wheelAt = { c: [sx, sy - 0.36, sz + 0.5], up: [0, Math.cos(tilt), Math.sin(tilt)], r: 0.17 };
+      }
+      if (api.people) { driver = buildDriver(api.people, spec.seat, wheelAt); bodyG.add(driver); }
     }
     api.noseZ = built.noseZ; api.tailZ = built.tailZ;
     mesh.add(model);
@@ -405,7 +454,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     model.updateWorldMatrix(true, true);
     const inv = new THREE.Matrix4().copy(model.matrixWorld).invert();
     bodyG.traverse((o) => {
-      if (!o.isMesh || !o.geometry?.attributes.position || o.name === 'ground-shadow') return;
+      if (!o.isMesh || o.isSkinnedMesh || !o.geometry?.attributes.position || o.name === 'ground-shadow') return;
       _m.multiplyMatrices(inv, o.matrixWorld); _mi.copy(_m).invert();
       // quick skip: is this part anywhere near the knock?
       if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
@@ -447,7 +496,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
   function sync(dt, inp) {
     present(1);
     for (const p of pivots) p.rotation.y = -s.steer;
-    if (steerWheel) steerWheel.rotation.z = (s.steer / H.lock) * 2.6;   // the wheel in your hands turns further than the road wheels
+    turnWheel(s.steer);
     // a bent front wheel wobbles as it turns
     if (pivots[0] && wheels[0]) pivots[0].rotation.z = api.damage > 0.35 ? Math.sin(wheels[0].rotation.x) * 0.07 * api.damage : 0;
     // on the top quality setting the paint mirrors the real surroundings instead of just the sky
@@ -465,7 +514,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     });
   }
 
-  const api = { people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; if (driver) driver.visible = !on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+  const api = { people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;
