@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, WATER_Y, WORLD_RADIUS, smoothstep } from './track.js';
-import { makeRng, createChunker, createColliders, roadInfo, buildRails, buildSigns, buildGantry, buildVillages, buildRocks, buildGrass, buildTrackside } from './scenery.js';
+import { makeRng, createChunker, createColliders, roadInfo, buildRails, buildSigns, buildGantry, buildVillages, buildRocks, buildGrass, buildTrackside, buildWalls } from './scenery.js';
 
 const ASSETS = 'assets/'; // relative, so the game also works from a sub-folder of a website
 
@@ -100,7 +100,7 @@ function buildTerrain(track, assets) {
   const rock = new THREE.Color(1.0, 1.0, 1.0);
   const sand = new THREE.Color(1.7, 1.5, 1.1);
   const verge = new THREE.Color(0.85, 0.95, 0.65);
-  const heights = new Float32Array(pos.count);
+  const heights = new Float32Array(pos.count), wornMix = new Float32Array(pos.count);
   const col = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
@@ -110,6 +110,7 @@ function buildTerrain(track, assets) {
     h -= 0.18 * (1 - smoothstep(ROAD_HALF + 1, ROAD_HALF + 5, n.d));
     pos.setY(i, h);
     heights[i] = h;
+    wornMix[i] = 1 - smoothstep(ROAD_HALF + 1, ROAD_HALF + 9, n.d);   // bare, trodden earth close to the road
 
     col.copy(grass).lerp(dry, smoothstep(52, 80, h + 6 * Math.sin(x * 0.02 + z * 0.017)));
     col.lerp(rock, smoothstep(82, 112, h));
@@ -127,6 +128,7 @@ function buildTerrain(track, assets) {
     rockMix[i] = Math.max(smoothstep(0.05, 0.15, 1 - nrm.getY(i)), smoothstep(85, 112, heights[i]));
   }
   geo.setAttribute('rockMix', new THREE.BufferAttribute(rockMix, 1));
+  geo.setAttribute('wornMix', new THREE.BufferAttribute(wornMix, 1));
 
   const tile = SIZE / 14; // the grass photo covers about 14 m
   for (const t of [assets.grass.map, assets.grass.normalMap, assets.grass.arm]) t.repeat.set(tile, tile);
@@ -138,16 +140,38 @@ function buildTerrain(track, assets) {
   // brightness over large distances so the repeating grass photo is not obvious.
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.rockMap = { value: assets.rock.map };
-    shader.vertexShader = 'attribute float rockMix;\nvarying float vRock;\n'
-      + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRock = rockMix;');
-    shader.fragmentShader = 'uniform sampler2D rockMap;\nvarying float vRock;\n'
+    shader.vertexShader = 'attribute float rockMix;\nattribute float wornMix;\nvarying float vRock;\nvarying float vWorn;\nvarying vec2 vGround;\n'
+      + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRock = rockMix; vWorn = wornMix; vGround = position.xz;');
+    shader.fragmentShader = `uniform sampler2D rockMap;
+varying float vRock;
+varying float vWorn;
+varying vec2 vGround;
+float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float gNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), f.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float gFbm(vec2 p) { return 0.5 * gNoise(p) + 0.27 * gNoise(p * 2.3 + 7.1) + 0.15 * gNoise(p * 5.1 + 3.3) + 0.08 * gNoise(p * 11.0); }
+`
       + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
   {
     float macro = dot(texture2D(map, vMapUv * 0.083).rgb, vec3(0.333));
     float macro2 = dot(texture2D(map, vMapUv * 0.017).rgb, vec3(0.333));
     diffuseColor.rgb *= 0.5 + 1.2 * macro + 1.0 * macro2;
+    // Real ground is never one thing: drier, yellower grass in broad sweeps, bare earth in
+    // patches and worn in beside the road, stones where the slope breaks into rock.
+    float lum = dot(texture2D(map, vMapUv).rgb, vec3(0.333));
+    float sweep = gFbm(vGround * 0.011);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.12, 0.62), smoothstep(0.5, 0.72, sweep) * 0.6);
+    diffuseColor.rgb *= 0.86 + 0.3 * gFbm(vGround * 0.05 + 13.0);
+    float earth = max(smoothstep(0.6, 0.74, gFbm(vGround * 0.045 + 31.0)) * 0.8, vWorn * smoothstep(0.25, 0.6, gFbm(vGround * 0.35)));
+    vec3 earthC = vec3(0.36, 0.27, 0.17) * (0.55 + 1.5 * lum);
+    diffuseColor.rgb = mix(diffuseColor.rgb, earthC, earth);
     vec3 rockC = texture2D(rockMap, vMapUv * 0.6).rgb;
-    diffuseColor.rgb = mix(diffuseColor.rgb, rockC * 0.8, vRock);
+    // the edge of the rock is broken up, and loose stones spill a little way below it
+    float rk = smoothstep(0.35, 0.65, vRock + (gFbm(vGround * 0.4) - 0.5) * 0.7);
+    float scree = smoothstep(0.08, 0.35, vRock) * (1.0 - rk) * step(0.62, gNoise(vGround * 2.6));
+    diffuseColor.rgb = mix(diffuseColor.rgb, rockC * 0.8, max(rk, scree * 0.7));
   }`);
   };
   const mesh = new THREE.Mesh(geo, mat);
@@ -824,6 +848,7 @@ export async function buildWorld(scene, track, renderer) {
   const info = roadInfo(track);
   const villages = buildVillages(track, info, colliders);
   const grass = buildGrass(track, colliders);
+  { const seen = new Set(); grass.traverse((o) => { if (o.material && !seen.has(o.material)) { seen.add(o.material); leafy(o.material); } }); }   // the verge moves in the wind too
   scene.add(villages, grass);
   const trackside = buildTrackside(track, info, colliders);
   scene.add(trackside);
@@ -831,6 +856,7 @@ export async function buildWorld(scene, track, renderer) {
   scene.add(buildRocks(track, colliders, assets.rock));
   scene.add(buildRails(track, info, colliders, assets.envMap));
   scene.add(buildSigns(track, info));
+  scene.add(buildWalls(track, info, colliders, maxAniso));
   scene.add(buildGantry(track, info, colliders));
   scene.add(buildKerbs(track, info));
   scene.add(buildPosts(track, colliders.railSide));

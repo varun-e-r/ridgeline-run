@@ -439,7 +439,7 @@ export function buildRocks(track, colliders, rockTex) {
   geo.computeVertexNormals();
   const map = rockTex.map.clone(); map.repeat.set(1.6, 1.6); map.needsUpdate = true;
   const normalMap = rockTex.normalMap.clone(); normalMap.repeat.set(1.6, 1.6); normalMap.needsUpdate = true;
-  const MAX = 700;
+  const MAX = 1700;
   const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ map, normalMap, roughness: 0.95, color: '#b9b4ac' }), MAX);
   const { N, px, pz } = track;
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), pos = new THREE.Vector3(), e = new THREE.Euler();
@@ -463,12 +463,165 @@ export function buildRocks(track, colliders, rockTex) {
     mesh.setMatrixAt(count++, m.compose(pos, q, s));
     if (size > 0.75 && n.d < 30) colliders.addCircle(x, z, size * 0.8);
   }
+  // Where the road runs along the foot of a steep bank, the hillside shows as broken rock:
+  // big slabs half buried in the slope, with smaller pieces fallen below them.
+  const py = track.py;
+  for (let i = 0; i < N && count < MAX - 3; i += 3) {
+    const b = (i + 1) % N;
+    let fx = px[b] - px[i], fz = pz[b] - pz[i];
+    const L = Math.hypot(fx, fz);
+    fx /= L; fz /= L;
+    for (const side of [-1, 1]) {
+      const bankX = px[i] - fz * side * (ROAD_HALF + 11), bankZ = pz[i] + fx * side * (ROAD_HALF + 11);
+      const rise = track.groundHeight(bankX, bankZ, i) - py[i];
+      if (rise < 2.0 || rnd() < 0.25) continue;
+      for (let k = 0, pieces = rise > 3.5 ? 2 : 1; k < pieces && count < MAX; k++) {
+        const big = k === 0;
+        const off = side * (ROAD_HALF + (big ? 7.5 + rnd() * 4.5 : 5.2 + rnd() * 2.5));
+        const x = px[i] - fz * off + (rnd() - 0.5) * 2, z = pz[i] + fx * off + (rnd() - 0.5) * 2;
+        if (colliders.blocked(x, z)) continue;
+        const size = big ? 1.5 + rnd() * Math.min(2.4, rise * 0.45) : 0.3 + rnd() * 0.6;
+        const y = track.groundHeight(x, z, i);
+        pos.set(x, y - size * (big ? 0.2 : 0.3), z);
+        q.setFromEuler(e.set((rnd() - 0.5) * 0.5, rnd() * 6.28, (rnd() - 0.5) * 0.5));
+        s.set(size * (0.9 + rnd() * 0.6), size * (big ? 1.0 + rnd() * 0.5 : 0.7), size * (0.9 + rnd() * 0.6));
+        mesh.setMatrixAt(count++, m.compose(pos, q, s));
+        if (big) colliders.addCircle(x, z, size * 0.85);
+      }
+    }
+  }
   mesh.count = count;
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
 }
 
+// ---------- dry-stone walls ----------
+function stoneTexture(maxAniso) {
+  const W = 512, H = 256;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const rnd = makeRng(88);
+  g.fillStyle = '#2b2924'; g.fillRect(0, 0, W, H);            // the dark gaps between stones
+  for (let row = 0, y = 0; y < H; row++) {
+    const h = 26 + rnd() * 22;
+    for (let x = -rnd() * 40; x < W;) {
+      const w = 34 + rnd() * 70, v = 96 + rnd() * 70;
+      g.fillStyle = `rgb(${v + 6},${v + 2},${v - 8})`;
+      g.beginPath(); g.roundRect(x + 2, y + 2, w - 4, h - 4, 5 + rnd() * 6); g.fill();
+      // lichen and shading, so no two stones match
+      for (let k = 0; k < 14; k++) { g.fillStyle = rnd() < 0.3 ? `rgba(150,160,90,${rnd() * 0.25})` : `rgba(0,0,0,${rnd() * 0.16})`; g.fillRect(x + 4 + rnd() * (w - 10), y + 4 + rnd() * (h - 10), 3 + rnd() * 9, 2 + rnd() * 6); }
+      x += w;
+    }
+    y += h;
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+// Field walls of piled stone along stretches of the road, as country roads have. They are solid.
+export function buildWalls(track, info, colliders, maxAniso) {
+  const { N, px, py, pz } = track;
+  const ds = track.spacing;
+  const rnd = makeRng(4242);
+  const OFF = ROAD_HALF + 3.3, HALF_W = 0.28;
+  const pos = [], uv = [], idx = [];
+  const ok = (i, side) => {
+    const j = ((i % N) + N) % N;
+    if (j < 40 || j > N - 70) return false;                               // not round the start and the pits
+    if (colliders.railSide && (colliders.railSide[j] & (side > 0 ? 2 : 1))) return false;
+    if (Math.abs(info.curv[j]) > 1 / 130) return false;                   // bends have their warning boards there
+    const x = px[j] - info.fz[j] * side * OFF, z = pz[j] + info.fx[j] * side * OFF;
+    if (colliders.blocked(x, z)) return false;
+    return Math.abs(track.groundHeight(x, z, j) - py[j]) < 0.9 && track.groundHeight(x, z, j) > WATER_Y + 0.8;
+  };
+  for (const side of [-1, 1]) {
+    let i = 40 + Math.floor(rnd() * 60);
+    while (i < N - 70) {
+      const want = Math.round((50 + rnd() * 170) / ds);
+      let len = 0;
+      while (len < want && ok(i + len, side)) len++;
+      if (len * ds > 18) {
+        const base = pos.length / 3;
+        for (let k = 0; k <= len; k++) {
+          const j = i + k, end = Math.min(k, len - k) * ds;                 // the ends have tumbled down
+          const h = (0.85 + 0.12 * Math.sin(k * 1.7) + (rnd() - 0.5) * 0.1) * Math.min(1, 0.3 + end / 3);
+          const rx = -info.fz[j] * side, rz = info.fx[j] * side;
+          const cx = px[j] + rx * OFF, cz = pz[j] + rz * OFF, y = track.groundHeight(cx, cz, j) - 0.12;
+          const u = (k * ds) / 2.6;
+          // cross-section: wider at the foot than at the top
+          for (const [o, yy, v] of [[-HALF_W - 0.08, 0, 0], [-HALF_W + 0.04, h, h / 1.3], [HALF_W - 0.04, h, h / 1.3 + 0.2], [HALF_W + 0.08, 0, h / 0.65 + 0.2]]) {
+            pos.push(cx + rx * o, y + yy, cz + rz * o); uv.push(u, v);
+          }
+          if (k < len) { const a = base + k * 4; for (let f = 0; f < 3; f++) idx.push(a + f, a + f + 4, a + f + 1, a + f + 1, a + f + 4, a + f + 5); }
+          colliders.addCircle(cx, cz, 0.5);
+        }
+      }
+      i += Math.max(len, 6) + Math.round((60 + rnd() * 260) / ds);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: stoneTexture(maxAniso), roughness: 1, side: THREE.DoubleSide }));
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.userData.metres = Math.round((pos.length / 12) * ds);
+  return mesh;
+}
+
 // ---------- grass along the verges ----------
+// Tall grass gone to seed: thin pale stems with feathery heads.
+function seedGrassTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 256;
+  const g = c.getContext('2d');
+  const rnd = makeRng(56);
+  g.lineCap = 'round';
+  for (let i = 0; i < 70; i++) {
+    const x = 8 + rnd() * 112, h = 110 + rnd() * 140, lean = (rnd() - 0.5) * 50, tx = x + lean, ty = 256 - h;
+    g.strokeStyle = ['#6f8f3c', '#8a9a4a', '#a8a55c', '#bfae6a'][Math.floor(rnd() * 4)];
+    g.lineWidth = 1.1 + rnd() * 1.2;
+    g.beginPath(); g.moveTo(x, 256); g.quadraticCurveTo(x + lean * 0.3, 256 - h * 0.6, tx, ty); g.stroke();
+    if (rnd() < 0.6) {   // the seed head
+      g.strokeStyle = ['#cdbb7a', '#d8c88d', '#b9a566'][Math.floor(rnd() * 3)];
+      g.lineWidth = 3 + rnd() * 2.5;
+      g.beginPath(); g.moveTo(tx, ty); g.lineTo(tx + lean * 0.12, ty - 16 - rnd() * 14); g.stroke();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+// A clump of wild flowers of one colour among green stems.
+function flowerTexture(colour, seed) {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const g = c.getContext('2d');
+  const rnd = makeRng(seed);
+  g.lineCap = 'round';
+  const heads = [];
+  for (let i = 0; i < 60; i++) {
+    const x = 8 + rnd() * 112, h = 40 + rnd() * 76, lean = (rnd() - 0.5) * 36;
+    g.strokeStyle = ['#4c6b2a', '#5d7d33', '#6f8f3c'][Math.floor(rnd() * 3)];
+    g.lineWidth = 1.3 + rnd() * 1.4;
+    g.beginPath(); g.moveTo(x, 128); g.quadraticCurveTo(x + lean * 0.3, 128 - h * 0.6, x + lean, 128 - h); g.stroke();
+    if (rnd() < 0.45) heads.push([x + lean, 128 - h]);
+  }
+  for (const [x, y] of heads) {
+    const r = 3.5 + rnd() * 2.5;
+    g.fillStyle = colour;
+    for (let k = 0; k < 6; k++) { const a = (k / 6) * Math.PI * 2; g.beginPath(); g.arc(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6, r * 0.55, 0, Math.PI * 2); g.fill(); }
+    g.fillStyle = '#e0a020'; g.beginPath(); g.arc(x, y, r * 0.35, 0, Math.PI * 2); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 function grassTexture() {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 128;
@@ -543,6 +696,38 @@ export function buildGrass(track, colliders) {
   }
   const group = chunks.build([[geo, mat, true]], { receiveShadow: true });
   group.userData.count = count;
+
+  // Among the grass: tall seeding grass, and wild flowers in drifts of one colour.
+  const tall = geo.clone().scale(0.8, 1.9, 0.8);
+  const tallMat = mat.clone(); tallMat.map = seedGrassTexture();
+  const flowerMats = ['#f4f1e6', '#f2cf3a', '#b06fd0', '#e8563c'].map((colour, k) => { const fm = mat.clone(); fm.map = flowerTexture(colour, 60 + k); return fm; });
+  const extra = [createChunker(90), ...flowerMats.map(() => createChunker(90))];
+  for (let tries = 0; tries < 15000; tries++) {
+    const i = Math.floor(rnd() * N), b = (i + 1) % N;
+    let fx = px[b] - px[i], fz = pz[b] - pz[i];
+    const L = Math.hypot(fx, fz);
+    fx /= L; fz /= L;
+    const off = (rnd() < 0.5 ? -1 : 1) * (ROAD_HALF + 1.6 + Math.pow(rnd(), 1.3) * 22);
+    const x = px[i] - fz * off + (rnd() - 0.5), z = pz[i] + fx * off + (rnd() - 0.5);
+    if (colliders.blocked(x, z)) continue;
+    track.nearest(x, z, -1, n);
+    if (n.d < ROAD_HALF + 1.6) continue;
+    const y = track.heightFrom(n, x, z);
+    if (y < WATER_Y + 0.6) continue;
+    // which flower grows here changes slowly from place to place; elsewhere it is tall grass
+    const drift = Math.sin(x * 0.045 + 1.1) * Math.cos(z * 0.038 + 0.4), kind = Math.floor(((Math.sin(x * 0.011) + Math.cos(z * 0.013)) * 0.25 + 0.5) * 3.99);
+    const flower = drift > 0.35 && rnd() < 0.8;
+    const k = flower ? 0.45 + rnd() * 0.4 : 0.5 + rnd() * 0.5;
+    p.set(x, y - 0.04, z);
+    q.setFromAxisAngle(up, rnd() * Math.PI);
+    s.set(k, k * (0.8 + rnd() * 0.5), k);
+    c.setHSL(0.17 + rnd() * 0.08, 0.3 + rnd() * 0.15, flower ? 0.85 + rnd() * 0.15 : 0.55 + rnd() * 0.25, THREE.SRGBColorSpace);
+    extra[flower ? 1 + Math.min(3, Math.max(0, kind)) : 0].add(x, z, m.compose(p, q, s), c);
+  }
+  for (const [k, ch] of extra.entries()) {
+    const part = ch.build([[k === 0 ? tall : geo, k === 0 ? tallMat : flowerMats[k - 1], true]], { receiveShadow: true });
+    while (part.children.length) group.add(part.children[0]);
+  }
   return group;
 }
 
