@@ -94,6 +94,7 @@ PeerJS 1.5.5 (https://peerjs.com), copyright (c) 2015 Michelle Bu and Eric Zhang
 | Route | What | Source | Licence |
 |---|---|---|---|
 | Kovalam Coast | Road layout, coastline, building outlines, place and beach names (Kovalam, Vizhinjam, Thiruvananthapuram, Kerala) | © OpenStreetMap contributors — https://www.openstreetmap.org/copyright | Open Database License (ODbL) 1.0 |
-| Kovalam Coast | Ground heights | Terrain Tiles on AWS (Mapzen/Linux Foundation) — https://registry.opendata.aws/terrain-tiles/ — built from SRTM, ETOPO1 and other public sources | Free to use with attribution |
+| Thiruvananthapuram | Street layout, building outlines, landmark and district names (Palayam, Napier Museum, Kerala Legislative Assembly, Vellayambalam and others) | © OpenStreetMap contributors — https://www.openstreetmap.org/copyright | Open Database License (ODbL) 1.0 |
+| Kovalam Coast, Thiruvananthapuram | Ground heights | Terrain Tiles on AWS (Mapzen/Linux Foundation) — https://registry.opendata.aws/terrain-tiles/ — built from SRTM, ETOPO1 and other public sources | Free to use with attribution |
 
 Changes: the road line was smoothed only where a bend was too tight for a 9 m road, and its heights eased to gentle slopes; the sea floor was set from the coastline; buildings are drawn from their map outlines with Kerala-style colours and roofs. Houses where the map shows none, the palms and all other scenery are made up by the game.

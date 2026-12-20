@@ -192,8 +192,11 @@ export function buildKerala(track, info, colliders) {
   // ---- place-name signs, green as on Indian roads, where the places really are
   const [la0, lo0] = REAL.centre, KX = 111320 * Math.cos(la0 * Math.PI / 180), KZ = 110574;
   const at = (la, lo) => [(lo - lo0) * KX, -(la - la0) * KZ];
+  const used = [], gap = Math.round(240 / track.spacing);       // signs at least 240 m apart along the road
   for (const [la, lo, name, sub] of REAL.places || []) {
     const [x0, z0] = at(la, lo); track.nearestExact(x0, z0, n); if (n.d > 420) continue;
+    if (used.some((u) => Math.min(Math.abs(u - n.i), N - Math.abs(u - n.i)) < gap)) continue;
+    used.push(n.i);
     const i = n.i, fx = info.fx[i], fz = info.fz[i], off = ROAD_HALF + 2.2, x = px[i] - fz * off, z = pz[i] + fx * off;
     const y = track.groundHeight(x, z), mat = new THREE.MeshStandardMaterial({ map: board(name, 3.6, 1.6, '#1d6b3a', '#ffffff', sub), roughness: 0.5 });
     const sign = new THREE.Group();

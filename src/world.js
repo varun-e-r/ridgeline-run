@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, THEME, smoothstep } from './track.js';
+import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, THEME, URBAN, smoothstep } from './track.js';
 import { buildCity } from './city.js';
 import { buildKerala, palmParts } from './kerala.js';
 const LIFT = THEME === 'snow' ? 60 : 0;          // how much higher the snowy pass is than the other routes
@@ -130,6 +130,7 @@ function buildTerrain(track, assets) {
     if (THEME === 'city') col.setRGB(0.95, 0.95, 0.97).multiplyScalar(0.85 + 0.15 * Math.sin(x * 0.05) * Math.sin(z * 0.043));
     col.lerp(sand, 1 - smoothstep(WATER_Y + 0.3, WATER_Y + (COAST || THEME === 'kerala' ? 3.6 : 2.2), h));
     col.lerp(THEME === 'kerala' ? C2.setRGB(1.25, 0.7, 0.5) : verge, 0.6 * (1 - smoothstep(ROAD_HALF + 1, ROAD_HALF + 7, n.d)));      // in Kerala the verges are red earth
+    if (URBAN) col.lerp(C2.setRGB(0.78, 0.76, 0.72), 0.9 * (1 - smoothstep(ROAD_HALF + 4.5, ROAD_HALF + 6.5, n.d)));     // city: a paved footpath along both sides
     colors[i * 3] = col.r; colors[i * 3 + 1] = col.g; colors[i * 3 + 2] = col.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -759,7 +760,7 @@ function buildTrees(track, photo, colliders) {
       x = (rnd() - 0.5) * span; z = (rnd() - 0.5) * span;
     }
     track.nearest(x, z, -1, n);
-    if (n.d < ROAD_HALF + 5 || colliders.blocked(x, z)) continue;
+    if (n.d < ROAD_HALF + (URBAN ? 7.5 : 5) || colliders.blocked(x, z)) continue;
     const h = track.heightFrom(n, x, z);
     if (h < WATER_Y + 1.2 || h - LIFT > 100) continue;
     if (THEME === 'desert' || (THEME === 'city' && rnd() < 0.9)) continue;      // hardly a tree in the desert or the city
@@ -800,7 +801,7 @@ function buildTrees(track, photo, colliders) {
     const off = (rnd() < 0.5 ? -1 : 1) * (ROAD_HALF + 4.5 + Math.pow(rnd(), 1.5) * 45);
     const x = px[i] - fz * off, z = pz[i] + fx * off;
     track.nearest(x, z, -1, n);
-    if (n.d < ROAD_HALF + 4.5 || colliders.blocked(x, z)) continue;
+    if (n.d < ROAD_HALF + (URBAN ? 7.5 : 4.5) || colliders.blocked(x, z)) continue;
     const h = track.heightFrom(n, x, z);
     if (h < WATER_Y + 0.8 || (COAST && n.lat < 0 && rnd() < 0.72) || THEME === 'city' || (THEME === 'desert' && rnd() < 0.8)) continue;
     const k = 0.6 + rnd() * 1.1;
@@ -1059,7 +1060,7 @@ export async function buildWorld(scene, track, renderer) {
   if (city) scene.add(city);
   const kerala = THEME === 'kerala' ? buildKerala(track, info, colliders) : null;       // the buildings of a real-map route
   if (kerala) scene.add(kerala);
-  const grass = THEME === 'city' || THEME === 'desert' ? new THREE.Group() : buildGrass(track, colliders, assets.photo);
+  const grass = THEME === 'city' || THEME === 'desert' || URBAN ? new THREE.Group() : buildGrass(track, colliders, assets.photo);
   { const seen = new Set(); grass.traverse((o) => { if (o.material && !seen.has(o.material)) { seen.add(o.material); leafy(o.material); } }); }   // the verge moves in the wind too
   scene.add(villages, grass);
   const trackside = buildTrackside(track, info, colliders);

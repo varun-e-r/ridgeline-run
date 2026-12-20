@@ -23,9 +23,11 @@ export const ROUTES = [
   { name: 'Neon Quarter', blurb: 'City streets, best at night', theme: 'city', K: 80, r0: 470, r3: 55, r7: 44, r11: 30, p3: 0.7, p7: 2.8, p11: 1.9, y0: 20, y1: 2.5, y3: 1.2, y7: 0.6 },
   // real roads, from the map: Kovalam beach, Vizhinjam and the highway bypass, Thiruvananthapuram, Kerala
   { name: 'Kovalam Coast', blurb: 'Real roads by the beach in Kerala', theme: 'kerala', real: 'kovalam', r0: 1300, r3: 0, r7: 0, r11: 0 },
+  { name: 'Thiruvananthapuram', blurb: 'Real city streets past the Napier Museum', theme: 'kerala', real: 'city', urban: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
 ];
 let SHAPE = ROUTES[0];
 export let COAST = false;       // is this the island route?
+export let URBAN = false;       // a real city route: paved sides, no grass tufts
 export let THEME = 'green';     // green, coast, desert, snow or city
 export let WORLD_RADIUS = 1020; // furthest the road gets from the centre (set when the route is built)
 export let REAL = null;         // a route from the real map: its points, ground heights and buildings
@@ -94,7 +96,7 @@ export function buildTrack(route = 0, real = null) {
   SHAPE = ROUTES[route] || ROUTES[0];
   if (SHAPE.real && !real) SHAPE = ROUTES[0];       // the file could not be loaded: the first route instead
   REAL = SHAPE.real ? real : null;
-  COAST = !!SHAPE.coast; THEME = SHAPE.theme ?? (COAST ? 'coast' : 'green');
+  URBAN = !!SHAPE.urban; COAST = !!SHAPE.coast; THEME = SHAPE.theme ?? (COAST ? 'coast' : 'green');
   WORLD_RADIUS = REAL ? REAL.radius + 40 : SHAPE.r0 + SHAPE.r3 + SHAPE.r7 + SHAPE.r11;
   const pts = [];
   const S = SHAPE;
