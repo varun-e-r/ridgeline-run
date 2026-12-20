@@ -66,6 +66,28 @@ export function createSky(scene, sunDir) {
     ranges.push({ mat, depth });
   }
 
+  // ----- cloud cover: a low grey lid over the whole sky for rain, snow and fog
+  const lidU = { uCol: { value: new THREE.Color() }, uCover: { value: 0 }, uTime: { value: 0 }, uFlash: { value: 0 } };
+  const lid = new THREE.Mesh(new THREE.SphereGeometry(2850, 32, 16), new THREE.ShaderMaterial({
+    uniforms: lidU, transparent: true, depthWrite: false, side: THREE.BackSide, fog: false,
+    vertexShader: 'varying vec3 vD; void main() { vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform vec3 uCol; uniform float uCover, uTime, uFlash; varying vec3 vD;
+      float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5); }
+      float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+      void main() {
+        vec2 p = vD.xz / (max(vD.y, 0.0) + 0.16) * 1.1 + uTime * vec2(0.012, 0.005);
+        float c = n(p) * 0.5 + n(p * 2.1 + 7.0) * 0.28 + n(p * 4.3 + 3.0) * 0.15 + n(p * 9.0) * 0.07;
+        float up = smoothstep(0.02, 0.35, vD.y);
+        vec3 col = uCol * mix(1.0, 0.62 + 0.62 * c, up) * mix(1.0, 0.86, up);
+        col += uFlash * vec3(0.42, 0.46, 0.62) * (0.35 + c * 0.9);
+        gl_FragColor = vec4(col, uCover);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  }));
+  lid.frustumCulled = false; lid.renderOrder = -2; lid.visible = false;
+  group.add(lid);
+
   // ----- birds: a loose flock circling high up, each one two flapping triangles
   const BIRDS = 14;
   const birdPos = new Float32Array(BIRDS * 18);
@@ -88,11 +110,13 @@ export function createSky(scene, sunDir) {
       const light = Math.max(fogColor.r, fogColor.g, fogColor.b);
       for (const r of ranges) r.mat.color.copy(fogColor).lerp(tmp.copy(rock).multiplyScalar(light * 1.1), r.depth);
       wantBirds = night < 0.5 && clear > 0.5;
+      lidU.uCover.value = 1 - clear; lid.visible = clear < 0.98; lidU.uCol.value.copy(fogColor);
     },
+    setFlash(k) { lidU.uFlash.value = k; },
     setDetail(q) { birds.userData.off = q === 0; },
     // t = seconds, p = where the car is
     update(t, p) {
-      group.position.set(p.x, 0, p.z);
+      group.position.set(p.x, 0, p.z); lidU.uTime.value = t;
       birds.visible = wantBirds && !birds.userData.off;
       if (!birds.visible) return;
       if (!seeded) { centre.copy(p); seeded = true; }

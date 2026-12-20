@@ -278,6 +278,14 @@ export function createAudio() {
     shot,
     get debug() { return { ctx, bank, loops, layers, master }; },
     // a short tone: the start countdown and the finish
+    // water thrown up by the wheels
+    splash(vol = 0.5) {
+      if (!ctx || !on || vol < 0.03) return;
+      const t = ctx.currentTime, src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+      src.buffer = noiseBuf; f.type = 'bandpass'; f.Q.value = 0.6; f.frequency.setValueAtTime(700, t); f.frequency.exponentialRampToValueAtTime(3200, t + 0.12); f.frequency.exponentialRampToValueAtTime(1200, t + 0.5);
+      g.gain.setValueAtTime(0.001, t); g.gain.exponentialRampToValueAtTime(0.5 * vol, t + 0.05); g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+      src.connect(f).connect(g).connect(ctx.destination); src.start(t, Math.random()); src.stop(t + 0.55);
+    },
     // a car horn: two notes a third apart
     horn(vol = 0.6, seconds = 0.6) {
       if (!ctx || !on || vol < 0.03) return;

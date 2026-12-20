@@ -9,6 +9,7 @@ import { buildPlaces } from './places.js';
 import { loadPhotos } from './photo.js';
 import { buildVillages } from './village.js';
 import { createSky } from './sky.js';
+import { racingLine } from './line.js';
 import { buildRoadside } from './roadside.js';
 import { makeRng, createChunker, createColliders, roadInfo, buildRails, buildSigns, buildGantry, buildRocks, buildGrass, buildTrackside, buildWalls } from './scenery.js';
 
@@ -309,8 +310,8 @@ function puddleTexture(maxAniso) {
   const g = c.getContext('2d');
   g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
   const rnd = makeRng(77);
-  for (let i = 0; i < 70; i++) {
-    const edge = rnd() < 0.6;
+  for (let i = 0; i < 46; i++) {
+    const edge = rnd() < 0.62;
     const x = edge ? (rnd() < 0.5 ? 8 + rnd() * 34 : W - 8 - rnd() * 34) : W / 2 + [-3.05, -1.45, 1.45, 3.05][Math.floor(rnd() * 4)] * (W / 9) + (rnd() - 0.5) * 12;
     const y = 80 + rnd() * (H - 160);
     // a puddle is a few overlapping soft blobs, longer along the road than across it
@@ -327,7 +328,49 @@ function puddleTexture(maxAniso) {
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(1, 0.125);
   tex.anisotropy = maxAniso;
+  // a small copy to look up where the water is (see puddleAt)
+  const small = document.createElement('canvas'); small.width = 64; small.height = 512;
+  const sg = small.getContext('2d'); sg.drawImage(c, 0, 0, 64, 512);
+  const d = sg.getImageData(0, 0, 64, 512).data;
+  tex.userData.mask = new Uint8Array(64 * 512).map((_, i) => d[i * 4]);
   return tex;
+}
+
+// Snow lying on the road: pushed away to slush where the wheels go, thick between and at the edges.
+function roadSnowTexture(maxAniso) {
+  const W = 256, H = 1024, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d'), rnd = makeRng(91), m = W / 9;
+  g.fillStyle = '#ececec'; g.fillRect(0, 0, W, H);
+  for (const lat of [-3.0, -1.5, 1.5, 3.0]) for (let y = -20; y < H + 20; y += 5) {
+    const x = W / 2 + (lat + 0.12 * Math.sin((y / H) * Math.PI * 4 + lat)) * m, w = (0.36 + rnd() * 0.12) * m;
+    const gr = g.createLinearGradient(x - w, 0, x + w, 0);
+    gr.addColorStop(0, 'rgba(26,26,26,0)'); gr.addColorStop(0.3, 'rgba(26,26,26,0.55)'); gr.addColorStop(0.7, 'rgba(26,26,26,0.55)'); gr.addColorStop(1, 'rgba(26,26,26,0)');
+    g.fillStyle = gr; g.fillRect(x - w, y, w * 2, 10);
+  }
+  for (let i = 0; i < 2600; i++) { const v = rnd() < 0.5 ? 20 : 235; g.fillStyle = `rgba(${v},${v},${v},${rnd() * 0.22})`; g.beginPath(); g.ellipse(rnd() * W, rnd() * H, 1 + rnd() * 5, 3 + rnd() * 16, 0, 0, 7); g.fill(); }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(1, 0.25); tex.anisotropy = maxAniso;
+  return tex;
+}
+
+// Snow settles on whatever faces the sky: the same few lines are added to every material in the scenery.
+const snow = { value: 0 }, wetRoadU = { value: 0 }, dryLineU = { value: 0 };
+function snowy(mat) {
+  const before = mat.onBeforeCompile, key = mat.customProgramCacheKey.call(mat), most = mat.alphaTest > 0 ? '0.82' : '1.0';
+  mat.onBeforeCompile = function (shader, r) {
+    before.call(this, shader, r);
+    shader.uniforms.uSnow = snow;
+    shader.fragmentShader = 'uniform float uSnow;\n' + shader.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      if (uSnow > 0.0) {
+        float snowK = uSnow * ${most} * smoothstep(0.28, 0.72, dot(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.80, 0.85, 0.92), snowK);
+        roughnessFactor = mix(roughnessFactor, 0.85, snowK);
+        metalnessFactor *= 1.0 - snowK;
+      }`);
+  };
+  mat.customProgramCacheKey = () => 'snow' + most + key;
+  mat.needsUpdate = true;
 }
 
 // Loose stones for the strip between the tarmac and the grass, fading out raggedly into the grass.
@@ -393,10 +436,10 @@ function buildShoulders(track, photo) {
   return mesh;
 }
 
-function buildRoad(track, assets, maxAniso) {
+function buildRoad(track, assets, maxAniso, line) {
   const { N, px, py, pz } = track;
   const verts = new Float32Array((N + 1) * 2 * 3);
-  const uvs = new Float32Array((N + 1) * 2 * 2);
+  const uvs = new Float32Array((N + 1) * 2 * 2), lineAt = new Float32Array((N + 1) * 2), along = new Float32Array(N);
   const idx = [];
   let dist = 0;
   for (let k = 0; k <= N; k++) {
@@ -410,7 +453,9 @@ function buildRoad(track, assets, maxAniso) {
     verts.set([px[i] + rx * ROAD_HALF, y, pz[i] + rz * ROAD_HALF], k * 6 + 3);
     if (k > 0) dist += Math.hypot(px[i] - px[a], pz[i] - pz[a]);
     uvs.set([0, dist / 12, 1, dist / 12], k * 4);
+    lineAt.fill(line[i], k * 2, k * 2 + 2);
     if (k < N) {
+      along[k] = dist;
       const l0 = k * 2, r0 = l0 + 1, l1 = l0 + 2, r1 = l0 + 3;
       idx.push(l0, r0, l1, r0, r1, l1);
     }
@@ -420,6 +465,7 @@ function buildRoad(track, assets, maxAniso) {
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(idx);
   geo.computeVertexNormals();
+  geo.setAttribute('aLine', new THREE.BufferAttribute(lineAt, 1));
   // Layer 1: photo-scanned asphalt, repeated every 3 m.
   const a = assets.asphalt;
   for (const t of [a.map, a.normalMap, a.arm]) t.repeat.set(3, 4);
@@ -429,6 +475,18 @@ function buildRoad(track, assets, maxAniso) {
     color: '#e0e0e0', side: THREE.DoubleSide,
   }));
   asphalt.receiveShadow = true;
+  // A wet road is darker and shiny. It dries first in the two strips the cars drive on.
+  asphalt.material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWet = wetRoadU; shader.uniforms.uDryLine = dryLineU;
+    shader.vertexShader = 'attribute float aLine;\nvarying float vLine;\nvarying float vAcross;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vLine = aLine; vAcross = (uv.x - 0.5) * 9.0;');
+    shader.fragmentShader = 'uniform float uWet;\nuniform float uDryLine;\nvarying float vLine;\nvarying float vAcross;\n' + shader.fragmentShader
+      .replace('#include <map_fragment>', `#include <map_fragment>
+      float ltrack = abs(abs(vAcross - vLine) - 0.75);
+      float rough = dot(diffuseColor.rgb, vec3(0.333));
+      float wetK = uWet * (1.0 - uDryLine * (1.0 - smoothstep(0.35, 1.15, ltrack + (rough - 0.25) * 0.8)));
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(0.36, 0.375, 0.395), wetK);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n      roughnessFactor *= 1.0 - 0.58 * wetK;');
+  };
   // Layer 2: the painted lines, drawn just on top.
   const lines = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
     map: markingsTexture(maxAniso), transparent: true, depthWrite: false, roughness: 0.6,
@@ -450,8 +508,13 @@ function buildRoad(track, assets, maxAniso) {
   puddles.visible = false;
   puddles.receiveShadow = true;
   const g = new THREE.Group();
-  g.add(asphalt, wear, lines, puddles);
-  g.userData.puddles = puddles;
+  const cover = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    name: 'roadsnow', color: '#cfd8e2', alphaMap: roadSnowTexture(maxAniso), transparent: true, opacity: 0, depthWrite: false, roughness: 0.8,
+    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, side: THREE.DoubleSide,
+  }));
+  cover.visible = false; cover.receiveShadow = true;
+  g.add(asphalt, wear, lines, puddles, cover);
+  g.userData.puddles = puddles; g.userData.cover = cover; g.userData.along = along; g.userData.mask = puddles.material.alphaMap.userData.mask;
   return g;
 }
 
@@ -890,17 +953,16 @@ export async function buildWorld(scene, track, renderer) {
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   scene.add(buildTerrain(track, assets));
-  const roadGroup = buildRoad(track, assets, maxAniso);
+  const info = roadInfo(track);
+  const line = racingLine(info, track.N, track.spacing);
+  const roadGroup = buildRoad(track, assets, maxAniso, line);
   const puddles = roadGroup.userData.puddles;
   scene.add(roadGroup);
   scene.add(buildShoulders(track, assets.photo));
   scene.add(buildStartLine(track));
   // Order matters: the village marks out no-build zones that trees, rocks and grass respect.
-  let road = null;
-  scene.traverse((o) => { if (o.material?.name === 'asphalt') road = o.material; });
   const colliders = createColliders();
   const knock = [];                 // things beside the road that can be knocked over (see wreck.js)
-  const info = roadInfo(track);
   const villages = buildVillages(track, info, colliders, assets.photo);
   const places = buildPlaces(track, info, colliders, villages.userData.centres, assets.photo);   // before the plants, so nothing grows through a building
   scene.add(places);
@@ -938,7 +1000,26 @@ export async function buildWorld(scene, track, renderer) {
   water.position.y = WATER_Y;
   scene.add(water);
 
+  // snow can lie on all of the scenery except the road layers (they have their own) and water
+  {
+    const seen = new Set(), skip = new Set(['asphalt', 'puddles', 'roadsnow']);
+    scene.traverse((o) => { for (const m of [].concat(o.material || [])) if (m.isMeshStandardMaterial && !seen.has(m)) { seen.add(m); if (!skip.has(m.name) && m !== water.material && !(m.transparent && m.opacity < 0.5)) snowy(m); } });
+  }
+  // lightning lights everything for a moment
+  const bolt = new THREE.HemisphereLight('#dfe8ff', '#9aa8c0', 0);
+  scene.add(bolt);
+  let baseSky = 1;
+  const { along, mask, cover } = roadGroup.userData;
+
   return {
+    line,
+    // how much water is standing on this spot of road, 0..1
+    puddleAt(i, lat) {
+      if (!puddles.visible || Math.abs(lat) > ROAD_HALF) return 0;
+      const x = Math.min(63, Math.floor(((lat + ROAD_HALF) / (ROAD_HALF * 2)) * 64)), f = along[i] / 96, y = Math.min(511, Math.floor((1 - (f - Math.floor(f))) * 512));
+      return (mask[y * 64 + x] / 255) * puddles.material.opacity;
+    },
+    setFlash(k) { bolt.intensity = k * (0.5 + 2.6 * baseSky); sky.setFlash(k * (0.3 + 0.7 * baseSky)); },
     envMap: assets.envMap,
     sunDir: assets.sunDir,
     colliders, knock, rails, info, grass, sun, trackside, roadside, villages: villages.userData.centres,
@@ -946,28 +1027,31 @@ export async function buildWorld(scene, track, renderer) {
     // time: 0 day, 1 evening, 2 night. weather: 0 clear, 1 rain, 2 fog.
     // t: 0 day .. 1 evening .. 2 night, any value between. weather: 0 clear, 2 fog.
     // rain: 0..1 how hard it is raining. wetRoad: 0..1 how wet the tarmac is.
-    setLook(t, weather, rain = weather === 1 ? 1 : 0, wetRoad = rain) {
+    // snowing: 0 or 1. dryLine: 0..1 how far the racing line has dried.
+    setLook(t, weather, rain = weather === 1 ? 1 : 0, wetRoad = rain, snowing = 0, dryLine = 0) {
       const fog = weather === 2;
       const i = Math.min(1, Math.floor(t)), f = Math.min(1, Math.max(0, t - i));
       const mix = (arr) => arr[i] + (arr[i + 1] - arr[i]) * f;
-      const dim = fog ? 0.7 : 1 - 0.55 * rain;                           // cloud cover
+      const dim = fog ? 0.7 : 1 - 0.55 * rain - 0.12 * snowing;                           // cloud cover
       const night = Math.min(1, t);
-      scene.backgroundIntensity = mix([1, 0.06, 0.025]) * dim;
+      baseSky = mix([1, 0.06, 0.025]) * dim; scene.backgroundIntensity = baseSky;
       scene.environmentIntensity = mix([0.8, 0.11, 0.06]) * (fog ? 0.85 : 1 - 0.15 * rain);
-      sun.intensity = mix([3.6, 0.3, 0.13]) * (fog ? 0.4 : 1 - 0.75 * rain);
-      sun.color.set(fog || rain > 0.5 ? '#e4e8ee' : '#fff0dc').lerp(new THREE.Color('#9db6ee'), night);
+      sun.intensity = mix([3.6, 0.3, 0.13]) * (fog ? 0.4 : 1 - 0.75 * rain - 0.62 * snowing);
+      sun.color.set(fog || rain > 0.5 || snowing ? '#e4e8ee' : '#fff0dc').lerp(new THREE.Color('#9db6ee'), night);
       scene.fog.color.copy(assets.horizon).multiplyScalar(mix([1, 0.06, 0.025]) * dim);
-      scene.fog.near = fog ? 12 : 200 - 140 * rain;
-      scene.fog.far = fog ? 190 : 1500 - 850 * rain;
+      if (snowing) scene.fog.color.lerp(new THREE.Color('#d5dce6').multiplyScalar(mix([0.8, 0.06, 0.025])), 0.7);
+      scene.fog.near = fog ? 12 : 200 - 140 * rain - 165 * snowing;
+      scene.fog.far = fog ? 190 : 1500 - 850 * rain - 950 * snowing;
       for (const m of villages.userData.wallMats) m.emissiveIntensity = 2.2 * Math.min(1, Math.max(0, (t - 0.35) * 3));
       places.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
       roadside.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
-      const clear = fog ? 0 : 1 - Math.min(1, rain * 1.4);
+      const clear = fog || snowing ? 0 : 1 - Math.min(1, rain * 1.4);
+      snow.value = snowing;
+      cover.visible = snowing > 0; cover.material.opacity = 0.92 * snowing;
       sky.setLook(night * 0.6 + Math.max(0, t - 1) * 0.4, scene.fog.color, Math.max(0, clear));
       smoke.userData.light = mix([1, 0.12, 0.05]);
       cloudShade.value = 0.34 * Math.max(0, clear) * (1 - night);
-      // a wet road is darker and shiny
-      if (road) { road.roughness = 1 - 0.58 * wetRoad; road.color.set('#e0e0e0').lerp(new THREE.Color('#8c8f94'), wetRoad); }
+      wetRoadU.value = wetRoad; dryLineU.value = dryLine;
       // puddles fill once the road is properly wet, and are the last thing to dry
       puddles.visible = wetRoad > 0.12;
       puddles.material.opacity = Math.min(1, Math.max(0, (wetRoad - 0.12) * 1.6));

@@ -14,7 +14,7 @@ import { createRace } from './race.js';
 import { createTraffic } from './traffic.js';
 import { createPolice } from './police.js';
 import { createHeli } from './heli.js';
-import { createRain } from './weather.js';
+import { createRain, createSnow, createStorm } from './weather.js';
 import { ROUTES } from './track.js';
 import { createEffects } from './effects.js';
 import { createAudio } from './audio.js';
@@ -65,6 +65,8 @@ const race = createRace(scene, track, world.info, world.envMap);
 const traffic = createTraffic(scene, track, world.info, world.envMap);
 const police = createPolice(scene, track, world.info, world.envMap);
 const rainFx = createRain(scene);
+const snowFx = createSnow(scene);
+const storm = createStorm(scene, (k) => world.setFlash(k), (d) => audio.shot(Math.random() < 0.5 ? 'thunder1' : 'thunder2', Math.min(0.9, 620 / (d + 250)), 0.9 + Math.random() * 0.15));
 const wreck = createWreck(scene, track, world, (name, vol, rate) => audio.shot(name, vol, rate));
 // what happens when something on your own car gives way
 car.onBreak = (what, a, half, away) => {
@@ -694,13 +696,14 @@ let showAngle = 0;
 
 // ---------- settings: time of day, weather and graphics quality ----------
 let time = savedInt('ridgeline-run.time', 0, 3, 0);        // 0 day, 1 evening, 2 night
-let weather = savedInt('ridgeline-run.weather', 0, 3, 0);  // 0 clear, 1 rain, 2 fog
+let weather = savedInt('ridgeline-run.weather', 0, 4, 0);  // 0 clear, 1 rain, 2 fog
 let look = { time: 0, weather: 0 };  // what is on screen now (a championship round can differ from your settings)
+// weather 4: snow
 // t: 0 day .. 2 night (3 = starts by day and gets dark as you drive). w: 0 clear, 1 rain, 2 fog,
 // 3 = changeable. rain and wetRoad (0..1) are only passed while the weather is changing.
 const lerp = (a, b, f) => a + (b - a) * f;
 // Car setup, chosen in the menu. Tyres: 0 road, 1 sport (best in the dry, poor in the wet), 2 wet-weather.
-const TYRE_DRY = [1, 1.06, 0.94], TYRE_WET = [1, 1.45, 0.4];
+const TYRE_DRY = [1, 1.06, 0.94], TYRE_WET = [1, 1.45, 0.4], TYRE_SNOW = [1, 1.3, 0.5];
 const SETUP_KEY = 'ridgeline-run.setup';
 const setup = { tyres: 0, gearing: 1, springs: 1, balance: 1 };
 { // only whole numbers 0-2 are taken from what was saved
@@ -711,31 +714,35 @@ function setSetup(part) {
   Object.assign(setup, part);
   localStorage.setItem(SETUP_KEY, JSON.stringify(setup));
   car.setSetup(setup);
-  applyLook(look.t ?? time, look.weather === 2 ? 2 : 0, look.rain ?? 0, look.wetRoad ?? 0);
+  applyLook(look.t ?? time, look.snow ? 4 : look.weather === 2 ? 2 : 0, look.rain ?? 0, look.wetRoad ?? 0, look.dryLine ?? 0);
   syncMenu();
 }
-function applyLook(t, w, rain = w === 1 ? 1 : 0, wetRoad = rain) {
+function applyLook(t, w, rain = w === 1 ? 1 : 0, wetRoad = rain, dryLine = 0) {
   if (t === 3) t = 0;
   if (w === 3) w = 0;
   const night = Math.min(1, t), late = Math.max(0, t - 1);
-  look = { time: Math.round(t), weather: rain > 0.35 ? 1 : w === 2 ? 2 : 0, t, rain, wetRoad };
-  world.setLook(t, w, rain, wetRoad);
+  const snow = w === 4 ? 1 : 0;
+  look = { time: Math.round(t), weather: rain > 0.35 ? 1 : w === 2 ? 2 : 0, t, rain, wetRoad, snow, dryLine };
+  world.setLook(t, w, rain, wetRoad, snow, dryLine);
   renderer.toneMappingExposure = lerp(lerp(0.85, 1.3, night), 1.5, late);
-  const dark = t > 0.45 || rain > 0.3 || w === 2;
+  const dark = t > 0.45 || rain > 0.3 || w === 2 || snow > 0;
   if (dark !== lookDark) { lookDark = dark; car.headlights = dark; }
   car.beamPower = lerp(500, 1700, night);
-  car.envLevel = lerp(lerp(1, 0.1, night), 0.05, late) * (rain > 0.3 || w === 2 ? 0.7 : 1);
+  car.envLevel = lerp(lerp(1, 0.1, night), 0.05, late) * (rain > 0.3 || w === 2 || snow ? 0.7 : 1);
   car.tyres.kind = setup.tyres; car.wetRoad = wetRoad;
-  car.mods.grip = TYRE_DRY[setup.tyres] * (1 - 0.22 * wetRoad * TYRE_WET[setup.tyres]); // a wet road has less grip
-  race.setGrip(1 - 0.2 * wetRoad);
+  car.mods.wetLoss = 0.22 * wetRoad * TYRE_WET[setup.tyres];
+  car.mods.grip = TYRE_DRY[setup.tyres] * (1 - car.mods.wetLoss) * (1 - 0.3 * snow * TYRE_SNOW[setup.tyres]); // a wet or snowy road has less grip
+  car.waterAt = wetRoad > 0.12 ? world.puddleAt : null; car.lineDry = dryLine; car.lineLat = world.line;
+  const others = (1 - 0.2 * wetRoad * (1 - dryLine * 0.8)) * (1 - 0.28 * snow);
+  race.setGrip(others); police.setGrip(others);
   race.setLights(dark, car.envLevel);
   traffic.setLights(dark, car.envLevel); police.setLights(dark, car.envLevel);
-  rainFx.set(rain > 0.3);
+  rainFx.set(rain, lerp(1, 0.35, night)); snowFx.set(snow > 0, lerp(0.95, 0.3, night));
 }
 let lookDark = null;
 // Weather and daylight that change while you drive.
-const sky = { clock: 0, rain: 0, wet: 0, raining: false, next: 0, sent: 0 };
-function resetSky() { sky.clock = 0; sky.rain = 0; sky.wet = 0; sky.raining = false; sky.next = 30 + Math.random() * 45; sky.sent = -1; }
+const sky = { clock: 0, rain: 0, wet: 0, line: 0, raining: false, next: 0, sent: 0 };
+function resetSky() { sky.clock = 0; sky.rain = 0; sky.wet = 0; sky.line = 0; storm.reset(); sky.raining = false; sky.next = 30 + Math.random() * 45; sky.sent = -1; }
 function updateSky(dt) {
   const R = mode === 1 ? null : { time, weather };       // championship rounds have fixed conditions
   if (!R || (R.time !== 3 && R.weather !== 3)) return;
@@ -745,12 +752,13 @@ function updateSky(dt) {
     if (sky.clock > sky.next) { sky.raining = !sky.raining; sky.next = sky.clock + (sky.raining ? 50 + Math.random() * 60 : 45 + Math.random() * 60); note(sky.raining ? 'Rain is coming' : 'The rain is easing'); }
     sky.rain = Math.max(0, Math.min(1, sky.rain + (sky.raining ? dt / 16 : -dt / 12)));
     sky.wet = Math.max(0, Math.min(1, sky.wet + (sky.rain > 0.3 ? (dt / 14) * sky.rain : -dt / 55))); // the road dries slowly
+    sky.line = Math.max(0, Math.min(1, sky.line + (sky.rain < 0.2 && sky.wet > 0 ? dt / 24 : -dt / 5)));       // the racing line dries first
     rainNow = sky.rain; wet = sky.wet;
   }
   const t = R.time === 3 ? Math.min(2, sky.clock / 110) : R.time;          // dark after about three and a half minutes
   if (sky.clock - sky.sent < 0.2) return;                                    // five updates a second is plenty
   sky.sent = sky.clock;
-  applyLook(t, R.weather === 2 ? 2 : 0, rainNow, wet);
+  applyLook(t, R.weather === 2 || R.weather === 4 ? R.weather : 0, rainNow, wet, R.weather === 3 ? sky.line : 0);
 }
 // A championship round sets its own time and weather while it is being driven.
 const roundFixed = () => mode === 1 && started && !dirty && race.state !== 'off';
@@ -1256,6 +1264,7 @@ function tick(dt, inp) {
 }
 // smoke, dust and skid marks from the rear wheels
 let wasShifting = false, lastThr = 0;
+const wasPool = [false, false];
 function updateEffects(dt, inp) {
   wreck.update(dt); crew.update(Math.min(dt, 0.05), car);
   const drag = dt > 0 ? car.shakeParts() : null;
@@ -1281,6 +1290,16 @@ function updateEffects(dt, inp) {
     if (live && s.offRoad && speed > 3 && Math.random() < dt * Math.min(45, speed * 3)) {
       effects.emit(x, y + 0.1, z, s.vx * 0.25 + (Math.random() - 0.5) * 1.5, 0.8 + Math.random(), s.vz * 0.25 + (Math.random() - 0.5) * 1.5, 0.6, 1.4, 1, 0.38);
     }
+    // water thrown out sideways by a puddle
+    const pool = w ? s.waterR : s.waterL;
+    if (live && pool > 0.25 && speed > 5) {
+      const k = Math.min(1, speed / 28) * pool;
+      for (let q = 0; q < 3; q++) if (Math.random() < dt * 60 * k) effects.emit(x + fx * 2.3 + rx * side * 0.3, y + 0.15, z + fz * 2.3 + rz * side * 0.3, s.vx * 0.55 + rx * side * (2 + Math.random() * 4) * (0.5 + k), 1.4 + Math.random() * 2.6 * (0.5 + k), s.vz * 0.55 + rz * side * (2 + Math.random() * 4) * (0.5 + k), 0.45 + Math.random() * 0.5, 0.75, 0, 0.42);
+      if (!wasPool[w] && k > 0.12) { audio.splash(k); shake = Math.min(1.5, shake + k * 0.12); }
+    }
+    wasPool[w] = pool > 0.25;
+    // loose snow off the tyres
+    if (live && look.snow && speed > 5 && Math.random() < dt * Math.min(50, speed * 2.2)) effects.emit(x, y + 0.1, z, s.vx * 0.4 + (Math.random() - 0.5) * 1.5, 0.7 + Math.random(), s.vz * 0.4 + (Math.random() - 0.5) * 1.5, 0.6, 1, 0, 0.35);
     // spray from a wet road
     if (live && look.weather === 1 && !s.offRoad && speed > 12 && Math.random() < dt * 30) {
       effects.emit(x, y + 0.1, z, s.vx * 0.5 + (Math.random() - 0.5), 0.9 + Math.random(), s.vz * 0.5 + (Math.random() - 0.5), 0.7, 0.9, 0, 0.16);
@@ -1411,7 +1430,8 @@ function frame(now) {
   ghostDelta = ghost.update();
   updateEffects(menuOpen || replay.playing ? 0 : dt, inp);
   if (!replay.playing) updateCamera(dt);
-  rainFx.update(dt, camera, car.state.vx, car.state.vz);
+  rainFx.update(dt, camera, car.state.vx, car.state.vz); snowFx.update(dt, camera, renderer.domElement.height);
+  if (!menuOpen && !resultsOpen && !photo.on && !replay.playing) storm.update(dt, look.rain, camera);
   crowd?.userData.update(Math.min(dt, 0.05), car.mesh.position);
   world.follow(car.mesh.position);
   updateHud();
@@ -1439,7 +1459,7 @@ requestAnimationFrame(frame);
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
-  police, heli, wreck, crew, PIT, pads, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  police, heli, wreck, crew, PIT, pads, storm, applyLook, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
     for (let k = 0; k < n; k++) tick(STEP, i);

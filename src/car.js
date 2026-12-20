@@ -249,7 +249,14 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     // Pedals: a foot moves fast, but not instantly.
     s.thr += clamp(inp.throttle - s.thr, -8 * dt, 6 * dt);
     s.brk += clamp(inp.brake - s.brk, -10 * dt, 8 * dt);
-    const hurt = api.damage, grip = H.grip * api.mods.grip * tyreGrip();
+    // Standing water: at speed the tyres ride up on it, so the car loses grip and is pulled to the wet side.
+    const wl = api.waterAt ? api.waterAt(n.i, n.lat - TRACK_W / 2) : 0, wr = api.waterAt ? api.waterAt(n.i, n.lat + TRACK_W / 2) : 0;
+    s.waterL = wl; s.waterR = wr;
+    const float = wl + wr > 0.1 ? clamp((Math.abs(vf) - 15) / 24, 0, 1) * (api.tyres.kind === 2 ? 0.4 : 1) : 0;
+    if (float) s.yaw -= (wr - wl) * float * 0.22 * dt * Math.sign(vf);
+    // the racing line dries before the rest of the road
+    const onLine = api.lineDry > 0 ? Math.max(0, 1 - Math.abs(n.lat - api.lineLat[n.i]) / 1.6) * api.lineDry : 0, loss = api.mods.wetLoss || 0;
+    const hurt = api.damage, grip = H.grip * api.mods.grip * tyreGrip() * (1 - 0.3 * float * (wl + wr) * 0.5) * (onLine ? (1 - loss * (1 - onLine)) / (1 - loss) : 1);
     if (api.fuel <= 0) s.thr = Math.min(s.thr, 0.22);       // running on the last drops: just enough to crawl to the pits
     const sp = Math.abs(vf);
     const reversing = vf < -0.5 || (vf <= 0.5 && s.brk > 0 && s.thr < 0.05);
@@ -305,12 +312,13 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     a += drive;
     s.spin += (spin - s.spin) * (1 - Math.exp(-14 * dt));
     if (s.brk > 0) {
-      if (vf > 0.5) a -= s.brk * H.brake;                             // braking
+      if (vf > 0.5) a -= s.brk * H.brake * Math.min(1.1, grip / H.grip) * (off ? 0.6 : 1);   // braking: only as hard as the tyres can hold
       else if (s.thr < 0.05) a -= s.brk * 5 * (1 - Math.min(1, -vf / 9)); // reversing
     }
     if (s.thr < 0.05 && vf > 1) a -= (0.4 + 1.2 * Math.min(1, rev)) * Math.min(2, GEAR_SHARE[3] / GEAR_SHARE[gear]); // engine braking
     a -= DRAG * vf * Math.abs(vf);                                    // air drag
     if (Math.abs(vf) > 0.2) a -= ROLL * Math.sign(vf);                // rolling resistance
+    if (wl + wr > 0.1) a -= vf * 0.035 * (wl + wr);                    // ploughing through water
     if (off) a -= vf * 0.9;                                           // grass slows you down
     a -= 9.81 * Math.sin(s.pitch);                                    // hills
     if (inp.handbrake || inp.hold) a -= Math.sign(vf) * Math.min(Math.abs(vf) / dt, 7);
@@ -652,7 +660,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     });
   }
 
-  const api = { lift: 0, get wheels() { return wheels; }, tyres: { temp: 45, wear: 0, flat: 0, kind: 0, rate: 1 }, fuel: 1, wetRoad: 0, freshTyres, tyreGrip, keepInRail, shakeParts, onBreak: null, get parts() { return parts; }, get windows() { return windows; }, people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+  const api = { waterAt: null, lineDry: 0, lineLat: null, lift: 0, get wheels() { return wheels; }, tyres: { temp: 45, wear: 0, flat: 0, kind: 0, rate: 1 }, fuel: 1, wetRoad: 0, freshTyres, tyreGrip, keepInRail, shakeParts, onBreak: null, get parts() { return parts; }, get windows() { return windows; }, people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;

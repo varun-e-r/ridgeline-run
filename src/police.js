@@ -26,6 +26,7 @@ export function createPolice(scene, track, info, envMap) {
   const { N, px, py, pz } = track;
   const ds = track.spacing;
   const units = [];
+  let gripK = 1;
   let on = false, state = 'off';       // off | chase | busted | escaped
   let lit = false, envLevel = 1, template = null, whiteBody = null, run = 0;
   let clock = 0, heat = 0, level = 1, blockT = 0, bust = 0, escape = 0, bounty = 0, flashT = 0, topSpeed = 60, hits = 0, nearest = 1e9;
@@ -192,7 +193,7 @@ export function createPolice(scene, track, info, envMap) {
       // how fast this stretch of road can be taken, looking a little way ahead
       // They take more risks in the bends the further behind they are, but they do have to brake
       // for a bend: the limit is the fastest speed from which each bend ahead can still be made.
-      const aLat = L.grip + Math.min(1.2, Math.max(0, gap - 40) * 0.016);
+      const aLat = (L.grip + Math.min(1.2, Math.max(0, gap - 40) * 0.016)) * gripK;
       const look = Math.min(90, Math.ceil((c.v * c.v) / (2 * BRAKE) / ds) + 6);
       let corner = 1e9;
       for (let k = 0; k <= look; k += k < 12 ? 1 : 3) {
@@ -300,6 +301,7 @@ export function createPolice(scene, track, info, envMap) {
 
   return {
     start, stop, update, setLights,
+    setGrip(k) { gripK = k; },
     // a patrol car on your bumper can be where the camera is: it is not drawn while it would fill the screen
     clearView(cam) { for (const c of units) c.mesh.visible = Math.hypot(cam.x - c.mesh.position.x, cam.y - c.mesh.position.y - 0.8, cam.z - c.mesh.position.z) > 3.4; },
     present(a) { for (const c of units) presentPose(c, a); },
