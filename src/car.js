@@ -446,6 +446,11 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     if (steerWheel) steerWheel.rotation.z = (s.steer / H.lock) * 2.6;   // the wheel in your hands turns further than the road wheels
     // a bent front wheel wobbles as it turns
     if (pivots[0] && wheels[0]) pivots[0].rotation.z = api.damage > 0.35 ? Math.sin(wheels[0].rotation.x) * 0.07 * api.damage : 0;
+    // on the top quality setting the paint mirrors the real surroundings instead of just the sky
+    for (const m of paintMats) {
+      if (m.envMap !== api.liveEnv) { m.envMap = api.liveEnv; m.needsUpdate = true; }
+      if (api.liveEnv) m.envMapIntensity = 1;
+    }
     for (const g of heatGlow) g.material.opacity = Math.max(0, s.heat - 0.25) * 1.2;
     showWear();
     for (const w of wheels) w.rotation.x += (s.speed / spec.wheelR) * dt;
@@ -456,7 +461,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     });
   }
 
-  const api = { showCockpit(on) { if (cockpit) cockpit.visible = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+  const api = { liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;

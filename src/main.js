@@ -936,8 +936,37 @@ function updateEffects(dt, inp) {
   car.wet = look.weather === 1;
   effects.update(dt, renderer.domElement.height, camera.fov, look.time ? 0.25 : 1);
 }
+// On Ultra quality the car's paint reflects the trees, road and other cars around it. A small
+// all-round picture is taken from the car's position, one of its six sides per frame.
+let mirror = null;
+function updateMirror() {
+  if (quality !== 3) { car.liveEnv = null; return; }
+  // the small picture leaves out the car itself, the grass and anything far away, to stay quick
+  let grassOn = true;
+  const hide = () => { car.mesh.visible = false; renderer.shadowMap.autoUpdate = false; grassOn = world.grass.visible; world.grass.visible = false; };
+  const show = () => { car.mesh.visible = true; renderer.shadowMap.autoUpdate = true; world.grass.visible = grassOn; };
+  if (!mirror) {
+    const rt = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
+    const cam = new THREE.CubeCamera(0.6, 140, rt);
+    cam.position.copy(car.mesh.position); cam.position.y += 0.9;
+    hide(); cam.update(renderer, scene); show();
+    mirror = { rt, cam, face: 0 };
+    car.liveEnv = rt.texture;
+    return;
+  }
+  const m = mirror;
+  if ((m.tick = (m.tick || 0) + 1) % 2) return;        // one side every other frame
+  if (m.face === 0) { m.cam.position.copy(car.mesh.position); m.cam.position.y += 0.9; m.cam.updateMatrixWorld(true); }
+  hide();
+  renderer.setRenderTarget(m.rt, m.face);
+  renderer.render(scene, m.cam.children[m.face]);
+  renderer.setRenderTarget(null);
+  show();
+  if (++m.face === 6) { m.face = 0; m.rt.texture.needsPMREMUpdate = true; car.liveEnv = m.rt.texture; }
+}
 // Draws the picture. On Ultra quality it goes through the glow and speed-blur step.
 function draw() {
+  updateMirror();
   if (post && quality === 3) {
     const v = Math.abs(car.state.speed);
     const blur = menuOpen || replay.playing ? 0 : Math.min(1, Math.max(0, (v - 28) / 45) + (car.state.boost ? 0.35 : 0)) * (cameraMode === 0 ? 1 : 0.6);
