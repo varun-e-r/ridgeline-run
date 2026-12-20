@@ -13,8 +13,11 @@ const CELL = 100;             // size of the lookup grid cells, must be >= BLEND
 export const ROUTES = [
   { name: 'Ridgeline', blurb: 'Long and fast', K: 72, r0: 700, r3: 200, r7: 90, r11: 30, p3: 0.6, p7: 2.1, p11: 4.0, y0: 50, y1: 28, y3: 8, y7: 2 },
   { name: 'Lakeside', blurb: 'Short and twisty', K: 72, r0: 500, r3: 105, r7: 62, r11: 24, p3: 2.3, p7: 0.4, p11: 1.2, y0: 42, y1: 15, y3: 9, y7: 3 },
+  // a loop round an island: the sea is always on your left
+  { name: 'Skerry Coast', blurb: 'Cliffs, beach and sea', K: 72, r0: 600, r3: 140, r7: 74, r11: 20, p3: 0.2, p7: 5.0, p11: 0.7, y0: 16, y1: 8, y3: 3.5, y7: 1.5, coast: true },
 ];
 let SHAPE = ROUTES[0];
+export let COAST = false;       // is this the island route?
 export let WORLD_RADIUS = 1020; // furthest the road gets from the centre (set when the route is built)
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -23,8 +26,33 @@ export const smoothstep = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
+const ringR = (S, a) => S.r0 + S.r3 * Math.sin(3 * a + S.p3) + S.r7 * Math.sin(7 * a + S.p7) + S.r11 * Math.sin(11 * a + S.p11);
+const ringY = (S, a) => S.y0 + S.y1 * Math.sin(a + 0.4) + S.y3 * Math.sin(3 * a + 1.3) + S.y7 * Math.sin(7 * a + 0.5);
+// Rocks standing out of the sea: [angle, metres beyond the road, height above the water, width]
+const SKERRIES = [[0.35, 120, 11, 12], [0.42, 150, 5, 10], [1.2, 135, 15, 13], [1.9, 170, 7, 14], [2.6, 115, 9, 11], [2.68, 140, 14, 12], [3.5, 150, 6, 13], [4.2, 125, 12, 12], [5.0, 160, 9, 15], [5.5, 120, 5, 10], [5.9, 140, 16, 13]];
+const SEA_BLEND = 46;       // the cliffs begin this near the road
+// The island: hills in the middle, cliffs and beaches outside the road, then the sea bed.
+function island(x, z) {
+  const S = SHAPE, a = Math.atan2(z, x), out = Math.hypot(x, z) - ringR(S, a), land = ringY(S, a);
+  const bumps = 9 * Math.sin(x * 0.011 + 2) * Math.cos(z * 0.013) + 5 * Math.sin(x * 0.027 + z * 0.019) + 1.6 * Math.sin(x * 0.07) * Math.sin(z * 0.06);
+  if (out < 0) {
+    const d = -out;
+    return land + (17 - land) * smoothstep(150, 320, d) + 58 * smoothstep(25, 330, d) + bumps * smoothstep(8, 130, d);
+  }
+  const shore = 40 + 12 * Math.sin(5 * a + 1) + 8 * Math.sin(13 * a + 2) + 4 * Math.sin(31 * a);     // where the coastline runs
+  const bed = -17 + 1.2 * Math.sin(x * 0.05) * Math.sin(z * 0.043);
+  let h = land - 5 * smoothstep(5, 32, out) + 0.18 * bumps * smoothstep(8, 40, out);   // falling away, so the sea shows over the verge
+  h += (bed - h) * smoothstep(shore - 15, shore + 17, out + 4 * Math.sin(x * 0.09 + z * 0.05) * Math.sin(z * 0.11));
+  for (const [sa, so, sh, w] of SKERRIES) {
+    const r = ringR(S, sa) + so, dx = x - Math.cos(sa) * r, dz = z - Math.sin(sa) * r, q = (dx * dx + dz * dz) / (w * w);
+    if (q < 6) h += (sh + 15) * Math.exp(-q * q * 0.7) * (0.85 + 0.15 * Math.sin(x * 0.6) * Math.sin(z * 0.7));
+  }
+  return h;
+}
+
 // Rolling hills, a lake basin in the middle of the loop, and mountains far out.
 function hills(x, z) {
+  if (COAST) return island(x, z);
   const r = Math.hypot(x, z);
   let h = 50;
   h += 30 * Math.sin(x * 0.0034 + 1) * Math.cos(z * 0.0041);
@@ -38,13 +66,13 @@ function hills(x, z) {
 
 export function buildTrack(route = 0) {
   SHAPE = ROUTES[route] || ROUTES[0];
+  COAST = !!SHAPE.coast;
   WORLD_RADIUS = SHAPE.r0 + SHAPE.r3 + SHAPE.r7 + SHAPE.r11;
   const pts = [];
   const S = SHAPE;
   for (let k = 0; k < S.K; k++) {
     const a = (k / S.K) * Math.PI * 2;
-    const r = S.r0 + S.r3 * Math.sin(3 * a + S.p3) + S.r7 * Math.sin(7 * a + S.p7) + S.r11 * Math.sin(11 * a + S.p11);
-    const y = S.y0 + S.y1 * Math.sin(a + 0.4) + S.y3 * Math.sin(3 * a + 1.3) + S.y7 * Math.sin(7 * a + 0.5);
+    const r = ringR(S, a), y = ringY(S, a);
     pts.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));
   }
   const curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal');
@@ -150,7 +178,8 @@ export function buildTrack(route = 0) {
   // Ground height given an already-computed nearest-road result.
   function heightFrom(n, x, z) {
     if (n.d >= BLEND) return hills(x, z);
-    const t = smoothstep(ROAD_HALF + 1.5, BLEND, n.d);
+    if (COAST && n.lat < 0 && n.d >= SEA_BLEND) return hills(x, z);
+    const t = smoothstep(ROAD_HALF + 1.5, COAST && n.lat < 0 ? SEA_BLEND : BLEND, n.d);
     return n.y + (hills(x, z) - n.y) * t;
   }
 

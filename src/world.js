@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ROAD_HALF, WATER_Y, WORLD_RADIUS, smoothstep } from './track.js';
+import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, smoothstep } from './track.js';
+import { buildCoast } from './coast.js';
 import { buildPlaces } from './places.js';
 import { loadPhotos } from './photo.js';
 import { buildVillages } from './village.js';
@@ -121,7 +122,7 @@ function buildTerrain(track, assets) {
 
     col.copy(grass).lerp(dry, smoothstep(52, 80, h + 6 * Math.sin(x * 0.02 + z * 0.017)));
     col.lerp(rock, smoothstep(82, 112, h));
-    col.lerp(sand, 1 - smoothstep(WATER_Y + 0.3, WATER_Y + 2.2, h));
+    col.lerp(sand, 1 - smoothstep(WATER_Y + 0.3, WATER_Y + (COAST ? 3.6 : 2.2), h));
     col.lerp(verge, 0.6 * (1 - smoothstep(ROAD_HALF + 1, ROAD_HALF + 7, n.d)));
     colors[i * 3] = col.r; colors[i * 3 + 1] = col.g; colors[i * 3 + 2] = col.b;
   }
@@ -184,7 +185,7 @@ float gFbm(vec2 p) { return texture2D(noiseMap, p / 64.0).r; }
     // from far off only the broad shapes are seen: bands of darker stone and thin grass
     float farK = smoothstep(90.0, 420.0, distance(cameraPosition.xz, vGround));
     vec3 broad = vec3(0.30, 0.265, 0.215) * (0.6 + 0.9 * gFbm(vGround * 0.016 + 3.0));
-    broad = mix(broad, vec3(0.2, 0.225, 0.11), 0.75 * smoothstep(0.46, 0.64, gFbm(vGround * 0.012 + 21.0)));
+    broad = mix(broad, vec3(0.2, 0.225, 0.11), ${COAST ? '0.2' : '0.75'} * smoothstep(0.46, 0.64, gFbm(vGround * 0.012 + 21.0)));
     rockC = mix(rockC, broad, farK * 0.8);
     // the edge of the rock is broken up, and loose stones spill a little way below it
     float rk = smoothstep(0.35, 0.65, vRock + (gFbm(vGround * 0.4) - 0.5) * 0.7);
@@ -195,6 +196,11 @@ float gFbm(vec2 p) { return texture2D(noiseMap, p / 64.0).r; }
   }`);
   };
   // Cut into squares, so only the ground in view is drawn. They share one set of points.
+  // how deep the water is everywhere, for the shallows and the surf (see buildWater)
+  const V0 = SEG + 1, deep = new Uint8Array(V0 * V0);
+  for (let i = 0; i < deep.length; i++) deep[i] = Math.max(0, Math.min(255, ((WATER_Y - heights[i] + 2) / 18) * 255));
+  const depth = new THREE.DataTexture(deep, V0, V0, THREE.RedFormat);
+  depth.magFilter = depth.minFilter = THREE.LinearFilter; depth.unpackAlignment = 1; depth.needsUpdate = true;
   const g = new THREE.Group(), TILES = 12, V = SEG + 1, src = geo.index.array, box = new THREE.Box3(), pt = new THREE.Vector3();
   for (let tz = 0; tz < TILES; tz++) for (let tx = 0; tx < TILES; tx++) {
     const x0 = Math.floor((tx * SEG) / TILES), x1 = Math.floor(((tx + 1) * SEG) / TILES), z0 = Math.floor((tz * SEG) / TILES), z1 = Math.floor(((tz + 1) * SEG) / TILES);
@@ -212,6 +218,7 @@ float gFbm(vec2 p) { return texture2D(noiseMap, p / 64.0).r; }
     mesh.renderOrder = 1;         // after the trees and houses: ground hidden behind them is never coloured in
     g.add(mesh);
   }
+  g.userData.water = { depth, size: SIZE, cells: V0 };
   return g;
 }
 
@@ -734,6 +741,7 @@ function buildTrees(track, photo, colliders) {
     if (n.d < ROAD_HALF + 5 || colliders.blocked(x, z)) continue;
     const h = track.heightFrom(n, x, z);
     if (h < WATER_Y + 1.2 || h > 100) continue;
+    if (COAST && (h < WATER_Y + 4 || rnd() < (n.lat < 0 ? 0.965 : 0.4))) continue;
     // trees grow in stands: broadleaf woods low down, firs taking over higher up
     const stand = Math.sin(x * 0.006 + 1.7) + Math.sin(z * 0.0045 + 0.3) + Math.sin((x + z) * 0.011);
     const leafyHere = rnd() < Math.max(0.06, Math.min(0.9, 0.42 + stand * 0.3 - Math.max(0, h - 35) * 0.02));
@@ -764,7 +772,7 @@ function buildTrees(track, photo, colliders) {
     track.nearest(x, z, -1, n);
     if (n.d < ROAD_HALF + 4.5 || colliders.blocked(x, z)) continue;
     const h = track.heightFrom(n, x, z);
-    if (h < WATER_Y + 0.8) continue;
+    if (h < WATER_Y + 0.8 || (COAST && n.lat < 0 && rnd() < 0.72)) continue;
     const k = 0.6 + rnd() * 1.1;
     p.set(x, h - 0.1, z);
     q.setFromAxisAngle(up, rnd() * Math.PI * 2);
@@ -929,6 +937,50 @@ function buildSmoke(villages) {
   return pts;
 }
 
+// The lake or the sea: moving waves, pale shallows, and surf running up the shore.
+function buildWater({ depth, size, cells }) {
+  const W = 256, data = new Uint8Array(W * W * 4), rnd = makeRng(77), waves = [];
+  for (let k = 0; k < 34; k++) { const a = rnd() * Math.PI * 2, f = 2 + Math.floor(Math.pow(rnd(), 1.5) * 22), x = Math.round(Math.cos(a) * f), y = Math.round(Math.sin(a) * f); if (x || y) waves.push([x, y, rnd() * 6.28, 1 / Math.pow(Math.hypot(x, y), 0.55)]); }
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    let sx = 0, sy = 0, h = 0;
+    for (const [a, b, p, amp] of waves) { const v = ((a * x + b * y) / W) * Math.PI * 2 + p, c = Math.cos(v) * amp, L = Math.hypot(a, b); sx += (c * a) / L; sy += (c * b) / L; h += Math.sin(v) * amp; }
+    const o = (y * W + x) * 4; data[o] = 128 + sx * 30; data[o + 1] = 128 + sy * 30; data[o + 2] = 128 + h * 24; data[o + 3] = 255;
+  }
+  const waveMap = new THREE.DataTexture(data, W, W);
+  waveMap.wrapS = waveMap.wrapT = THREE.RepeatWrapping; waveMap.magFilter = THREE.LinearFilter; waveMap.minFilter = THREE.LinearMipmapLinearFilter; waveMap.generateMipmaps = true; waveMap.anisotropy = 8; waveMap.needsUpdate = true;
+  const mat = new THREE.MeshStandardMaterial({ color: COAST ? '#1d4f63' : '#27505a', roughness: 0.1, metalness: 0.35 });
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, { uWave: { value: waveMap }, uDeep: { value: depth }, uWind: wind, uSea: { value: COAST ? 1 : 0.3 }, uMap: { value: new THREE.Vector2(size, cells) } });
+    s.vertexShader = 'varying vec2 vSea;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vSea = position.xz;');
+    s.fragmentShader = `varying vec2 vSea; uniform sampler2D uWave, uDeep; uniform float uWind, uSea; uniform vec2 uMap; float vFoam;\n` + s.fragmentShader
+      .replace('#include <map_fragment>', `#include <map_fragment>
+  {
+    float deep = texture2D(uDeep, (vSea / uMap.x + 0.5) * (uMap.y - 1.0) / uMap.y + 0.5 / uMap.y).r * 18.0 - 2.0;
+    float n1 = texture2D(uWave, vSea / 31.0 + uWind * vec2(0.006, 0.004)).b, n2 = texture2D(uWave, vSea / 9.0 - uWind * vec2(0.011, 0.006)).b;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.36, 0.36), uSea * (1.0 - smoothstep(0.5, 9.0, deep)) * 0.75);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.40, 0.27), (1.0 - smoothstep(0.0, 1.6, deep)) * 0.55);
+    // lines of surf rolling in, broken up, and a ragged white edge at the shore
+    float roll = sin(deep * 1.5 + uWind * 0.85 + n1 * 5.0);
+    float surf = smoothstep(0.55, 0.98, roll) * (1.0 - smoothstep(1.2, 5.5, deep)) * smoothstep(0.35, 0.62, n2);
+    float edge = 1.0 - smoothstep(0.15, 0.9 + 0.5 * sin(uWind * 0.85 + n1 * 5.0), deep + (n2 - 0.5) * 1.1);
+    float caps = smoothstep(0.80, 0.90, n1 * 0.62 + n2 * 0.5) * 0.4 * smoothstep(6.0, 12.0, deep);
+    vFoam = clamp((surf * 0.8 + caps) * uSea + edge * (0.25 + 0.65 * uSea), 0.0, 1.0) * step(-1.95, deep);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.90, 0.91), vFoam);
+  }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor + 0.18 * smoothstep(80.0, 900.0, vViewPosition.z), 0.9, vFoam);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor *= 1.0 - vFoam;')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  {
+    vec2 g = (texture2D(uWave, vSea / 47.0 + uWind * vec2(0.010, 0.006)).rg - 0.5) * 1.1 + (texture2D(uWave, vSea.yx / 17.0 - uWind * vec2(0.014, 0.019)).rg - 0.5) * 0.8 + (texture2D(uWave, vSea / 5.3 + uWind * vec2(0.05, -0.04)).rg - 0.5) * 0.4;
+    g *= (0.10 + 0.22 * uSea) * mix(1.0, 0.35, smoothstep(120.0, 1400.0, vViewPosition.z));
+    normal = normalize((viewMatrix * vec4(-g.x, 1.0, -g.y, 0.0)).xyz);
+  }`);
+  };
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.PI / 2), mat);
+  water.position.y = WATER_Y;
+  return water;
+}
+
 export async function buildWorld(scene, track, renderer) {
   const assets = await loadAssets(renderer);
   scene.background = assets.sky;
@@ -952,7 +1004,8 @@ export async function buildWorld(scene, track, renderer) {
   const snap = new THREE.Vector3();
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
-  scene.add(buildTerrain(track, assets));
+  const terrain = buildTerrain(track, assets);
+  scene.add(terrain);
   const info = roadInfo(track);
   const line = racingLine(info, track.N, track.spacing);
   const roadGroup = buildRoad(track, assets, maxAniso, line);
@@ -964,6 +1017,8 @@ export async function buildWorld(scene, track, renderer) {
   const colliders = createColliders();
   const knock = [];                 // things beside the road that can be knocked over (see wreck.js)
   const villages = buildVillages(track, info, colliders, assets.photo);
+  const coast = COAST ? buildCoast(track, info, colliders, villages.userData.centres, assets.photo) : null;
+  if (coast) scene.add(coast);
   const places = buildPlaces(track, info, colliders, villages.userData.centres, assets.photo);   // before the plants, so nothing grows through a building
   scene.add(places);
   const roadside = buildRoadside(track, info, colliders, villages.userData.centres, assets.photo, knock);
@@ -976,7 +1031,7 @@ export async function buildWorld(scene, track, renderer) {
   trackside.userData.clusters.push(...places.userData.stands);
   const trees = buildTrees(track, assets.photo, colliders);
   scene.add(trees);
-  const sky = createSky(scene, assets.sunDir);
+  const sky = createSky(scene, assets.sunDir, COAST);
   const smoke = buildSmoke(villages);
   scene.add(smoke);
   // how far things are drawn, in metres, for each graphics setting (Low, Medium, High, Ultra)
@@ -993,11 +1048,7 @@ export async function buildWorld(scene, track, renderer) {
   scene.add(buildPosts(track, colliders.railSide, knock));
   scene.add(buildCones(track, info, colliders, knock));
 
-  const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: '#27505a', roughness: 0.06, metalness: 0.55 }),
-  );
-  water.position.y = WATER_Y;
+  const water = buildWater(terrain.userData.water);
   scene.add(water);
 
   // snow can lie on all of the scenery except the road layers (they have their own) and water
@@ -1020,6 +1071,9 @@ export async function buildWorld(scene, track, renderer) {
       return (mask[y * 64 + x] / 255) * puddles.material.opacity;
     },
     setFlash(k) { bolt.intensity = k * (0.5 + 2.6 * baseSky); sky.setFlash(k * (0.3 + 0.7 * baseSky)); },
+    coast,
+    // how loud the sea is here, 0..1
+    seaAt(i) { return coast ? Math.max(0.3, Math.min(1, 1.15 - (track.py[i] - WATER_Y) / 34)) : 0; },
     envMap: assets.envMap,
     sunDir: assets.sunDir,
     colliders, knock, rails, info, grass, sun, trackside, roadside, villages: villages.userData.centres,
@@ -1044,6 +1098,7 @@ export async function buildWorld(scene, track, renderer) {
       scene.fog.far = fog ? 190 : 1500 - 850 * rain - 950 * snowing;
       for (const m of villages.userData.wallMats) m.emissiveIntensity = 2.2 * Math.min(1, Math.max(0, (t - 0.35) * 3));
       places.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
+      if (coast) coast.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
       roadside.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
       const clear = fog || snowing ? 0 : 1 - Math.min(1, rain * 1.4);
       snow.value = snowing;
@@ -1078,6 +1133,7 @@ export async function buildWorld(scene, track, renderer) {
         }
       }
       places.userData.update(wind.value);
+      if (coast) coast.userData.update(wind.value, p);
       for (const ch of grass.children) { // grass is only drawn near the car
         const b = ch.boundingSphere;
         ch.visible = Math.hypot(b.center.x - p.x, b.center.z - p.z) < reach.grass + b.radius;

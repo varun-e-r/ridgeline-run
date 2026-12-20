@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { makeRng } from './scenery.js';
 
-export function createSky(scene, sunDir) {
+export function createSky(scene, sunDir, coast = false) {
   const group = new THREE.Group();
   scene.add(group);
   const rnd = makeRng(1234);
@@ -52,8 +52,9 @@ export function createSky(scene, sunDir) {
     const SEG = 160, pos = [], idx = [];
     for (let k = 0; k <= SEG; k++) {
       const a = (k / SEG) * Math.PI * 2;
-      const h = tall * (0.38 + 0.26 * Math.sin(a * 3 + ph[0]) + 0.17 * Math.sin(a * 7 + ph[1]) + 0.11 * Math.sin(a * 13 + ph[2]) + 0.08 * Math.abs(Math.sin(a * 29 + ph[3])));
-      pos.push(Math.cos(a) * R, -120, Math.sin(a) * R, Math.cos(a) * R, Math.max(40, h), Math.sin(a) * R);
+      let h = tall * (0.38 + 0.26 * Math.sin(a * 3 + ph[0]) + 0.17 * Math.sin(a * 7 + ph[1]) + 0.11 * Math.sin(a * 13 + ph[2]) + 0.08 * Math.abs(Math.sin(a * 29 + ph[3])));
+      if (coast) h = Math.max(0, h - tall * 0.46) * 0.9;        // only a few distant islands stand out of the sea
+      pos.push(Math.cos(a) * R, -120, Math.sin(a) * R, Math.cos(a) * R, coast ? (h > 0 ? h : -110) : Math.max(40, h), Math.sin(a) * R);
       if (k < SEG) { const o = k * 2; idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2); }
     }
     const geo = new THREE.BufferGeometry();
@@ -93,7 +94,7 @@ export function createSky(scene, sunDir) {
   const birdPos = new Float32Array(BIRDS * 18);
   const birdGeo = new THREE.BufferGeometry();
   birdGeo.setAttribute('position', new THREE.BufferAttribute(birdPos, 3));
-  const birds = new THREE.Mesh(birdGeo, new THREE.MeshBasicMaterial({ color: '#1b1d20', side: THREE.DoubleSide }));
+  const birds = new THREE.Mesh(birdGeo, new THREE.MeshBasicMaterial({ color: coast ? '#dfe3e6' : '#1b1d20', side: THREE.DoubleSide }));
   birds.frustumCulled = false;
   scene.add(birds);
   const flock = Array.from({ length: BIRDS }, () => ({ r: 45 + rnd() * 70, a: rnd() * 6.28, h: 48 + rnd() * 34, sp: 0.1 + rnd() * 0.07, ph: rnd() * 6.28, flap: 6 + rnd() * 3 }));

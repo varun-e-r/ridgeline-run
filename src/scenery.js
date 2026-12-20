@@ -1,7 +1,7 @@
 // Roadside scenery built in code: guardrails, corner signs, the start gantry,
 // a village, rocks and grass. Also the list of solid things the car can hit.
 import * as THREE from 'three';
-import { ROAD_HALF, WATER_Y } from './track.js';
+import { ROAD_HALF, WATER_Y, COAST } from './track.js';
 
 export const RAIL_OFFSET = ROAD_HALF + 1.3; // guardrail distance from the road centre line
 
@@ -123,6 +123,11 @@ export function buildRails(track, info, colliders, envMap) {
     if (Math.abs(curv[i]) < 1 / 140) continue;
     const bit = curv[i] > 0 ? 1 : 2; // bending right -> the outside is the left
     for (let k = -SPREAD; k <= SPREAD; k++) side[(i + k + N) % N] |= bit;
+  }
+  // on the coast road there is a rail wherever the ground falls away to the sea
+  if (COAST) for (let i = 0; i < N; i += 3) {
+    const x = px[i] + fz[i] * 19, z = pz[i] - fx[i] * 19;
+    if (py[i] - track.groundHeight(x, z, i) > 2.2) for (let k = -14; k <= 14; k++) side[(i + k + N) % N] |= 1;
   }
   // keep the start / finish area clear
   for (let k = -14; k <= 14; k++) side[(k + N) % N] = 0;

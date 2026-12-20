@@ -18,6 +18,7 @@ export function createAudio() {
   let whine, whineGain, kerbOsc, kerbGain, scrubGain, scrubFilter, otherOsc, otherFilter, otherGain, limitT = 0;
   let sirenOsc = null, sirenGain = null;
   let chopGain = null;
+  let surfGain = null, surfFilter = null, hissGain = null;
   const bank = {}, loops = {};                // the recordings, and the ones now playing round and round
   let engBus = null, engTone = null;          // the recorded engine passes through these
   const layers = {};
@@ -126,6 +127,9 @@ export function createAudio() {
         wobbleGain = ctx.createGain(); wobbleGain.gain.value = 0;
         wobble.connect(wobbleGain).connect(engGain.gain); wobble.start();
         [intakeGain, intakeFilter] = noiseLoop('bandpass', 900, 1.4);
+        // surf: a low wash, and the hiss as it runs back down the beach
+        [surfGain, surfFilter] = noiseLoop('lowpass', 420, 0.4);
+        [hissGain] = noiseLoop('highpass', 2400, 0.3);
         [rainGain] = noiseLoop('highpass', 3200, 0.3);
 
         engTone = ctx.createBiquadFilter(); engTone.type = 'lowpass'; engTone.frequency.value = 1500;
@@ -164,7 +168,7 @@ export function createAudio() {
     hidden(h) { if (ctx) (h ? ctx.suspend() : ctx.resume()).catch(() => {}); },
     setPaused(p) { paused = p; if (ctx) master.gain.setTargetAtTime(level(), ctx.currentTime, 0.03); },
     // voice: how high this car's engine sings (1 = normal). near: the closest other car { dist, v, closing }.
-    update({ rpm, throttle, speed, slip, offRoad, rain = false, kerb = 0, limiter = false, spin = 0, lateral = 0, voice = 1, car = 0, near = null, boost = false, inside = false, crowd = 0, calm = 0 }) {
+    update({ rpm, throttle, speed, slip, offRoad, rain = false, kerb = 0, limiter = false, spin = 0, lateral = 0, voice = 1, car = 0, near = null, boost = false, inside = false, crowd = 0, sea = 0, calm = 0 }) {
       if (!ctx) return;
       const t = ctx.currentTime, f = (rpm / 28) * voice, v = Math.abs(speed);
       whine.frequency.setTargetAtTime(300 + v * 26, t, 0.05);
@@ -191,6 +195,13 @@ export function createAudio() {
       rainGain.gain.setTargetAtTime(rain && !bank.rain ? 0.035 : 0, t, 0.5);
       play('rain', rain ? (inside ? 0.5 : 0.32) : 0, 1, 0.5);
       play('crowd', crowd * 0.55, 1, 0.4);
+      {
+        // each wave swells, breaks and draws back; two of them out of step never sound the same twice
+        const w = (p, o) => { const x = ((t + o) / p) % 1; return x < 0.35 ? (x / 0.35) ** 2 : ((1 - x) / 0.65) ** 1.6; };
+        const a = w(7.3, 0), b = w(10.9, 4), near = sea * (0.35 + 0.65 * calm);
+        surfGain.gain.setTargetAtTime(near * (0.05 + 0.2 * a + 0.12 * b), t, 0.15); surfFilter.frequency.setTargetAtTime(260 + 520 * a, t, 0.15);
+        hissGain.gain.setTargetAtTime(near * (0.004 + 0.022 * w(7.3, -1.2) + 0.012 * b), t, 0.2);
+      }
       play('birds', rain ? 0 : calm * 0.3, 1, 0.8);
       osc1.frequency.setTargetAtTime(f, t, 0.03);
       osc2.frequency.setTargetAtTime(f / 2, t, 0.03);

@@ -16,7 +16,7 @@ import { createTraffic } from './traffic.js';
 import { createPolice } from './police.js';
 import { createHeli } from './heli.js';
 import { createRain, createSnow, createStorm } from './weather.js';
-import { ROUTES } from './track.js';
+import { ROUTES, WATER_Y } from './track.js';
 import { createEffects } from './effects.js';
 import { createAudio } from './audio.js';
 
@@ -53,7 +53,7 @@ function savedJson(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 }
 const ROUTE_KEY = 'ridgeline-run.route';
-const route = Number(localStorage.getItem(ROUTE_KEY)) === 1 ? 1 : 0; // changing route reloads the page
+const route = ROUTES[Number(localStorage.getItem(ROUTE_KEY))] ? Number(localStorage.getItem(ROUTE_KEY)) : 0; // changing route reloads the page
 const track = buildTrack(route);
 const world = await buildWorld(scene, track, renderer); // waits for the sky and textures to load
 await loadCarAssets(world.envMap, CARS);                 // the three car models
@@ -847,7 +847,7 @@ function setQuality(q) {
 // ---------- your progress: credits, and the cars and routes you own ----------
 const UNLOCK_ALL = true;   // for now every car and route is open without credits; set to false to bring the prices back
 const CAR_PRICE = [0, 6000, 2000];
-const ROUTE_PRICE = [0, 1500];
+const ROUTE_PRICE = [0, 1500, 3000];
 const PROFILE_KEY = 'ridgeline-run.profile';
 let bought = null;   // what has really been paid for, kept apart from the everything-open switch
 const profile = (() => {
@@ -866,10 +866,11 @@ const profile = (() => {
 function saveProfile() { localStorage.setItem(PROFILE_KEY, JSON.stringify(UNLOCK_ALL ? { ...profile, ...bought } : profile)); }
 if (!profile.cars[car.index]) { car.setCar(0); localStorage.setItem(CAR_KEY, '0'); lap.best = Number(localStorage.getItem(bestKey())) || 0; }
 
-// ---------- championship: three rounds, points for each finishing place ----------
+// ---------- championship: four rounds, points for each finishing place ----------
 const ROUNDS = [
   { route: 0, time: 0, weather: 0, laps: 1, name: 'Ridgeline, clear day' },
   { route: 1, time: 1, weather: 0, laps: 2, name: 'Lakeside, evening' },
+  { route: 2, time: 0, weather: 0, laps: 1, name: 'Skerry Coast, clear day' },
   { route: 0, time: 0, weather: 1, laps: 1, name: 'Ridgeline, rain' },
 ];
 const POINTS = [10, 6, 3, 1];
@@ -1005,6 +1006,7 @@ function runLater(dt) {
   if (later.t <= 0) { const fn = later.fn; later = null; fn(); }
 }
 // ---------- police chase: how it ends ----------
+let sunk = 0;                      // seconds the car has been in the water
 let chaseOver = false, chaseRun = 0, spikeNote = null;
 let ending = null;                 // the closing scene of a chase: { t, away }
 const heli = createHeli(scene);
@@ -1107,7 +1109,7 @@ function syncMenu() {
   const km = (track.length / 1000).toFixed(1);
   el('menuSub').textContent = fresh ? [
     `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
-    `Three rounds on both routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
+    `Four rounds on all three routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
     `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
     `${ROUTES[route].name}, ${km} km. No clock, just the road and some traffic.`,
     `${ROUTES[route].name}, ${km} km. Patrol cars are after you, and the longer it lasts the harder they come. Lose them all and keep the bounty. Get boxed in and you are busted.`,
@@ -1288,6 +1290,18 @@ let wasShifting = false, lastThr = 0;
 const wasPool = [false, false];
 function updateEffects(dt, inp) {
   wreck.update(dt); crew.update(Math.min(dt, 0.05), car); officers.update(Math.min(dt, 0.05));
+  // into the lake or the sea: a splash, and after a moment you are put back on the road
+  if (dt > 0 && !ending && !replay.playing) {
+    const c = car.state, deep = WATER_Y - c.y;
+    if (deep > 0.7) {
+      if (!sunk) {
+        audio.splash(1.6); shake = 1.2;
+        for (let k = 0; k < 34; k++) { const a = Math.random() * 6.28, v = 1 + Math.random() * 4; effects.emit(c.x + Math.cos(a) * 1.3, WATER_Y + 0.2, c.z + Math.sin(a) * 1.3, Math.cos(a) * v + c.vx * 0.2, 3 + Math.random() * 5, Math.sin(a) * v + c.vz * 0.2, 0.9, 1.5, 0, 0.45); }
+      }
+      sunk += dt;
+      if (sunk > 1.8) { sunk = 0; car.reset(); lap.running = false; note('You went into the water. Back on the road'); }
+    } else if (deep < 0.2) sunk = 0;
+  }
   if (dt > 0 && car.tyres.flat > 0.85 && Math.abs(car.state.speed) > 9 && Math.random() < dt * 26) {       // running on the rims
     const c = car.state, f0 = Math.sin(c.yaw), f1 = Math.cos(c.yaw), l = Math.random() < 0.5 ? 0.8 : -0.8, b = Math.random() < 0.5 ? 1.3 : -1.3;
     wreck.spark(c.x + f0 * b + f1 * l, c.y + 0.08, c.z + f1 * b - f0 * l, c.vx * 0.5, 0.7, c.vz * 0.5, 3, 2);
@@ -1445,7 +1459,7 @@ function frame(now) {
     audio.update({
       rpm: cs.rpm, throttle: cs.thr, speed: cs.speed, slip: cs.slip, offRoad: cs.offRoad, rain: look.weather === 1,
       boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1][car.index] ?? 1, car: car.index, near,
-      inside: cameraMode === 2, crowd: crowdNoise(cs), calm: Math.max(0, 1 - Math.abs(cs.speed) / 14),
+      inside: cameraMode === 2, crowd: crowdNoise(cs), sea: world.seaAt(cs.idx), calm: Math.max(0, 1 - Math.abs(cs.speed) / 14),
     });
     audio.siren(police.active && police.state === 'chase' ? Math.max(0.12, 1 - police.nearest / 170) : police.state === 'busted' ? 0.5 : 0, sirenShift(cs));
     updateHeli(dt);

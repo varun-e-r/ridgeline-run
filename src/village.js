@@ -3,7 +3,7 @@
 // the real materials. Each village is then joined into a handful of meshes, so it stays cheap to draw.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ROAD_HALF, WATER_Y } from './track.js';
+import { ROAD_HALF, WATER_Y, COAST } from './track.js';
 import { makeRng } from './scenery.js';
 import { metres } from './photo.js';
 
@@ -57,7 +57,7 @@ export function buildVillages(track, info, colliders, photo) {
   for (const c of centres) {
     const bins = {};
     for (let k = -4; k <= 4; k++) for (const sgn of [-1, 1]) {
-      if (rnd() < 0.22) continue; // leave gaps
+      if (rnd() < (COAST && sgn < 0 ? 0.65 : 0.22)) continue; // leave gaps, and on the coast a view of the sea
       const i = (c + k * Math.round(19 / track.spacing) + Math.floor((rnd() - 0.5) * 4) + N) % N;
       const w = 7.4 + rnd() * 3.2, d = 6.2 + rnd() * 1.8, two = rnd() < 0.6, h = two ? 5.5 : 3.1, roofH = d * (0.36 + rnd() * 0.12);
       const off = (ROAD_HALF + 4.5 + d / 2 + rnd() * 6) * sgn;

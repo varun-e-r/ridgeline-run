@@ -1,6 +1,6 @@
 // The car's hand-written driving physics. The 3D model itself is built in carModel.js.
 import * as THREE from 'three';
-import { ROAD_HALF } from './track.js';
+import { ROAD_HALF, WATER_Y } from './track.js';
 import { buildCarModel, disposeCar, splitBody, glowTexture, CARS } from './carModel.js';
 import { RAIL_OFFSET } from './scenery.js';
 import { buildDriver } from './people.js';
@@ -326,6 +326,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
       if (Math.abs(vf) > 2) { a -= Math.sign(vf) * T.flat * (1 + Math.abs(vf) * 0.11); flatT += dt; s.yaw += Math.sin(flatT * 5.3) * 0.05 * T.flat * dt * Math.min(1, Math.abs(vf) / 15); }
     }
     if (wl + wr > 0.1) a -= vf * 0.035 * (wl + wr);                    // ploughing through water
+    if (s.y < WATER_Y - 0.35) a -= vf * 4 + (Math.abs(vf) > 1 ? Math.sign(vf) * 9 : vf * 9);   // in the lake or the sea
     if (off) a -= vf * 0.9;                                           // grass slows you down
     a -= 9.81 * Math.sin(s.pitch);                                    // hills
     if (inp.handbrake || inp.hold) a -= Math.sign(vf) * Math.min(Math.abs(vf) / dt, 7);
