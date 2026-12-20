@@ -526,8 +526,8 @@ function updateHud() {
   document.body.classList.toggle('race', race.active);
   document.body.classList.toggle('chase', police.active);
   if (police.active) {
-    el('chaseTop').textContent = police.state === 'busted' ? 'Busted' : police.state === 'escaped' ? 'Clear' : police.escape > 0.02 ? 'Losing them…' : `Pursuit ${'★'.repeat(Math.max(1, police.level))}`;
-    el('chaseInfo').textContent = `Bounty ${police.bounty} · ${fmt(police.time)}`;
+    el('chaseTop').textContent = police.state === 'busted' ? 'Busted' : police.state === 'escaped' ? 'Clear' : police.escape > 0.02 ? 'Losing them…' : `Pursuit ${'★'.repeat(police.level)}${'☆'.repeat(police.levels - police.level)}`;
+    el('chaseInfo').textContent = `Level ${police.level} · ${police.cars.length} cars · Bounty ${police.bounty} · ${fmt(police.time)}`;
     el('bustBar').style.width = `${Math.round(police.bust * 100)}%`;
     el('escBar').style.width = `${Math.round(police.escape * 100)}%`;
     el('bustRow').style.opacity = police.bust > 0.02 ? 1 : 0.35;
@@ -552,7 +552,8 @@ const camLook = new THREE.Vector3();
 const wantPos = new THREE.Vector3();
 const wantLook = new THREE.Vector3();
 let camReady = false;
-function updateCamera(dt) {
+function updateCamera(dt) { placeCamera(dt); police.clearView(camera.position); }
+function placeCamera(dt) {
   const s = car.view; // the smoothed position that is actually drawn
   const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
   if (ending && !ending.away && !menuOpen) { // busted: the camera pulls out and circles the stopped car
@@ -928,11 +929,22 @@ function runLater(dt) {
 let chaseOver = false, chaseRun = 0;
 let ending = null;                 // the closing scene of a chase: { t, away }
 const heli = createHeli(scene);
+const LEVEL_NOTES = { 2: 'another car, and a helicopter ahead of you', 3: 'road block ahead!', 4: 'faster cars, road block ahead!', 5: 'they corner harder, road block ahead!', 6: 'everything they have, road blocks all the way' };
+const heliLead = { x: 0, y: 0, z: 0 };
+// The helicopter flies over the road some way ahead of you, so it stays in view through the bends.
+function updateHeli(dt) {
+  if (!heli.active) return;
+  const cs = car.state, T = world.info, N = track.N, i = cs.idx, n = (k) => ((k % N) + N) % N;
+  const off = Math.hypot(cs.x - track.px[i], cs.z - track.pz[i]);
+  const k = n(i + (cs.vx * T.fx[i] + cs.vz * T.fz[i] < -3 ? -1 : 1) * Math.round(48 / track.spacing));
+  heliLead.x = track.px[k] + T.fz[k] * 5; heliLead.y = track.py[k]; heliLead.z = track.pz[k] - T.fx[k] * 5;      // a little to one side
+  heli.update(dt, car.mesh.position, cs.vx, cs.vz, police.state === 'chase' ? 'chase' : police.state === 'busted' ? 'hold' : 'leave', lookDark, off < 20 ? heliLead : null);
+}
 function endChase(away) {
   if (chaseOver) return;
   chaseOver = true;
   const run = chaseRun;
-  const secs = police.time, bounty = police.bounty, cars = police.level;
+  const secs = police.time, bounty = police.bounty, cars = police.cars.length, level = police.level;
   const prize = away ? bounty : 0;
   profile.credits += prize; saveProfile();
   const key = `ridgeline-run.chase.best.r${route}`, best = Number(localStorage.getItem(key)) || 0;
@@ -955,6 +967,7 @@ function endChase(away) {
     el('resSub').textContent = away ? `The patrol cars lost you. +${prize} credits` : 'They boxed you in and stopped you. The bounty is lost.';
     el('resTable').innerHTML = [
       ['Time on the run', fmt(secs)],
+      ['Pursuit level reached', `${level} of ${police.levels}`],
       ['Patrol cars chasing', String(cars)],
       ['Knocks with patrol cars', String(police.hits)],
       ['Bounty', `${bounty}`],
@@ -1015,7 +1028,7 @@ function syncMenu() {
     `Three rounds on both routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
     `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
     `${ROUTES[route].name}, ${km} km. No clock, just the road and some traffic.`,
-    `${ROUTES[route].name}, ${km} km. Patrol cars are after you. Keep moving, lose them all and keep the bounty. Get boxed in and you are busted.`,
+    `${ROUTES[route].name}, ${km} km. Patrol cars are after you, and the longer it lasts the harder they come. Lose them all and keep the bounty. Get boxed in and you are busted.`,
   ][mode] : 'Paused.';
 }
 function setMenu(open) {
@@ -1127,13 +1140,14 @@ function tick(dt, inp) {
   if (traffic.active) knock(traffic.update(dt, car));
   if (police.active) {
     const p = police.update(dt, car, heli.spotting);
-    if (police.state === 'chase' && !heli.active && (police.time > 28 || police.level >= 4)) {
+    if (police.state === 'chase' && !heli.active && police.level >= 2) {
       const cs = car.state;
       heli.start(cs.x, car.mesh.position.y, cs.z, world.info.fx[cs.idx], world.info.fz[cs.idx]);
-      note('Helicopter overhead — much harder to lose them now'); audio.beep(700, 0.3);
+      audio.beep(700, 0.3);
     }
     knock(p.impact * 0.4);                    // patrol cars lean on you rather than wreck you
-    if (p.event === 'joined') { note(p.block ? `Road block ahead! ${police.level} cars on you now` : `Another patrol car has joined — ${police.level} on you now`); audio.beep(520, 0.25); }
+    if (p.event === 'level') { note(`Level ${p.level}: ${LEVEL_NOTES[p.level]}`); audio.beep(520, 0.25); }
+    else if (p.block) { note('Road block ahead!'); audio.beep(520, 0.25); }
     if (p.event === 'busted' || p.event === 'escaped') endChase(p.event === 'escaped');
   }
   if (race.state === 'racing') replay.record();
@@ -1275,7 +1289,7 @@ function frame(now) {
       boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1][car.index] ?? 1, near,
     });
     audio.siren(police.active && police.state === 'chase' ? Math.max(0.12, 1 - police.nearest / 170) : police.state === 'busted' ? 0.5 : 0);
-    heli.update(dt, car.mesh.position, cs.vx, cs.vz, police.state === 'chase' ? 'chase' : police.state === 'busted' ? 'hold' : 'leave', lookDark);
+    updateHeli(dt);
     audio.chopper(heli.active ? Math.max(0.08, 1 - heli.dist / 240) : 0);
   }
   car.showCockpit(cameraMode === 2 && !menuOpen && !replay.playing && !photo.on && !(ending && !ending.away));
@@ -1299,6 +1313,7 @@ setMenu(true);
 // a championship round on the other route: the page reloaded to build it, so carry straight on
 // the next championship round starts by itself; on a phone the Start button is needed again, to get full screen back
 warmUp(); warmed = true;
+heli.loaded.then(() => { if (menuOpen) warmUp(); });
 // The everyday cars (traffic, patrol cars, parked cars) are fetched behind the menu, ready before they are needed.
 loadTraffic(world.envMap).then((t) => { world.roadside.userData.park(t); if (menuOpen) warmUp(); });
 if (localStorage.getItem('ridgeline-run.autostart')) { localStorage.removeItem('ridgeline-run.autostart'); if (!isTouch()) startSession(); }
@@ -1309,7 +1324,7 @@ requestAnimationFrame(frame);
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
-  police, heli, pace, warmUp, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  police, heli, updateHeli, pace, warmUp, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
     for (let k = 0; k < n; k++) tick(STEP, i);
