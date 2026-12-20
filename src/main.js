@@ -73,7 +73,7 @@ loadPeople().then((people) => {
 }).catch((e) => console.warn('People could not be loaded', e));
 
 // ---------- pit box: stop in it for three seconds to repair, clean and refill the car ----------
-const PIT = { idx: 26, lat: 3.1, t: 0, done: false };
+const PIT = { idx: 26, lat: 3.1, t: 0, done: false, braked: false, left: 0 };
 {
   const c = document.createElement('canvas'); c.width = 256; c.height = 512;
   const g = c.getContext('2d');
@@ -88,12 +88,27 @@ const PIT = { idx: 26, lat: 3.1, t: 0, done: false };
   box.rotation.y = Math.atan2(fx, fz);
   scene.add(box);
 }
+// The brake key is also reverse. If you braked to a stop in the box and are still holding it, the car
+// stays put instead of backing out of its own repair; let go and press again to reverse.
+function pitHold(inp) {
+  const s = car.state;
+  const inBox = Math.abs(s.idx - PIT.idx) <= 3 && Math.abs(s.lat - PIT.lat) < 1.4;
+  if (!inBox || !inp.brake || inp.throttle) PIT.braked = false;
+  else if (s.speed > 0.3) PIT.braked = true;                 // rolling forwards with the brake on
+  return PIT.braked && s.speed < 0.6;
+}
 function updatePit(dt) {
   const s = car.state;
   const inBox = Math.abs(s.idx - PIT.idx) <= 3 && Math.abs(s.lat - PIT.lat) < 1.4 && Math.abs(s.speed) < 1.5;
-  if (!inBox) { PIT.t = 0; PIT.done = false; return; }
+  if (!inBox) {
+    if (PIT.t > 0.5 && !PIT.done) note('Left the pit box too soon — not repaired');
+    PIT.t = 0; PIT.done = PIT.braked = false;
+    return;
+  }
   if (PIT.done) return;
-  if (PIT.t === 0) note('Pit stop — hold still');
+  // whole seconds left, counted down on screen
+  const left = Math.ceil(3 - PIT.t);
+  if (PIT.t === 0 || left !== PIT.left) { PIT.left = left; note(`Pit stop — hold still… ${left}`); }
   PIT.t += dt;
   if (PIT.t > 3) {
     PIT.done = true;
@@ -1125,7 +1140,7 @@ function knock(impact) {
 }
 function tick(dt, inp) {
   inp.shiftUp = shiftQueue > 0; inp.shiftDown = shiftQueue < 0; shiftQueue = 0;
-  inp.hold = race.count > 0;                  // held on the grid until the lights go out; the engine still revs
+  inp.hold = race.count > 0 || pitHold(inp);                  // held on the grid until the lights go out; the engine still revs
   car.step(dt, inp);
   const r = race.update(dt, car);
   if (r.beep) audio.beep(r.beep, r.beep > 500 ? 0.5 : 0.18);
