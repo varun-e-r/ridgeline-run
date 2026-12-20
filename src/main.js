@@ -391,7 +391,9 @@ function updateLap(dt) {
   const i = car.state.idx, N = track.N;
   // crossing the start line forwards = index wraps from the end of the loop to the start
   if (lap.lastIdx > N * 0.9 && i < N * 0.1 && car.state.speed > 0) {
-    if (lap.running) {
+    if (lap.running && dailyOn && mode === 2 && cond) {
+      if (dailyLap(lap.time)) ghost.save();
+    } else if (lap.running) {
       if (!lap.best || lap.time < lap.best) {
         lap.best = lap.time;
         localStorage.setItem(bestKey(), String(lap.best));
@@ -914,6 +916,37 @@ let level = savedInt('ridgeline-run.level', 0, 2, 1);   // 0 easy, 1 normal, 2 h
 // the event as it will be driven: your own choices, or what the career asks for
 const ruleNow = () => (careerOn ? career.event.rule ?? null : mode === 0 ? rule : null), rivalsNow = () => (careerOn ? career.event.rivals ?? 3 : mode === 0 ? rivalCount : 3);
 const fights = () => (ruleNow() === 'hunt' ? false : ruleNow() ? true : careerOn ? !!career.event.battle : battleOn), rivalLevel = () => (careerOn ? career.event.level ?? 1 : level);
+// ---------- the daily challenge ----------
+// Everyone gets the same route, car, time and weather on the same day, picked from the date. Any route and car
+// can be driven that day, upgrades are left out so it is fair, and your best lap of the day is kept.
+const DAILY_KEY = 'ridgeline-run.daily.v1';
+let dailyOn = localStorage.getItem('ridgeline-run.daily') === '1';
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function dailyFor(day) {
+  let h = 2166136261; for (const ch of day) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  const rnd = makeRng(h >>> 0), pick = (n) => Math.floor(rnd() * n);
+  const r = pick(ROUTES.length), theme = ROUTES[r].theme;
+  const skies = theme === 'desert' ? [0, 0, 2] : theme === 'snow' ? [0, 4, 4, 2] : theme === 'city' ? [0, 1, 1] : [0, 0, 1, 2, 3];
+  return { day, route: r, car: pick(CARS.length), time: pick(3), weather: skies[pick(skies.length)], paint: 1 + pick(PAINTS.length - 1) };
+}
+function dailyBook() { try { const b = JSON.parse(localStorage.getItem(DAILY_KEY)); if (b && typeof b.days === 'object') return b; } catch {} return { days: {} }; }
+function dailyStreak(b) { let n = 0; const d = new Date(); for (;;) { const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; if (!(b.days[k] > 0)) break; n++; d.setDate(d.getDate() - 1); } return n; }
+function dailyLap(t) {
+  const b = dailyBook(), k = today(), old = b.days[k] || 0;
+  if (old && t >= old) { note(`Lap ${fmt(t)} — today's best is ${fmt(old)}`); return false; }
+  b.days[k] = +t.toFixed(3);
+  const keep = Object.keys(b.days).sort().slice(-60); b.days = Object.fromEntries(keep.map((d) => [d, b.days[d]]));
+  localStorage.setItem(DAILY_KEY, JSON.stringify(b));
+  const pay = old ? 100 : 500 + Math.min(6, dailyStreak(b) - 1) * 100;      // more for every day in a row
+  profile.credits += pay; saveProfile();
+  note(old ? `New best today ${fmt(t)} · +${pay} credits` : `Today's lap set: ${fmt(t)} · +${pay} credits${dailyStreak(b) > 1 ? ` · ${dailyStreak(b)} days in a row` : ''}`);
+  lap.best = t;
+  return true;
+}
+function dailyText() {
+  const D = dailyFor(today()), b = dailyBook(), best = b.days[D.day], s = dailyStreak(b);
+  return `${ROUTES[D.route].name} in the ${CARS[D.car].name}, ${['day', 'evening', 'night'][D.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow'][D.weather]}. Set your best lap of the day with no upgrades. ${best ? `Your best today: ${fmt(best)}.` : 'No lap yet today.'}${s > 1 ? ` ${s} days in a row.` : ''} A new one comes at midnight.`;
+}
 function aimCareer() { if (careerOn) mode = career.event.chase ? 4 : 0; }
 aimCareer();
 const upRow = el('upRow');
@@ -958,7 +991,7 @@ wire('springRow', (v) => setSetup({ springs: v }));
 wire('balanceRow', (v) => setSetup({ balance: v }));
 wire('weatherRow', (v) => setWeather(v));
 wire('qualityRow', (v) => setQuality(v));
-wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; careerOn = v === 7; localStorage.setItem('ridgeline-run.career', careerOn ? '1' : '0'); if (careerOn) { aimCareer(); dirty = true; syncMenu(); return; } rule = RULES[v] ?? null; localStorage.setItem('ridgeline-run.rule', rule ? String(v) : ''); battleOn = v === 6; localStorage.setItem('ridgeline-run.battle', battleOn ? '1' : '0'); if (battleOn || rule) v = 0; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
+wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; careerOn = v === 7; localStorage.setItem('ridgeline-run.career', careerOn ? '1' : '0'); dailyOn = v === 11; localStorage.setItem('ridgeline-run.daily', dailyOn ? '1' : ''); if (dailyOn) v = 2; if (careerOn) { aimCareer(); dirty = true; syncMenu(); return; } rule = RULES[v] ?? null; localStorage.setItem('ridgeline-run.rule', rule ? String(v) : ''); battleOn = v === 6; localStorage.setItem('ridgeline-run.battle', battleOn ? '1' : '0'); if (battleOn || rule) v = 0; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
 wire('lapsRow', (v) => { raceLaps = v; localStorage.setItem('ridgeline-run.laps', String(v)); dirty = true; syncMenu(); });
 wire('rivalRow', (v) => { rivalCount = v; localStorage.setItem('ridgeline-run.rivals', String(v)); dirty = true; syncMenu(); });
 wire('levelRow', (v) => { level = v; localStorage.setItem('ridgeline-run.level', String(v)); dirty = true; syncMenu(); });
@@ -999,12 +1032,20 @@ function startSession(on = null) {
   showResults(false);
   cond = on ? { time: on.time, weather: on.weather } : null; skyRnd = on ? makeRng(on.seed) : Math.random; keys.clear();
   if (on) { ownPaint ??= car.paint; car.paint = on.paint; car.setCar(on.car); }
+  else if (!(dailyOn && mode === 2)) { const own = savedInt(CAR_KEY, 0, CARS.length - 1, 0); if (car.index !== own || ownPaint !== null) { car.paint = ownPaint ?? car.paint; ownPaint = null; car.setCar(own); } }
   replay.clear();
   lap.running = false; lap.time = 0;
   car.nitro = 1; car.damage = 0; car.dirt = 0; car.repairBody(); wreck.reset(); crew.reset(car); car.fuel = 1; car.freshTyres(mode === 2 ? 78 : 48); warned = 0;
   car.tyres.rate = mode === 2 || mode === 4 ? 0 : 1;            // time trials and chases are run on the same tyres and tank throughout
   // repaired and washed before every start
   let L = { time, weather }, laps = raceLaps;
+  if (dailyOn && mode === 2 && !on && !careerOn) {
+    const D = dailyFor(today());
+    if (D.route !== route) { changeRoute(D.route, true); return; }
+    ownPaint ??= car.paint; car.paint = D.paint; car.setCar(D.car);
+    L = cond = { time: D.time, weather: D.weather };
+    lap.best = dailyBook().days[D.day] || 0;
+  }
   if (careerOn && !on) {
     const E = career.event; aimCareer();
     if (E.route !== route) { changeRoute(E.route, true); return; }
@@ -1018,7 +1059,7 @@ function startSession(on = null) {
     L = R; laps = R.laps;
   }
   if (on) { L = on; laps = on.laps; }
-  dirty = false; style.reset(); tuneCar(); worst = 0; won = []; careerSaid = '';
+  dirty = false; style.reset(); tuneCar(); if (dailyOn && mode === 2) Object.assign(car.tune, { engine: 1, tyres: 1, brakes: 1, nitro: 1, armour: 1 }); worst = 0; won = []; careerSaid = '';
   resetSky();
   applyLook(L.time, L.weather);
   pace.halve = false; pace.uneven = 0; pace.settle = 30;      // each event gets a fresh chance at the screen's full speed
@@ -1291,9 +1332,10 @@ function syncMenu() {
   mark('stripeRow', looks[0]); mark('tintRow', looks[1]); mark('rimRow', looks[3]); mark('flameRow', looks[4]); if (document.activeElement !== el('numBox')) el('numBox').value = looks[2] || ''; el('tintRow').style.display = looks[0] ? '' : 'none';
   mark('paintRow', car.paint); mark('carRow', car.index); mark('timeRow', time); mark('weatherRow', weather); mark('qualityRow', quality);
   mark('gearboxRow', car.manual ? 1 : 0); mark('tyreRow', setup.tyres); mark('gearingRow', setup.gearing); mark('springRow', setup.springs); mark('balanceRow', setup.balance);
-  mark('modeRow', careerOn ? 7 : mode === 0 && rule ? RULE_V[rule] : mode === 0 && battleOn ? 6 : mode); mark('rivalRow', rivalCount); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
+  mark('modeRow', careerOn ? 7 : dailyOn && mode === 2 ? 11 : mode === 0 && rule ? RULE_V[rule] : mode === 0 && battleOn ? 6 : mode); mark('rivalRow', rivalCount); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
   document.body.classList.toggle('online', mode === 5); document.body.classList.toggle('onrace', online.live);
   const E = career.event;
+  { const D = dailyFor(today()), best = dailyBook().days[D.day]; const s = dailyStreak(dailyBook()); el('dailyLine').textContent = `Today: ${ROUTES[D.route].name}, ${CARS[D.car].name}${best ? ` · best ${fmt(best)}` : ''}${s > 1 ? ` · ${s} days in a row` : ''}`; }
   el('careerLine').textContent = career.done ? 'Completed. Drive the last event again' : `Event ${career.step + 1} of ${EVENTS.length}: ${E.name}`;
   for (const b of upRow.children) {
     const u = UPGRADES.find((q) => q.id === b.dataset.id), n = career.of(car.spec.name)[u.id], cost = career.cost(car.spec.name, u.id);
@@ -1309,7 +1351,7 @@ function syncMenu() {
   el('credits').textContent = `${profile.credits} credits`;
   const fresh = !started || dirty;
   const round = champ && champ.round < ROUNDS.length ? champ.round : 0;
-  el('go').textContent = fresh ? careerOn ? `Start: ${E.name}` : [rule ? ({ last: 'Start the fight', knockout: 'Start the knockout', hunt: 'Start the pursuit' }[rule]) : battleOn ? 'Start the battle' : 'Start race', round ? `Start round ${round + 1}` : 'Start championship', 'Start time trial', 'Start free drive', 'Start the chase', ''][mode] : 'Resume';
+  el('go').textContent = fresh ? careerOn ? `Start: ${E.name}` : [rule ? ({ last: 'Start the fight', knockout: 'Start the knockout', hunt: 'Start the pursuit' }[rule]) : battleOn ? 'Start the battle' : 'Start race', round ? `Start round ${round + 1}` : 'Start championship', dailyOn ? 'Start the daily challenge' : 'Start time trial', 'Start free drive', 'Start the chase', ''][mode] : 'Resume';
   const ob = mode === 5 ? online.button() : null;
   if (ob) el('go').textContent = ob.text || '';
   el('go').style.display = ob?.hidden ? 'none' : ''; el('go').disabled = !!ob?.off;
@@ -1319,7 +1361,7 @@ function syncMenu() {
   el('menuSub').textContent = mode === 5 ? 'Race real people, live. Create a room and send the link, or join with a code.' : fresh ? careerOn ? `${E.name}: ${ROUTES[E.route].name}, ${['day', 'evening', 'night', 'dusk'][E.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow'][E.weather]}. ${E.chase ? 'Get away from the police.' : `${E.rule === 'knockout' ? 'Knockout: last place goes out every 30 seconds' : E.rule === 'last' ? 'Four hits and you are out' : `${E.boss ? `Race ${E.boss.name}, who has never been beaten, ` : E.battle ? 'A battle race, ' : ''}${E.laps} lap${E.laps > 1 ? 's' : ''}`}. ${E.place === 1 ? 'Win' : `Finish ${nth(E.place)} or better`} to move on.`} Pays ${E.pay} credits.` : [
     rule === 'hunt' ? `${ROUTES[route].name}. You are the police. Street racers have a head start: stay right on each one until it pulls over, before it gets away. Four minutes.` : rule === 'knockout' ? `${ROUTES[route].name}. Every 30 seconds the car in last place goes out. Powers are allowed. Be the one who is left.` : rule === 'last' ? `${ROUTES[route].name}. Every car can take four hits. Collect powers, ram, and be the last car running.` : battleOn ? `${ROUTES[route].name}, ${km} km. Drive through the glowing crates for a power, then use it on your rivals. Ram with the nitro on to spin them.` : `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
     `Four rounds on the first three routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
-    `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
+    dailyOn ? `Today: ${dailyText()}` : `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
     `${ROUTES[route].name}, ${km} km. No clock, just the road and some traffic.`,
     `${ROUTES[route].name}, ${km} km. Patrol cars are after you, and the longer it lasts the harder they come. Lose them all and keep the bounty. Get boxed in and you are busted.`,
   ][mode] : 'Paused.';
