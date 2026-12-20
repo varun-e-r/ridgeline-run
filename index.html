@@ -92,6 +92,10 @@
     #menuKeys { margin-top: 14px; font-size: 12px; opacity: 0.7; line-height: 1.8; }
     #touch .gear { display: none; }
   body.manual #touch .gear { display: block; }
+  #setupBox { margin-top: 14px; }
+  #setupBox summary { cursor: pointer; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.75; padding: 6px 0; }
+  #setupBox summary small { text-transform: none; letter-spacing: 0; opacity: 0.7; margin-left: 6px; }
+  #setupBox .row:first-of-type { margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -131,6 +135,23 @@
           <button data-v="1">1 lap</button><button data-v="2">2 laps</button><button data-v="3">3 laps</button>
         </div>
       </div>
+      <details id="setupBox"><summary>Car setup <small>gears, tyres, springs, brakes</small></summary>
+      <div class="row" id="gearboxRow">
+        <button data-v="0">Automatic<small>Changes gear for you</small></button><button data-v="1">Manual<small>E up, Q down</small></button>
+      </div>
+      <div class="row" id="tyreRow" style="margin-top:8px">
+        <button data-v="0">Road tyres<small>All-round</small></button><button data-v="1">Sport tyres<small>Best when dry</small></button><button data-v="2">Wet tyres<small>Best in rain</small></button>
+      </div>
+      <div class="row" id="gearingRow" style="margin-top:8px">
+        <button data-v="0">Short gears<small>Quicker away</small></button><button data-v="1">Standard</button><button data-v="2">Long gears<small>Higher top speed</small></button>
+      </div>
+      <div class="row" id="springRow" style="margin-top:8px">
+        <button data-v="0">Soft springs<small>Calm, leans more</small></button><button data-v="1">Normal</button><button data-v="2">Stiff springs<small>Sharp, bumpier</small></button>
+      </div>
+      <div class="row" id="balanceRow" style="margin-top:8px">
+        <button data-v="0">Brakes to front<small>Stable</small></button><button data-v="1">Even</button><button data-v="2">Brakes to rear<small>Turns in, slides</small></button>
+      </div>
+      </details>
       <h2>Route</h2>
       <div class="row" id="routeRow"></div>
       <h2>Time and weather</h2>
@@ -179,7 +200,8 @@
     <div><kbd>W</kbd> Drive &nbsp; <kbd>S</kbd> Brake / reverse</div>
     <div><kbd>A</kbd><kbd>D</kbd> Steer &nbsp; <kbd>Space</kbd> Handbrake</div>
     <div><kbd>C</kbd> Camera &nbsp; <kbd>L</kbd> Lights &nbsp; <kbd>R</kbd> Reset</div>
-    <div><kbd>Esc</kbd> Menu &nbsp; <kbd>H</kbd> Hide this</div>
+    <div><kbd>T</kbd> Auto / manual &nbsp; <kbd>E</kbd><kbd>Q</kbd> Gears</div>
+    <div><kbd>F</kbd> Photo &nbsp; <kbd>Esc</kbd> Menu &nbsp; <kbd>H</kbd> Hide this</div>
   </div>
 
   <canvas id="dial" class="panel hud" width="380" height="380" aria-label="Speed and revs"></canvas>

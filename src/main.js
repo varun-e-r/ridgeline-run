@@ -57,14 +57,16 @@ window.addEventListener('keydown', (e) => {
   if (GAME_KEYS.has(e.code)) e.preventDefault();
   if (e.repeat) return;
   audio.start();
+  if (photo.on) { if (e.code === 'Enter') photo.save(); else if (e.code === 'KeyF' || e.code === 'Escape') photo.set(false); return; }
   if (e.code === 'Escape' || e.code === 'KeyP') { setMenu(!menuOpen); return; }
-  if (replay.playing) { if (e.code === 'Escape' || e.code === 'Enter') replay.stop(); return; }
+  if (replay.playing) { if (e.code === 'Escape' || e.code === 'Enter') replay.stop(); else if (e.code === 'KeyS') note(replay.slow() ? 'Slow motion' : 'Normal speed'); return; }
   if (resultsOpen) { if (e.code === 'Enter') startSession(); return; }
   if (menuOpen) { if (e.code === 'Enter') go(); return; }
   keys.add(e.code);
   if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') shiftQueue = 1;
   if (e.code === 'KeyQ' || e.code === 'ControlLeft') shiftQueue = -1;
   if (e.code === 'KeyT') setGearbox(!car.manual);
+  if (e.code === 'KeyF') { photo.set(true); return; }
   if (e.code === 'KeyR') { car.reset(); lap.running = false; note('Back on the road'); }
   if (e.code === 'KeyC') { cameraMode = (cameraMode + 1) % 3; note(['Chase camera', 'Bonnet camera', 'Driver\'s seat'][cameraMode]); }
   if (e.code === 'KeyL') { car.headlights = !car.headlights; note(car.headlights ? 'Headlights on' : 'Headlights off'); }
@@ -95,6 +97,34 @@ for (const b of document.querySelectorAll('#touch [data-k]')) {
   b.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 
+// Photo mode: the game stops, you look round the car with the mouse, and Enter saves a picture.
+const photo = {
+  on: false, view: { angle: 2.5, dist: 7, height: 1.6 },
+  set(on) {
+    photo.on = on;
+    document.body.classList.toggle('replay', on); // hides the dials and map
+    window.__game.orbit = on ? photo.view : null;
+    audio.setPaused(on);
+    if (on) note('Photo mode — drag to look round, scroll to zoom, Enter saves, F goes back');
+    else camReady = false;
+  },
+  save() {
+    draw();
+    renderer.domElement.toBlob((blob) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = `ridgeline-run-${Date.now()}.png`;
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      note('Picture saved to your downloads');
+    });
+  },
+};
+canvas.addEventListener('pointermove', (e) => {
+  if (!photo.on || !e.buttons) return;
+  photo.view.angle -= e.movementX * 0.006;
+  photo.view.height = Math.max(0.25, Math.min(6, photo.view.height + e.movementY * 0.02));
+});
+canvas.addEventListener('wheel', (e) => { if (photo.on) { e.preventDefault(); photo.view.dist = Math.max(3, Math.min(25, photo.view.dist + e.deltaY * 0.01)); } }, { passive: false });
+
 const input = { throttle: 0, brake: 0, steer: 0, handbrake: false, shiftUp: false, shiftDown: false, hold: false };
 let shiftQueue = 0;   // a gear change asked for since the last physics step: +1 up, -1 down
 let padShift = 0;
@@ -120,6 +150,9 @@ function readInput() {
     input.brake = Math.max(input.brake, pad.buttons[6]?.value || 0);
     input.handbrake = input.handbrake || !!pad.buttons[0]?.pressed;
     // shoulder buttons change gear
+    // the controller shakes on kerbs, slides, wheelspin and knocks
+    const cs = car.state, buzz = menuOpen ? 0 : Math.min(1, cs.kerb * 0.6 + cs.slip * 0.5 + cs.spin * 0.4 + (cs.offRoad ? 0.35 : 0) + shake * 0.6);
+    if (buzz > 0.08 && pad.vibrationActuator?.playEffect) pad.vibrationActuator.playEffect('dual-rumble', { duration: 60, weakMagnitude: buzz, strongMagnitude: Math.min(1, buzz * 0.7 + shake * 0.5) }).catch(() => {});
     const want = pad.buttons[5]?.pressed ? 1 : pad.buttons[4]?.pressed ? -1 : 0;
     if (want && want !== padShift) shiftQueue = want;
     padShift = want;
@@ -422,6 +455,17 @@ let look = { time: 0, weather: 0 };  // what is on screen now (a championship ro
 // t: 0 day .. 2 night (3 = starts by day and gets dark as you drive). w: 0 clear, 1 rain, 2 fog,
 // 3 = changeable. rain and wetRoad (0..1) are only passed while the weather is changing.
 const lerp = (a, b, f) => a + (b - a) * f;
+// Car setup, chosen in the menu. Tyres: 0 road, 1 sport (best in the dry, poor in the wet), 2 wet-weather.
+const TYRE_DRY = [1, 1.06, 0.94], TYRE_WET = [1, 1.45, 0.4];
+const SETUP_KEY = 'ridgeline-run.setup';
+const setup = { tyres: 0, gearing: 1, springs: 1, balance: 1, ...JSON.parse(localStorage.getItem(SETUP_KEY) || '{}') };
+function setSetup(part) {
+  Object.assign(setup, part);
+  localStorage.setItem(SETUP_KEY, JSON.stringify(setup));
+  car.setSetup(setup);
+  applyLook(look.t ?? time, look.weather === 2 ? 2 : 0, look.rain ?? 0, look.wetRoad ?? 0);
+  syncMenu();
+}
 function applyLook(t, w, rain = w === 1 ? 1 : 0, wetRoad = rain) {
   if (t === 3) t = 0;
   if (w === 3) w = 0;
@@ -433,7 +477,7 @@ function applyLook(t, w, rain = w === 1 ? 1 : 0, wetRoad = rain) {
   if (dark !== lookDark) { lookDark = dark; car.headlights = dark; }
   car.beamPower = lerp(500, 1700, night);
   car.envLevel = lerp(lerp(1, 0.1, night), 0.05, late) * (rain > 0.3 || w === 2 ? 0.7 : 1);
-  car.mods.grip = 1 - 0.22 * wetRoad;       // a wet road has less grip
+  car.mods.grip = TYRE_DRY[setup.tyres] * (1 - 0.22 * wetRoad * TYRE_WET[setup.tyres]); // a wet road has less grip
   race.setGrip(1 - 0.2 * wetRoad);
   race.setLights(dark, car.envLevel);
   traffic.setLights(dark, car.envLevel);
@@ -544,6 +588,11 @@ PAINTS.forEach((p, i) => {
 });
 wire('paintRow', (v) => { car.setPaint(v); localStorage.setItem('ridgeline-run.paint', String(v)); syncMenu(); });
 wire('timeRow', (v) => setTime(v, true));
+wire('gearboxRow', (v) => { setGearbox(!!v); syncMenu(); });
+wire('tyreRow', (v) => setSetup({ tyres: v }));
+wire('gearingRow', (v) => setSetup({ gearing: v }));
+wire('springRow', (v) => setSetup({ springs: v }));
+wire('balanceRow', (v) => setSetup({ balance: v }));
 wire('weatherRow', (v) => setWeather(v));
 wire('qualityRow', (v) => setQuality(v));
 wire('modeRow', (v) => { mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
@@ -651,6 +700,7 @@ function syncMenu() {
     b.style.opacity = profile.routes[i] ? '' : '0.6';
   });
   mark('paintRow', car.paint); mark('carRow', car.index); mark('timeRow', time); mark('weatherRow', weather); mark('qualityRow', quality);
+  mark('gearboxRow', car.manual ? 1 : 0); mark('tyreRow', setup.tyres); mark('gearingRow', setup.gearing); mark('springRow', setup.springs); mark('balanceRow', setup.balance);
   mark('modeRow', mode); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
   el('raceOpts').style.display = mode < 2 ? '' : 'none';
   el('lapsRow').style.display = mode === 0 ? '' : 'none';
@@ -679,7 +729,7 @@ function setMenu(open) {
 
 // ---------- replay: the race again, from outside cameras ----------
 const replay = (() => {
-  let frames = [], skip = 0, t = 0, shot = -1;
+  let frames = [], skip = 0, t = 0, shot = -1, rate = 1;
   const camAt = new THREE.Vector3();
   const api = {
     playing: false,
@@ -695,9 +745,9 @@ const replay = (() => {
     play() {
       if (frames.length < 60) return;
       showResults(false);
-      api.playing = true; t = 0; shot = -1;
+      api.playing = true; t = 0; shot = -1; rate = 1;
       document.body.classList.add('replay');
-      note('Replay — press Esc to go back');
+      note('Replay — S for slow motion, Esc to go back');
     },
     stop() {
       api.playing = false;
@@ -706,8 +756,9 @@ const replay = (() => {
       camReady = false;
       showResults(true);
     },
+    slow() { rate = rate === 1 ? 0.25 : 1; return rate < 1; },
     update(dt) {
-      t += dt * 30;
+      t += dt * 30 * rate;
       const i = Math.floor(t), k = t - i;
       if (i >= frames.length - 1) { api.stop(); return; }
       const a = frames[i], b = frames[i + 1], mix = (j) => a[j] + (b[j] - a[j]) * k;
@@ -830,7 +881,7 @@ function frame(now) {
   const inp = readInput();
   if (replay.playing) {
     replay.update(dt);
-  } else if (!menuOpen && !resultsOpen) {
+  } else if (!menuOpen && !resultsOpen && !photo.on) {
     updateSky(dt);
     acc += dt;
     while (acc >= STEP) { tick(STEP, inp); acc -= STEP; }
@@ -860,6 +911,7 @@ function frame(now) {
 car.setPaint(Number(localStorage.getItem('ridgeline-run.paint')) || 0);
 car.manual = localStorage.getItem(GEARBOX_KEY) === '1';
 document.body.classList.toggle('manual', car.manual);
+car.setSetup(setup);
 ghost.load();
 setQuality([0, 1, 2].includes(quality) ? quality : 2);
 applyLook(time, weather);

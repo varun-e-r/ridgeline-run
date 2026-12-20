@@ -18,14 +18,20 @@ export const GEARS = 6, REDLINE = 7200, IDLE = 900;
 const torque = (r) => clamp(0.5 + 1.45 * r - 1.1 * r * r, 0, 1);
 const DRAG = 0.0011, ROLL = 0.25;
 // Works out a car's pull in every gear from its top speed, so the top gear just reaches that speed.
-export function powertrain(H) {
-  const tops = GEAR_SHARE.map((g) => g * H.vmax);
+// gearing: 1 = standard; below 1 = shorter gears (quicker off the line, lower top speed).
+export function powertrain(H, gearing = 1) {
+  const tops = GEAR_SHARE.map((g) => g * H.vmax * gearing);
   const c = ((DRAG * H.vmax * H.vmax + ROLL) * GEAR_SHARE[GEARS]) / (H.engine * torque(1 / GEAR_SHARE[GEARS]));
-  const thrust = (g, v) => (v >= tops[g] ? 0 : (H.engine * c / GEAR_SHARE[g]) * torque(Math.max(0.14, v / tops[g])));
+  const thrust = (g, v) => (v >= tops[g] ? 0 : (H.engine * c / (GEAR_SHARE[g] * gearing)) * torque(Math.max(0.14, v / tops[g])));
   // the best the car can do at this speed in any gear, limited by what the rear tyres can put down
   const best = (v, grip = H.grip) => { let b = 0; for (let g = 1; g <= GEARS; g++) b = Math.max(b, thrust(g, v)); return Math.min(b, grip * 0.82); };
   return { tops, thrust, best };
 }
+// Setup choices. Each list is [first option, standard, last option].
+const GEARING = [0.9, 1, 1.09];          // short, standard, long
+const SPRING = [1.45, 1, 0.62];          // soft, normal, stiff: how far the body moves
+const TURN_IN = [8, 10, 13];             // soft, normal, stiff: how quickly the car answers the wheel
+const BIAS = [0.16, 0.08, 0.0];          // brakes to the front, even, to the rear: front grip lost under braking
 // Small ripples in the road surface, in metres before scaling.
 const rough = (x, z) => Math.sin(x * 1.9 + z * 0.7) + Math.sin(x * 0.53 - z * 2.1) + Math.sin((x + z) * 3.7) * 0.5;
 
@@ -47,7 +53,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     index = ((index % CARS.length) + CARS.length) % CARS.length;
     spec = CARS[index];
     H = spec.handling;
-    PT = powertrain(H);
+    PT = powertrain(H, GEARING[api?.setup.gearing ?? 1]);
     if (model) {
       mesh.remove(model);
       model.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.isLight) o.dispose(); });
@@ -157,12 +163,13 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     // Steering: less lock at speed, and the wheel turns smoothly rather than instantly.
     // The lock is also capped by what the front tyres can hold. Hard braking and hard power
     // both take some of that away, so the car runs wide if you ask for everything at once.
-    const frontShare = 1 - 0.1 * s.spin - 0.08 * s.brk * s.brk;
+    const U = api.setup;
+    const frontShare = 1 - 0.1 * s.spin - BIAS[U.balance] * s.brk * s.brk;
     const gripSteer = Math.atan((H.wheelbase * grip * frontShare * 1.15) / Math.max(1, vf * vf));
     const maxSteer = Math.min(H.lock / (1 + Math.abs(vf) / 14), gripSteer);
     // a badly damaged car pulls to one side
     const pull = hurt > 0.5 ? (hurt - 0.5) * 0.25 * Math.min(1, Math.abs(vf) / 15) : 0;
-    s.steer += ((inp.steer + pull) * maxSteer - s.steer) * (1 - Math.exp(-10 * dt));
+    s.steer += ((inp.steer + pull) * maxSteer - s.steer) * (1 - Math.exp(-TURN_IN[U.springs] * dt));
 
     // Forward forces.
     let a = 0, drive = 0, spin = 0;
@@ -200,7 +207,9 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     // grip fades a little more, so a slide builds and recovers gradually.
     const use = Math.max(vf > 0.5 ? s.brk * 0.9 : 0, traction > 0 ? Math.min(1, drive / traction) : 0);
     const sliding = Math.min(1, Math.abs(vl) / 7);
-    const share = Math.sqrt(1 - 0.3 * use * use) * (1 - 0.3 * s.spin) * (1 - 0.18 * sliding);
+    // brakes set to the rear leave the back of the car light under braking, so it turns in more keenly but slides sooner
+    const rearLight = vf > 0.5 ? (U.balance - 1) * 0.1 * s.brk : 0;
+    const share = Math.sqrt(1 - 0.3 * use * use) * (1 - 0.3 * s.spin) * (1 - 0.18 * sliding) * (1 - Math.max(0, rearLight));
     const gripLimit = (inp.handbrake ? 5 : grip * share) * (off ? 0.55 : 1);
     const want = -vl * (1 - Math.exp(-(inp.handbrake ? 3 : 12) * dt));
     const dvl = clamp(want, -gripLimit * dt, gripLimit * dt);
@@ -253,8 +262,9 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     s.kerb += (Math.min(1, onKerb / 2) - s.kerb) * (1 - Math.exp(-20 * dt));
     const still = Math.min(1, sp / 2);                                // a parked car sits level
     const springTo = (key, vk, target, w, z) => { B[vk] += (w * w * (target - B[key]) - 2 * z * w * B[vk]) * dt; B[key] += B[vk] * dt; };
-    springTo('roll', 'vr', s.aLat * 0.0034 + ((hRight - hLeft) / TRACK_W) * still, 13, 0.5);
-    springTo('pitch', 'vp', -s.aLong * 0.0021 - ((hF - hR) / H.wheelbase) * still, 12, 0.5);
+    const soft = SPRING[U.springs], bump = 1 / soft;                  // stiff springs lean less but pass on more of each bump
+    springTo('roll', 'vr', s.aLat * 0.0034 * soft + ((hRight - hLeft) / TRACK_W) * still * bump, 13 / Math.sqrt(soft), 0.5);
+    springTo('pitch', 'vp', -s.aLong * 0.0021 * soft - ((hF - hR) / H.wheelbase) * still * bump, 12 / Math.sqrt(soft), 0.5);
     springTo('heave', 'vh', ((hF + hR) / 2 - 0.003) * still, 16, 0.4);
     B.roll = clamp(B.roll, -0.07, 0.07); B.pitch = clamp(B.pitch, -0.06, 0.06); B.heave = clamp(B.heave, -0.05, 0.06);
 
@@ -366,7 +376,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     });
   }
 
-  const api = { dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+  const api = { setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;
