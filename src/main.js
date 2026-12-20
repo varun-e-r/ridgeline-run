@@ -524,14 +524,14 @@ function setQuality(q) {
   localStorage.setItem('ridgeline-run.quality', String(q));
   renderer.setPixelRatio(q === 0 ? 1 : Math.min(window.devicePixelRatio, q === 1 ? 1.5 : 2));
   world.sun.castShadow = q > 0;
-  const size = q === 2 ? 2048 : 1024;
+  const size = q >= 2 ? 2048 : 1024;
   if (world.sun.shadow.mapSize.x !== size) {
     world.sun.shadow.mapSize.set(size, size);
     world.sun.shadow.map?.dispose();
     world.sun.shadow.map = null;
   }
   world.grass.visible = q > 0;
-  if (q === 2 && !post) { try { post = createPost(renderer, scene, camera); } catch (e) { console.warn('No picture effects on this device', e); post = null; } }
+  if (q === 3 && !post) { try { post = createPost(renderer, scene, camera); post.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio()); } catch (e) { console.warn('No picture effects on this device', e); post = null; } }
   resize();
   syncMenu();
 }
@@ -867,9 +867,9 @@ function updateEffects(dt, inp) {
   car.wet = look.weather === 1;
   effects.update(dt, renderer.domElement.height, camera.fov, look.time ? 0.25 : 1);
 }
-// Draws the picture. On High quality it goes through the glow and speed-blur step.
+// Draws the picture. On Ultra quality it goes through the glow and speed-blur step.
 function draw() {
-  if (post && quality === 2) {
+  if (post && quality === 3) {
     const v = Math.abs(car.state.speed);
     const blur = menuOpen || replay.playing ? 0 : Math.min(1, Math.max(0, (v - 28) / 45)) * (cameraMode === 0 ? 1 : 0.6);
     post.render(blur, look.time === 0 ? 0.16 : 0.26);
@@ -913,7 +913,7 @@ car.manual = localStorage.getItem(GEARBOX_KEY) === '1';
 document.body.classList.toggle('manual', car.manual);
 car.setSetup(setup);
 ghost.load();
-setQuality([0, 1, 2].includes(quality) ? quality : 2);
+setQuality([0, 1, 2, 3].includes(quality) ? quality : 2);
 applyLook(time, weather);
 setMenu(true);
 // a championship round on the other route: the page reloaded to build it, so carry straight on
@@ -924,7 +924,7 @@ requestAnimationFrame(frame);
 //   __game.step(120, { throttle: 1 })  runs 2 seconds of driving.
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
-  setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get menuOpen() { return menuOpen; },
+  setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
   set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
