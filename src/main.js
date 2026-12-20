@@ -5,6 +5,7 @@ import { loadPeople, buildCrowd } from './people.js';
 import { createWreck } from './wreck.js';
 import { createCrew } from './crew.js';
 import { createPads } from './pads.js';
+import { createOfficers } from './officers.js';
 import { buildTrack } from './track.js';
 import { buildWorld } from './world.js';
 import { createCar } from './car.js';
@@ -173,6 +174,7 @@ let cameraMode = 0; // 0 chase, 1 bonnet
 window.addEventListener('keydown', (e) => {
   if (GAME_KEYS.has(e.code)) e.preventDefault();
   if (e.repeat) return;
+  if (e.code === 'Enter' && ending && !ending.away && ending.t > 1.5 && later && !resultsOpen && !menuOpen) { later.t = 0; return; }   // skips the arrest
   if (pads.busy) { if (e.code === 'Escape') pads.stopWizard(); return; }
   audio.start();
   if (photo.on) { if (e.code === 'Enter') photo.save(); else if (e.code === 'KeyF' || e.code === 'Escape') photo.set(false); return; }
@@ -512,6 +514,7 @@ function updateMap() {
     mapCtx.fillStyle = r.police ? (Math.floor(performance.now() / 180) % 2 ? '#ff3b3b' : '#3b7bff') : '#5ec8ff'; mapCtx.strokeStyle = '#06202e'; mapCtx.lineWidth = 3;
     mapCtx.beginPath(); mapCtx.arc(MAP.ox + r.x * MAP.scale, MAP.oz + r.z * MAP.scale, 9, 0, Math.PI * 2); mapCtx.stroke(); mapCtx.fill();
   }
+  if (officers.strip) { const S = officers.strip; mapCtx.strokeStyle = '#ffd21f'; mapCtx.lineWidth = 7; mapCtx.beginPath(); mapCtx.moveTo(MAP.ox + (S.x + S.fz * 45) * MAP.scale, MAP.oz + (S.z - S.fx * 45) * MAP.scale); mapCtx.lineTo(MAP.ox + (S.x - S.fz * 45) * MAP.scale, MAP.oz + (S.z + S.fx * 45) * MAP.scale); mapCtx.stroke(); }
   mapCtx.save();
   mapCtx.translate(MAP.ox + s.x * MAP.scale, MAP.oz + s.z * MAP.scale);
   mapCtx.rotate(Math.atan2(Math.cos(s.yaw), Math.sin(s.yaw)) + Math.PI / 2); // arrow points the way the car faces
@@ -569,8 +572,8 @@ function updateHud() {
   // a badly knocked car has a cracked windscreen, seen from the bonnet and driver's views
   el('crack').style.opacity = cameraMode !== 0 && !menuOpen && !replay.playing ? Math.min(1, Math.max(0, (car.damage - 0.3) * 2.5)) : 0;
   const T = car.tyres, life = Math.round((1 - T.wear) * 100), hot = T.temp > 108, cold = T.temp < 55;
-  el('tyreInfo').textContent = `Tyres ${life}% · ${Math.round(T.temp)}°${hot ? ' hot' : cold ? ' cold' : ''}`;
-  el('tyreInfo').style.color = life < 18 ? '#ff7a5c' : hot ? '#ffb07a' : cold ? '#9fd0ff' : life < 40 ? '#ffd27a' : '';
+  el('tyreInfo').textContent = T.flat > 0.1 ? 'Tyres burst' : `Tyres ${life}% · ${Math.round(T.temp)}°${hot ? ' hot' : cold ? ' cold' : ''}`;
+  el('tyreInfo').style.color = life < 18 || T.flat > 0.1 ? '#ff7a5c' : hot ? '#ffb07a' : cold ? '#9fd0ff' : life < 40 ? '#ffd27a' : '';
   const fuel = Math.ceil(car.fuel * 100);
   el('fuelInfo').textContent = fuel > 0 ? `Fuel ${fuel}%` : 'Out of fuel';
   el('fuelInfo').style.color = fuel < 10 ? '#ff7a5c' : fuel < 25 ? '#ffd27a' : '';
@@ -620,8 +623,10 @@ function placeCamera(dt) {
   const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
   if (ending && !ending.away && !menuOpen) { // busted: the camera pulls out and circles the stopped car
     ending.t += dt;
-    const a = s.yaw + 2.5 + ending.t * 0.3, r = 8.5 + Math.min(4, ending.t * 1.4);
-    camera.position.set(s.x + Math.sin(a) * r, s.y + 2.2 + Math.min(1.8, ending.t * 0.5), s.z + Math.cos(a) * r);
+    // round behind to the driver's side, where the officers come
+    if (ending.t > 2.2) el('bustFx').classList.add('late');
+    const a = s.yaw + 3.5 - ending.t * 0.27, r = 9.5 - Math.min(2.6, ending.t * 0.5);
+    camera.position.set(s.x + Math.sin(a) * r, s.y + 2.9 - Math.min(0.9, ending.t * 0.15), s.z + Math.cos(a) * r);
     camera.lookAt(s.x, s.y + 0.7, s.z);
     camera.fov = 48;
     camera.updateProjectionMatrix();
@@ -954,7 +959,7 @@ function startSession() {
   pace.halve = false; pace.uneven = 0; pace.settle = 30;      // each event gets a fresh chance at the screen's full speed
   loadTraffic(world.envMap).then((t) => world.roadside.userData.park(t));   // in case they did not arrive the first time
   traffic.stop(); police.stop(); chaseOver = false; chaseRun++; audio.siren(0); later = null;
-  ending = null; heli.stop(); audio.chopper(0); el('bustFx').className = ''; document.body.classList.remove('ending');
+  officers.reset(); ending = null; heli.stop(); audio.chopper(0); el('bustFx').className = ''; document.body.classList.remove('ending');
   flagKind = ''; flagHold = 0; el('flag').className = 'hud';   // no flag left over from the last run
   if (mode < 2) {
     const slot = race.start({ laps, level, playerCar: car.index });
@@ -1000,10 +1005,12 @@ function runLater(dt) {
   if (later.t <= 0) { const fn = later.fn; later = null; fn(); }
 }
 // ---------- police chase: how it ends ----------
-let chaseOver = false, chaseRun = 0;
+let chaseOver = false, chaseRun = 0, spikeNote = null;
 let ending = null;                 // the closing scene of a chase: { t, away }
 const heli = createHeli(scene);
-const LEVEL_NOTES = { 2: 'another car, and a helicopter ahead of you', 3: 'road block ahead!', 4: 'faster cars, road block ahead!', 5: 'they corner harder, road block ahead!', 6: 'everything they have, road blocks all the way' };
+const officers = createOfficers(scene, track, world.info);
+officers.loaded.then(() => { if (warmed && menuOpen) warmUp(); });
+const LEVEL_NOTES = { 2: 'another car, and a helicopter ahead of you', 3: 'road block ahead!', 4: 'faster cars, road block and spike strip ahead!', 5: 'they corner harder, road block ahead!', 6: 'everything they have, road blocks all the way' };
 const heliLead = { x: 0, y: 0, z: 0 };
 // The helicopter flies over the road some way ahead of you, so it stays in view through the bends.
 function updateHeli(dt) {
@@ -1032,7 +1039,8 @@ function endChase(away) {
   el('bustFx').className = away ? 'show away' : 'show busted';
   document.body.classList.toggle('ending', !away);
   keys.clear();
-  after(away ? 2.8 : 5.5, () => {
+  if (!away) officers.bust(police.cars, car);
+  after(away ? 2.8 : 9, () => {
     if (!police.active || run !== chaseRun) return;   // a new run has started since
     resultsOpen = true; document.body.classList.add('results'); audio.setPaused(true);
     el('bustFx').className = ''; document.body.classList.remove('ending');
@@ -1242,6 +1250,19 @@ function tick(dt, inp) {
     knock(p.impact * 0.4);                    // patrol cars lean on you rather than wreck you
     if (p.event === 'level') { note(`Level ${p.level}: ${LEVEL_NOTES[p.level]}`); audio.beep(520, 0.25); }
     else if (p.block) { note('Road block ahead!'); audio.beep(520, 0.25); }
+    // from level 4 a spike strip waits some way behind each road block
+    if (police.state === 'chase' && police.level >= 4 && (p.block || (p.event === 'level' && p.level >= 4)) && !officers.strip) {
+      const cs = car.state, T = world.info, sense = cs.vx * T.fx[cs.idx] + cs.vz * T.fz[cs.idx] < -3 ? -1 : 1;
+      const keep = officers.lay(cs.idx, 420 + Math.abs(cs.speed) * 4, sense);
+      if (keep) spikeNote = { keep };
+    }
+    const S = officers.strip;
+    if (S && spikeNote && Math.hypot(S.x - car.state.x, S.z - car.state.z) < 190) { note(`Spike strip ahead — keep ${spikeNote.keep}!`); audio.beep(880, 0.35); spikeNote = null; }
+    const spiked = officers.check(car.state);
+    if (spiked) {
+      car.puncture(spiked); audio.burst(); shake = 1.2;
+      note(spiked > 1 ? 'Tyres burst! The pit box has new ones' : 'Tyres burst on one side! The pit box has new ones');
+    }
     if (p.event === 'busted' || p.event === 'escaped') endChase(p.event === 'escaped');
   }
   if (race.state === 'racing') replay.record();
@@ -1266,7 +1287,11 @@ function tick(dt, inp) {
 let wasShifting = false, lastThr = 0;
 const wasPool = [false, false];
 function updateEffects(dt, inp) {
-  wreck.update(dt); crew.update(Math.min(dt, 0.05), car);
+  wreck.update(dt); crew.update(Math.min(dt, 0.05), car); officers.update(Math.min(dt, 0.05));
+  if (dt > 0 && car.tyres.flat > 0.85 && Math.abs(car.state.speed) > 9 && Math.random() < dt * 26) {       // running on the rims
+    const c = car.state, f0 = Math.sin(c.yaw), f1 = Math.cos(c.yaw), l = Math.random() < 0.5 ? 0.8 : -0.8, b = Math.random() < 0.5 ? 1.3 : -1.3;
+    wreck.spark(c.x + f0 * b + f1 * l, c.y + 0.08, c.z + f1 * b - f0 * l, c.vx * 0.5, 0.7, c.vz * 0.5, 3, 2);
+  }
   const drag = dt > 0 ? car.shakeParts() : null;
   if (drag && Math.random() < dt * 45) {                        // a hanging bumper scrapes along the road
     const c = car.state, f0 = Math.sin(c.yaw), f1 = Math.cos(c.yaw), l = drag.side * 0.8;
@@ -1459,7 +1484,7 @@ requestAnimationFrame(frame);
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
-  police, heli, wreck, crew, PIT, pads, storm, applyLook, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  police, heli, wreck, crew, PIT, pads, storm, applyLook, officers, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
     for (let k = 0; k < n; k++) tick(STEP, i);

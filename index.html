@@ -116,6 +116,9 @@
     #bustWord { position: relative; font-size: clamp(52px, 15vw, 190px); font-weight: 900; letter-spacing: 0.06em; line-height: 1; padding: 0.08em 0.3em; border: 0.07em solid currentColor; border-radius: 0.12em; transform: rotate(-7deg); text-shadow: 0 8px 40px rgba(0,0,0,0.7); background: rgba(0,0,0,0.28); animation: stamp 0.5s cubic-bezier(0.2, 1.5, 0.4, 1) 0.35s both; }
     #bustFx.busted #bustWord { color: #ff3b30; }
     #bustFx.away #bustWord { color: #3fd06f; }
+    /* after a moment the word moves up out of the way of the arrest */
+    #bustFx.late #bustWord { translate: 0 -27vh; scale: 0.42; transition: translate 0.8s ease, scale 0.8s ease; }
+    #bustFx.late #bustSub { translate: 0 -36vh; transition: translate 0.8s ease; }
     #bustSub { position: relative; margin-top: 30px; font-size: clamp(14px, 2.2vw, 22px); font-weight: 700; color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,0.9); animation: fadeUp 0.5s ease-out 1.1s both; }
     @keyframes stamp { from { transform: rotate(-7deg) scale(3.6); opacity: 0; } to { transform: rotate(-7deg) scale(1); opacity: 1; } }
     @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }

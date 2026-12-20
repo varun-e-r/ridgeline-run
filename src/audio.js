@@ -286,6 +286,17 @@ export function createAudio() {
       g.gain.setValueAtTime(0.001, t); g.gain.exponentialRampToValueAtTime(0.5 * vol, t + 0.05); g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
       src.connect(f).connect(g).connect(ctx.destination); src.start(t, Math.random()); src.stop(t + 0.55);
     },
+    // a tyre bursting: a bang, then the air rushing out
+    burst() {
+      if (!ctx || !on) return;
+      const t = ctx.currentTime;
+      for (const [type, hz, vol, from, len] of [['lowpass', 420, 0.9, 0, 0.16], ['highpass', 2600, 0.14, 0.05, 1.1]]) {
+        const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+        src.buffer = noiseBuf; f.type = type; f.frequency.value = hz;
+        g.gain.setValueAtTime(vol, t + from); g.gain.exponentialRampToValueAtTime(0.001, t + from + len);
+        src.connect(f).connect(g).connect(ctx.destination); src.start(t + from, Math.random()); src.stop(t + from + len);
+      }
+    },
     // a car horn: two notes a third apart
     horn(vol = 0.6, seconds = 0.6) {
       if (!ctx || !on || vol < 0.03) return;
