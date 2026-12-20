@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { ROAD_HALF, WATER_Y, WORLD_RADIUS, smoothstep } from './track.js';
-import { makeRng, createChunker, createColliders, roadInfo, buildRails, buildSigns, buildGantry, buildVillages, buildRocks, buildGrass } from './scenery.js';
+import { makeRng, createChunker, createColliders, roadInfo, buildRails, buildSigns, buildGantry, buildVillages, buildRocks, buildGrass, buildTrackside } from './scenery.js';
 
 const ASSETS = 'assets/'; // relative, so the game also works from a sub-folder of a website
 
@@ -477,6 +477,7 @@ export async function buildWorld(scene, track, renderer) {
   const villages = buildVillages(track, info, colliders);
   const grass = buildGrass(track, colliders);
   scene.add(villages, grass);
+  scene.add(buildTrackside(track, info, colliders));
   scene.add(buildTrees(track, maxAniso, colliders));
   scene.add(buildRocks(track, colliders, assets.rock));
   scene.add(buildRails(track, info, colliders, assets.envMap));

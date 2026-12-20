@@ -98,6 +98,12 @@
   #setupBox .row:first-of-type { margin-top: 6px; }
   #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 55%, rgba(0,0,0,0.32) 100%); }
   #crack { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; opacity: 0; transition: opacity 0.3s; filter: drop-shadow(0 0 1px rgba(0,0,0,0.6)); }
+  #flag { position: fixed; left: 50%; top: 58px; transform: translateX(-50%); padding: 6px 16px 6px 44px; border-radius: 8px; font-size: 14px; font-weight: 700; letter-spacing: 0.04em; opacity: 0; transition: opacity 0.25s; pointer-events: none; background: rgba(10,14,18,0.78); }
+  #flag.show { opacity: 1; }
+  #flag::before { content: ''; position: absolute; left: 12px; top: 50%; width: 22px; height: 15px; margin-top: -8px; border-radius: 2px; background: #ddd; }
+  #flag.yellow::before { background: #ffd21f; } #flag.green::before { background: #2fc45a; } #flag.white::before { background: #fff; }
+  #flag.chequered::before { background: conic-gradient(#111 25%, #fff 0 50%, #111 0 75%, #fff 0) 0 0 / 8px 8px; }
+  body.touch #flag { top: 108px; }
 </style>
 </head>
 <body>
@@ -193,6 +199,7 @@
 
   <div id="racePos" class="panel hud"><b id="posText">1st</b> <span id="posOf">of 4</span><div id="raceLap">Lap 1 / 1</div></div>
   <div id="count"></div>
+  <div id="flag" class="hud"></div>
   <div id="results">
     <div id="resultsBox">
       <h1 id="resTitle">Finished</h1>
@@ -210,6 +217,7 @@
     <div><kbd>W</kbd> Drive &nbsp; <kbd>S</kbd> Brake / reverse</div>
     <div><kbd>A</kbd><kbd>D</kbd> Steer &nbsp; <kbd>Space</kbd> Handbrake</div>
     <div><kbd>C</kbd> Camera &nbsp; <kbd>L</kbd> Lights &nbsp; <kbd>R</kbd> Reset</div>
+    <div>Stop in the yellow PIT box to repair</div>
     <div><kbd>X</kbd> Nitro &nbsp; <kbd>T</kbd> Auto / manual &nbsp; <kbd>E</kbd><kbd>Q</kbd> Gears</div>
     <div><kbd>F</kbd> Photo &nbsp; <kbd>Esc</kbd> Menu &nbsp; <kbd>H</kbd> Hide this</div>
   </div>

@@ -545,3 +545,101 @@ export function buildGrass(track, colliders) {
   group.userData.count = count;
   return group;
 }
+
+// ---------- life at the trackside: footbridges, marshals with flags, and crowds ----------
+export function buildTrackside(track, info, colliders) {
+  const { N, px, py, pz } = track;
+  const ds = track.spacing;
+  const group = new THREE.Group();
+  let seed = 12345;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const at = (i, lat) => { const j = ((i % N) + N) % N; const x = px[j] - info.fz[j] * lat, z = pz[j] + info.fx[j] * lat; return [x, track.groundHeight(x, z), z]; };
+
+  // Footbridges over two of the straighter bits of road.
+  const concrete = new THREE.MeshStandardMaterial({ color: '#8d8f8c', roughness: 0.9 });
+  const steel = new THREE.MeshStandardMaterial({ color: '#2f3a44', roughness: 0.5, metalness: 0.6 });
+  const stripe = new THREE.MeshStandardMaterial({ color: '#c8281e', roughness: 0.7 });
+  for (const frac of [0.31, 0.64]) {
+    let i = Math.round(N * frac);
+    for (let k = 0; k < 120 && Math.abs(info.curv[i % N]) > 1 / 350; k++) i++;
+    i %= N;
+    const half = ROAD_HALF + 2.6, height = 5.8, yaw = Math.atan2(info.fx[i], info.fz[i]);
+    for (const sgn of [-1, 1]) {
+      const [x, y, z] = at(i, half * sgn);
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(0.9, height + 2, 1.6), concrete);
+      tower.position.set(x, y + height / 2 - 0.6, z); tower.rotation.y = yaw; tower.castShadow = true;
+      group.add(tower);
+      colliders.addCircle(x, z, 0.75);
+      colliders.addZone(x, z, 7);
+    }
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 0.9, 0.4, 2.2), concrete);
+    deck.position.set(px[i], py[i] + height, pz[i]); deck.rotation.y = yaw; deck.castShadow = true;
+    group.add(deck);
+    for (const off of [-1.05, 1.05]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 0.9, 1.0, 0.08), off < 0 ? stripe : steel);
+      rail.position.set(px[i] + info.fx[i] * off, py[i] + height + 0.7, pz[i] + info.fz[i] * off); rail.rotation.y = yaw;
+      group.add(rail);
+    }
+  }
+
+  // People: a body and a head each, drawn in one go.
+  const spots = [];   // [x, y, z, r, g, b]
+  const SHIRTS = [[0.75, 0.12, 0.1], [0.12, 0.3, 0.7], [0.9, 0.8, 0.2], [0.9, 0.9, 0.9], [0.15, 0.5, 0.25], [0.5, 0.2, 0.55], [0.1, 0.1, 0.12], [0.9, 0.5, 0.1]];
+  const crowd = (i0, i1, side, count) => {
+    for (let k = 0; k < count; k++) {
+      const i = Math.round(i0 + rnd() * (i1 - i0));
+      const [x, y, z] = at(i, side * (ROAD_HALF + 4.2 + rnd() * 4.5));
+      if (y < py[((i % N) + N) % N] - 2.5) continue;             // not down a bank or in the lake
+      spots.push([x, y, z, ...SHIRTS[Math.floor(rnd() * SHIRTS.length)]]);
+    }
+    const [cx, , cz] = at(Math.round((i0 + i1) / 2), side * (ROAD_HALF + 6.5));
+    colliders.addZone(cx, cz, Math.max(8, ((i1 - i0) * ds) / 2 + 3));
+  };
+  crowd(N - 50, N - 6, 1, 60); crowd(N - 50, N - 6, -1, 60); crowd(8, 40, -1, 40);
+  // and on the outside of the tightest bends
+  let lastBend = -1e9, bends = 0;
+  for (let i = 60; i < N - 60 && bends < 6; i++) {
+    const c = Math.abs(info.curv[i]);
+    if (c < 1 / 75 || i - lastBend < 400 / ds) continue;
+    let peak = true;
+    for (let k = -12; k <= 12; k++) if (Math.abs(info.curv[i + k]) > c) peak = false;
+    if (!peak) continue;
+    lastBend = i; bends++;
+    crowd(i - 10, i + 10, info.curv[i] > 0 ? -1 : 1, 35);        // bending right -> the outside is the left
+  }
+
+  // Marshals in orange with a yellow flag, on a little stand every half kilometre or so.
+  const flagMat = new THREE.MeshStandardMaterial({ color: '#ffd21f', roughness: 0.8, side: THREE.DoubleSide });
+  const wood = new THREE.MeshStandardMaterial({ color: '#6b5a45', roughness: 0.9 });
+  const STEP = Math.round(520 / ds);
+  for (let i = Math.round(STEP * 0.6); i < N - 40; i += STEP) {
+    const side = info.curv[i] > 0 ? -1 : 1;                      // stand on the outside
+    const [x, y, z] = at(i, side * (ROAD_HALF + 2.9));
+    const stand = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.5, 1.4), wood);
+    stand.position.set(x, y + 0.25, z);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.5, 6), wood);
+    pole.position.set(x + 0.3, y + 1.9, z);
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.45), flagMat);
+    flag.position.set(x + 0.3, y + 2.4, z + 0.3); flag.rotation.y = Math.PI / 2;
+    group.add(stand, pole, flag);
+    spots.push([x, y + 0.5, z, 1.0, 0.42, 0.05]);
+    colliders.addCircle(x, z, 0.8);
+    colliders.addZone(x, z, 4);
+  }
+
+  const bodyGeo = new THREE.CapsuleGeometry(0.2, 0.75, 3, 8).translate(0, 0.78, 0);
+  const headGeo = new THREE.SphereGeometry(0.13, 8, 6).translate(0, 1.5, 0);
+  const bodies = new THREE.InstancedMesh(bodyGeo, new THREE.MeshStandardMaterial({ roughness: 0.9 }), spots.length);
+  const heads = new THREE.InstancedMesh(headGeo, new THREE.MeshStandardMaterial({ color: '#c99a7a', roughness: 0.8 }), spots.length);
+  const m = new THREE.Matrix4(), col = new THREE.Color();
+  spots.forEach((p, k) => {
+    const sc = 0.92 + rnd() * 0.16;
+    m.makeScale(sc, sc, sc).setPosition(p[0], p[1], p[2]);
+    bodies.setMatrixAt(k, m); heads.setMatrixAt(k, m);
+    bodies.setColorAt(k, col.setRGB(p[3], p[4], p[5]));
+  });
+  bodies.castShadow = true;
+  bodies.frustumCulled = heads.frustumCulled = false;
+  group.add(bodies, heads);
+  return group;
+}

@@ -37,6 +37,52 @@ const effects = createEffects(scene);
 const race = createRace(scene, track, world.info, world.envMap);
 const traffic = createTraffic(scene, track, world.info, world.envMap);
 const rainFx = createRain(scene);
+
+// ---------- pit box: stop in it for three seconds to repair, clean and refill the car ----------
+const PIT = { idx: 26, lat: 3.1, t: 0, done: false };
+{
+  const c = document.createElement('canvas'); c.width = 256; c.height = 512;
+  const g = c.getContext('2d');
+  g.strokeStyle = '#f3d23a'; g.lineWidth = 14; g.strokeRect(10, 10, 236, 492);
+  g.fillStyle = '#f3d23a'; g.font = '800 96px ui-sans-serif, system-ui, sans-serif'; g.textAlign = 'center';
+  g.fillText('PIT', 128, 290);
+  const tex = new THREE.CanvasTexture(c); tex.anisotropy = 8;
+  const box = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 6.5).rotateX(-Math.PI / 2).rotateY(Math.PI),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }));
+  const i = PIT.idx, fx = world.info.fx[i], fz = world.info.fz[i];
+  box.position.set(track.px[i] - fz * PIT.lat, track.py[i] + 0.06, track.pz[i] + fx * PIT.lat);
+  box.rotation.y = Math.atan2(fx, fz);
+  scene.add(box);
+}
+function updatePit(dt) {
+  const s = car.state;
+  const inBox = Math.abs(s.idx - PIT.idx) <= 3 && Math.abs(s.lat - PIT.lat) < 1.4 && Math.abs(s.speed) < 1.5;
+  if (!inBox) { PIT.t = 0; PIT.done = false; return; }
+  if (PIT.done) return;
+  if (PIT.t === 0) note('Pit stop — hold still');
+  PIT.t += dt;
+  if (PIT.t > 3) {
+    PIT.done = true;
+    car.damage = 0; car.dirt = 0; car.nitro = 1; car.repairBody();
+    audio.beep(880, 0.25);
+    note('Repaired, cleaned and refilled — go!');
+  }
+}
+// ---------- flags shown at the top of the screen ----------
+let flagHold = 0, flagKind = '';
+function showFlag(kind, text, seconds) { flagKind = kind; flagHold = seconds; const f = el('flag'); f.className = `hud show ${kind}`; f.textContent = text; }
+function updateFlag(dt) {
+  // yellow while a rival is in trouble on the road just ahead
+  let yellow = false;
+  if (race.state === 'racing') for (const r of race.rivals) {
+    if (r.wide > 0) { const ahead = ((r.u - car.state.idx + track.N) % track.N) * track.spacing; if (ahead > 5 && ahead < 220) yellow = true; }
+  }
+  if (race.state === 'finished') { if (flagKind !== 'chequered') showFlag('chequered', 'Chequered flag', 6); }
+  else if (yellow && flagKind !== 'yellow') showFlag('yellow', 'Yellow flag — incident ahead', 1);
+  else if (yellow) flagHold = 1;
+  flagHold -= dt;
+  if (flagHold <= 0 && flagKind) { flagKind = ''; el('flag').className = 'hud'; }
+}
 const audio = createAudio();
 
 function resize() {
@@ -825,7 +871,9 @@ function tick(dt, inp) {
   if (r.beep) audio.beep(r.beep, r.beep > 500 ? 0.5 : 0.18);
   knock(r.impact);
   if (r.penalty) note(`Corner cut: +${r.penalty} s penalty`);
-  if (r.finalLap) note('Final lap');
+  if (r.finalLap) showFlag('white', 'Final lap', 4);
+  if (r.go) showFlag('green', 'Green flag', 2.5);
+  updatePit(dt);
   // a rival running wide kicks up dust
   for (const o of race.rivals) if (o.wide > 0 && o.wide < 1.6 && Math.abs(o.lat) > 2.9 && Math.random() < 0.5) effects.emit(o.x, o.y + 0.2, o.z, (Math.random() - 0.5) * 2, 1, (Math.random() - 0.5) * 2, 0.7, 1.3, 1, 0.3);
   if (traffic.active) knock(traffic.update(dt, car));
@@ -904,6 +952,7 @@ function frame(now) {
     replay.update(dt);
   } else if (!menuOpen && !resultsOpen && !photo.on) {
     updateSky(dt);
+    updateFlag(dt);
     acc += dt;
     while (acc >= STEP) { tick(STEP, inp); acc -= STEP; }
     car.present(acc / STEP);

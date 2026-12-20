@@ -174,7 +174,7 @@ export function createRace(scene, track, info, envMap) {
       clock += dt;
       const left = 3 - Math.floor(clock / 0.9);
       if (left !== count) { count = left; out.beep = left > 0 ? 440 : 880; }
-      if (left <= 0) { state = 'racing'; clock = 0; me.lastIdx = s.idx; } else if (clock < dt * 1.5) out.beep = 440;
+      if (left <= 0) { state = 'racing'; clock = 0; me.lastIdx = s.idx; out.go = true; } else if (clock < dt * 1.5) out.beep = 440;
       out.locked = state === 'countdown';
       return out;
     }
