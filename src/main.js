@@ -1,5 +1,6 @@
 // Game entry point: sets up the renderer, reads input, runs the loop, drives the camera and HUD.
 import * as THREE from 'three';
+import { createPost } from './post.js';
 import { buildTrack } from './track.js';
 import { buildWorld } from './world.js';
 import { createCar } from './car.js';
@@ -14,6 +15,7 @@ import { createAudio } from './audio.js';
 
 const canvas = document.getElementById('world');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+let post = null; // glow and speed blur, made when High quality is chosen
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -40,6 +42,7 @@ const audio = createAudio();
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
+  post?.setSize(w, h, renderer.getPixelRatio());
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -458,6 +461,7 @@ function setQuality(q) {
     world.sun.shadow.map = null;
   }
   world.grass.visible = q > 0;
+  if (q === 2 && !post) { try { post = createPost(renderer, scene, camera); } catch (e) { console.warn('No picture effects on this device', e); post = null; } }
   resize();
   syncMenu();
 }
@@ -545,7 +549,7 @@ function startSession() {
   showResults(false);
   replay.clear();
   lap.running = false; lap.time = 0;
-  car.damage = 0; // repaired before every start
+  car.damage = 0; car.dirt = 0; // repaired and washed before every start
   let L = { time, weather }, laps = raceLaps;
   if (mode === 1) {
     if (!champ || champ.round >= ROUNDS.length) champ = { round: 0, points: {} };
@@ -738,6 +742,7 @@ function tick(dt, inp) {
   if (wrongWay > 1.5) { note('Wrong way'); wrongWay = 0.5; }
 }
 // smoke, dust and skid marks from the rear wheels
+let wasShifting = false, lastThr = 0;
 function updateEffects(dt, inp) {
   const s = car.state, sp = car.spec;
   const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), rx = -fz, rz = fx;
@@ -766,7 +771,27 @@ function updateEffects(dt, inp) {
   if (live && car.damage > 0.4 && Math.random() < dt * 30 * car.damage) {
     effects.emit(s.x + fx * sp.axleZ, s.y + 0.8, s.z + fz * sp.axleZ, s.vx * 0.6, 1.2 + Math.random(), s.vz * 0.6, 0.6, 1.6, 0, 0.28 + car.damage * 0.3);
   }
+  // a spit of flame from the exhausts on a fast gear change or when you lift off at high revs
+  const lift = lastThr > 0.8 && s.thr < 0.6 && s.rpm > 5200;
+  if (live && ((s.shifting && !wasShifting && s.rpm > 4800 && s.thr > 0.5) || lift)) {
+    for (const side of [-0.32, 0.32]) for (let k = 0; k < 3; k++) {
+      const bz = car.tailZ - 0.08 - k * 0.1;
+      effects.emit(s.x + fx * bz + rx * side, s.y + 0.3, s.z + fz * bz + rz * side, s.vx - fx * 3, 0.2, s.vz - fz * 3, 0.16 + k * 0.05, 0.1 + Math.random() * 0.06, 2, 0.9);
+    }
+    audio.pop?.();
+  }
+  wasShifting = s.shifting; lastThr = s.thr;
+  if (live && s.kerb > 0.3) shake = Math.min(1.5, shake + s.kerb * dt * 1.2);
+  car.wet = look.weather === 1;
   effects.update(dt, renderer.domElement.height, camera.fov, look.time ? 0.25 : 1);
+}
+// Draws the picture. On High quality it goes through the glow and speed-blur step.
+function draw() {
+  if (post && quality === 2) {
+    const v = Math.abs(car.state.speed);
+    const blur = menuOpen || replay.playing ? 0 : Math.min(1, Math.max(0, (v - 28) / 45)) * (cameraMode === 0 ? 1 : 0.6);
+    post.render(blur, look.time === 0 ? 0.16 : 0.26);
+  } else renderer.render(scene, camera);
 }
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -787,7 +812,7 @@ function frame(now) {
   rain.update(dt, camera, car.state.vx, car.state.vz);
   world.follow(car.mesh.position);
   updateHud();
-  renderer.render(scene, camera);
+  draw();
   requestAnimationFrame(frame);
 }
 car.setPaint(Number(localStorage.getItem('ridgeline-run.paint')) || 0);
@@ -812,5 +837,18 @@ window.__game = {
     for (let k = 0; k < n; k++) tick(STEP, i);
     return { ...car.state };
   },
-  render() { car.present(1); race.present(1); traffic.present(1); updateCamera(1); world.follow(car.mesh.position); updateHud(); renderer.render(scene, camera); },
+  // a simple test driver: follows the road and slows for bends. grade = share of the grip it uses
+  pilot(grade = 0.7) {
+    const s = car.state, H = car.spec.handling, G = H.grip * car.mods.grip, N = track.N;
+    const j = (s.idx + Math.round(5 + s.speed * 0.35)) % N;
+    let a = Math.atan2(track.px[j] - s.x, track.pz[j] - s.z) - s.yaw; a -= Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
+    const Ld = Math.hypot(track.px[j] - s.x, track.pz[j] - s.z), v = Math.max(1, Math.abs(s.speed));
+    const delta = Math.atan((H.wheelbase * 2 * Math.sin(a)) / Math.max(3, Ld));
+    const maxS = Math.min(H.lock / (1 + v / 14), Math.atan((H.wheelbase * G) / (v * v)));
+    let allow = 1e9;
+    for (let d = 0; d < 110; d++) { const vc = Math.sqrt((grade * G) / Math.max(1e-4, Math.abs(world.info.curv[(s.idx + d) % N]))); allow = Math.min(allow, Math.sqrt(vc * vc + 16 * d * track.spacing)); }
+    return { throttle: s.speed < allow - 1 ? 1 : s.speed < allow ? 0.3 : 0, brake: s.speed > allow + 1 ? Math.min(1, (s.speed - allow) / 4) : 0, steer: Math.max(-1, Math.min(1, -delta / maxS)) };
+  },
+  drive(n, grade) { for (let k = 0; k < n; k++) tick(STEP, { handbrake: false, ...this.pilot(grade) }); return { ...car.state }; },
+  render() { car.present(1); race.present(1); traffic.present(1); updateCamera(1); world.follow(car.mesh.position); updateHud(); draw(); },
 };

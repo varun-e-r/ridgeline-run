@@ -186,9 +186,30 @@ function buildBrake(mats, outer) {
   return g;
 }
 
+// A soft dark patch on the road under a car, so it looks planted even without sunlight.
+let shadowTex = null;
+function groundShadow(halfW, noseZ, tailZ) {
+  if (!shadowTex) {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g = c.getContext('2d');
+    const grad = g.createRadialGradient(64, 64, 8, 64, 64, 64);
+    grad.addColorStop(0, 'rgba(0,0,0,0.85)'); grad.addColorStop(0.55, 'rgba(0,0,0,0.6)'); grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+    shadowTex = new THREE.CanvasTexture(c);
+  }
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(halfW * 2 + 0.9, noseZ - tailZ + 0.9).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, toneMapped: false }),
+  );
+  m.position.set(0, 0.012, (noseZ + tailZ) / 2);
+  m.name = 'ground-shadow';
+  m.renderOrder = 1;
+  return m;
+}
+
 // A soft round glow, used for the light halos.
 let glowTex = null;
-function glowTexture() {
+export function glowTexture() {
   if (glowTex) return glowTex;
   const c = document.createElement('canvas');
   c.width = c.height = 64;
@@ -298,12 +319,21 @@ export function buildFromTemplate(t, paint = 0) {
   const body = t.body.clone(true);
   const own = []; // this car's own repainted materials
   const p = PAINTS[paint];
-  if (p?.hue !== undefined && t.paint?.length) {
+  if (t.paint?.length) {
+    // every car gets its own copy of the paint, so one car can be recoloured, dirtied or scuffed alone
+    const made = new Map();
     body.traverse((o) => {
-      if (o.isMesh && t.paint.includes(o.material)) { o.material = repainted(o.material, t.def.paintHue ?? 0, p); if (!own.includes(o.material)) own.push(o.material); }
+      if (!o.isMesh || !t.paint.includes(o.material)) return;
+      if (!made.has(o.material)) {
+        const m = p?.hue !== undefined ? repainted(o.material, t.def.paintHue ?? 0, p) : o.material.clone();
+        m.userData.clean = { color: m.color.clone(), roughness: m.roughness };
+        made.set(o.material, m); own.push(m);
+      }
+      o.material = made.get(o.material);
     });
   }
   car.add(body);
+  car.add(groundShadow(dims.halfW, dims.noseZ, dims.tailZ));
   const wheels = [], pivots = [];
   for (const w of t.wheels) {
     const pivot = new THREE.Group();
@@ -357,7 +387,7 @@ export function buildFromTemplate(t, paint = 0) {
   };
   lights.set({});
   car.rotation.order = 'YXZ';
-  return { car, wheels, pivots, lights, noseZ: dims.noseZ, tailZ: dims.tailZ };
+  return { car, wheels, pivots, lights, noseZ: dims.noseZ, tailZ: dims.tailZ, paintMats: own };
 }
 
 export function buildCarModel(envMap, spec = CARS[0], colour = 0) {
@@ -573,7 +603,7 @@ export function splitBody(built) {
   const mark = (w) => { let o = w; while (o && o.parent !== car) o = o.parent; if (o) keep.add(o); };
   built.wheels.forEach(mark); built.pivots.forEach(mark);
   const body = new THREE.Group();
-  for (const c of [...car.children]) if (!keep.has(c)) body.add(c);
+  for (const c of [...car.children]) if (!keep.has(c) && c.name !== 'ground-shadow') body.add(c);
   car.add(body);
   built.body = body;
   return body;

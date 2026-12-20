@@ -1,7 +1,7 @@
 // The car's hand-written driving physics. The 3D model itself is built in carModel.js.
 import * as THREE from 'three';
 import { ROAD_HALF } from './track.js';
-import { buildCarModel, splitBody, CARS } from './carModel.js';
+import { buildCarModel, splitBody, glowTexture, CARS } from './carModel.js';
 import { RAIL_OFFSET } from './scenery.js';
 
 // The tarmac is drawn a few centimetres above the ground the physics uses; lift the car to match.
@@ -36,6 +36,8 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
   let spec = CARS[0];
   let H = spec.handling;          // engine, vmax, grip, brake, lock, wheelbase
   let PT = powertrain(H);
+  let paintMats = [], heatGlow = [], shownDirt = -1;
+  const DIRT = new THREE.Color(0.36, 0.29, 0.21);
   let gear = 1, shiftT = 0;       // forward gear in use, and seconds left of the current gear change
   // The body rides on springs above the wheels: lean in corners, dive under braking, squat under power.
   const B = { roll: 0, pitch: 0, heave: 0, vr: 0, vp: 0, vh: 0 }, B0 = { roll: 0, pitch: 0, heave: 0 };
@@ -55,6 +57,16 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     model.rotation.set(0, 0, 0);
     wheels = built.wheels; pivots = built.pivots; lights = built.lights;
     bodyG = splitBody(built);
+    paintMats = built.paintMats || [];
+    // a dull red glow inside each front wheel that shows when the brakes are hot
+    heatGlow = [];
+    for (const pv of pivots) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: '#ff5a1c', blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
+      sp.scale.setScalar(spec.wheelR * 1.25);
+      pv.getWorldPosition(sp.position); model.worldToLocal(sp.position);
+      model.add(sp); heatGlow.push(sp);
+    }
+    shownDirt = -1;
     api.noseZ = built.noseZ; api.tailZ = built.tailZ;
     mesh.add(model);
     api.index = index;
@@ -70,6 +82,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     rpm: 900, gear: 1, offRoad: false, slip: 0,
     thr: 0, brk: 0,   // pedal positions after the foot has moved (0..1)
     spin: 0,          // rear wheels spinning under power (0..1)
+    heat: 0,          // how hot the brakes are (0..1)
     kerb: 0,          // wheels on a kerb (0..1)
     shifting: false, limiter: false, aLong: 0, aLat: 0,
     lat: 0,      // metres to the right of the road centre line
@@ -255,6 +268,10 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
       if (s.limiter) rpm = REDLINE - 250 + 250 * Math.sin(performance.now() * 0.06);
     }
     s.rpm += (rpm - s.rpm) * (1 - Math.exp(-(inp.hold ? 9 : 16) * dt));
+    // brakes heat up when used hard at speed and cool in the air; mud and spray build up on the paint
+    s.heat = clamp(s.heat + (vf > 8 ? s.brk * sp * 0.012 : 0) * dt * 3 - s.heat * 0.35 * dt, 0, 1);
+    if (off && sp > 3) api.dirt = Math.min(1, api.dirt + dt * 0.05);
+    else if (api.wet && sp > 8) api.dirt = Math.min(0.6, api.dirt + dt * 0.006);
     s.gear = inp.hold ? 0 : reversing ? -1 : gear;
     s.shifting = shiftT > 0;
 
@@ -319,11 +336,28 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     mesh.rotation.set(-view.pitch, view.yaw, -view.roll);
     // the body moves on its springs; the wheels stay on the road
     view.bodyRoll = mix(B0.roll, B.roll); view.bodyPitch = mix(B0.pitch, B.pitch); view.bodyHeave = mix(B0.heave, B.heave);
-    if (bodyG) { bodyG.position.y = view.bodyHeave; bodyG.rotation.set(view.bodyPitch, 0, -view.bodyRoll); }
+    // a damaged car sits low and crooked on its springs
+    const d = api.damage;
+    if (bodyG) { bodyG.position.y = view.bodyHeave - d * 0.025; bodyG.rotation.set(view.bodyPitch + d * 0.012, 0, -view.bodyRoll - d * 0.03); }
+  }
+  // Paint shows the mud picked up off the road and the scuffs from knocks.
+  function showWear() {
+    const level = Math.round((api.dirt * 0.55 + api.damage * 0.3) * 40) / 40;
+    if (level === shownDirt) return;
+    shownDirt = level;
+    for (const m of paintMats) {
+      const c = m.userData.clean; if (!c) continue;
+      m.color.copy(c.color).lerp(DIRT, Math.min(0.75, api.dirt * 0.6)).multiplyScalar(1 - api.damage * 0.25);
+      m.roughness = Math.min(1, c.roughness + api.dirt * 0.5 + api.damage * 0.2);
+    }
   }
   function sync(dt, inp) {
     present(1);
     for (const p of pivots) p.rotation.y = -s.steer;
+    // a bent front wheel wobbles as it turns
+    if (pivots[0] && wheels[0]) pivots[0].rotation.z = api.damage > 0.35 ? Math.sin(wheels[0].rotation.x) * 0.07 * api.damage : 0;
+    for (const g of heatGlow) g.material.opacity = Math.max(0, s.heat - 0.25) * 1.2;
+    showWear();
     for (const w of wheels) w.rotation.x += (s.speed / spec.wheelR) * dt;
     lights.set({
       head: api.headlights, power: api.beamPower, env: api.envLevel,
@@ -332,7 +366,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     });
   }
 
-  const api = { manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+  const api = { dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;
