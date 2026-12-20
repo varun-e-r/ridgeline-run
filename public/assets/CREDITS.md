@@ -88,3 +88,12 @@ The licence reads: "Permission is hereby granted, free of charge, to any person 
 ## Online races
 
 PeerJS 1.5.5 (https://peerjs.com), copyright (c) 2015 Michelle Bu and Eric Zhang, MIT licence. Its free public service introduces the players' browsers to each other; the race itself goes directly between them where the networks allow it.
+
+## Real-map routes
+
+| Route | What | Source | Licence |
+|---|---|---|---|
+| Kovalam Coast | Road layout, coastline, building outlines, place and beach names (Kovalam, Vizhinjam, Thiruvananthapuram, Kerala) | © OpenStreetMap contributors — https://www.openstreetmap.org/copyright | Open Database License (ODbL) 1.0 |
+| Kovalam Coast | Ground heights | Terrain Tiles on AWS (Mapzen/Linux Foundation) — https://registry.opendata.aws/terrain-tiles/ — built from SRTM, ETOPO1 and other public sources | Free to use with attribution |
+
+Changes: the road line was smoothed only where a bend was too tight for a 9 m road, and its heights eased to gentle slopes; the sea floor was set from the coastline; buildings are drawn from their map outlines with Kerala-style colours and roofs. Houses where the map shows none, the palms and all other scenery are made up by the game.

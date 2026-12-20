@@ -3,7 +3,7 @@
 // landmarks further off (a radio mast, wind turbines, a jetty on the lake, hay bales in the fields).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ROAD_HALF, WATER_Y, WORLD_RADIUS } from './track.js';
+import { ROAD_HALF, WATER_Y, WORLD_RADIUS, THEME } from './track.js';
 import { makeRng } from './scenery.js';
 import { metres } from './photo.js';
 
@@ -362,7 +362,7 @@ export function buildPlaces(track, info, colliders, centres, photo) {
         add(new THREE.CylinderGeometry(0.08, 0.08, 58, 5).translate(0, 29, 0), steel, x, h - 0.5, z);
         add(new THREE.BoxGeometry(3.2, 2.6, 3.2).translate(0, 1.3, 0), concrete, x + 4, h - 0.3, z + 3);
         mastLights.push(x, h + 57.5, z, x, h + 30, z);
-      } else {
+      } else if (THEME !== 'kerala') {       // no wind farms on the Kerala coast
         const yaw = 0.7;
         add(new THREE.CylinderGeometry(0.85, 1.7, 46, 14).translate(0, 23, 0), white, x, h - 0.6, z);
         add(new THREE.BoxGeometry(1.9, 1.9, 5.2), white, x, h + 45.6, z, yaw);

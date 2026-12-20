@@ -6,6 +6,7 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, THEME, smoothstep } from './track.js';
 import { buildCity } from './city.js';
+import { buildKerala, palmParts } from './kerala.js';
 const LIFT = THEME === 'snow' ? 60 : 0;          // how much higher the snowy pass is than the other routes
 import { buildCoast } from './coast.js';
 import { buildPlaces } from './places.js';
@@ -125,9 +126,10 @@ function buildTerrain(track, assets) {
     col.copy(grass).lerp(dry, smoothstep(52, 80, h - LIFT + 6 * Math.sin(x * 0.02 + z * 0.017)));
     col.lerp(rock, smoothstep(82, 112, h - LIFT));
     if (THEME === 'desert') col.setRGB(1.5, 1.12, 0.74).lerp(C2.setRGB(1.25, 0.68, 0.45), smoothstep(30, 48, h + 5 * Math.sin(x * 0.013) * Math.cos(z * 0.011)));
+    if (THEME === 'kerala') { col.setRGB(0.27, 1.0, 0.2).lerp(C2.setRGB(1.3, 0.66, 0.45), 0.32 * smoothstep(0.55, 0.95, Math.sin(x * 0.011 + 1) * Math.cos(z * 0.009) + 0.25 * Math.sin(x * 0.031 + z * 0.023))); }
     if (THEME === 'city') col.setRGB(0.95, 0.95, 0.97).multiplyScalar(0.85 + 0.15 * Math.sin(x * 0.05) * Math.sin(z * 0.043));
-    col.lerp(sand, 1 - smoothstep(WATER_Y + 0.3, WATER_Y + (COAST ? 3.6 : 2.2), h));
-    col.lerp(verge, 0.6 * (1 - smoothstep(ROAD_HALF + 1, ROAD_HALF + 7, n.d)));
+    col.lerp(sand, 1 - smoothstep(WATER_Y + 0.3, WATER_Y + (COAST || THEME === 'kerala' ? 3.6 : 2.2), h));
+    col.lerp(THEME === 'kerala' ? C2.setRGB(1.25, 0.7, 0.5) : verge, 0.6 * (1 - smoothstep(ROAD_HALF + 1, ROAD_HALF + 7, n.d)));      // in Kerala the verges are red earth
     colors[i * 3] = col.r; colors[i * 3 + 1] = col.g; colors[i * 3 + 2] = col.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -192,7 +194,7 @@ float gFbm(vec2 p) { return texture2D(noiseMap, p / 64.0).r; }
     // from far off only the broad shapes are seen: bands of darker stone and thin grass
     float farK = smoothstep(90.0, 420.0, distance(cameraPosition.xz, vGround));
     vec3 broad = vec3(0.30, 0.265, 0.215) * (0.6 + 0.9 * gFbm(vGround * 0.016 + 3.0));
-    broad = mix(broad, vec3(0.2, 0.225, 0.11), ${COAST ? '0.2' : '0.75'} * smoothstep(0.46, 0.64, gFbm(vGround * 0.012 + 21.0)));
+    broad = mix(broad, vec3(0.2, 0.225, 0.11), ${COAST || THEME === 'kerala' ? '0.2' : '0.75'} * smoothstep(0.46, 0.64, gFbm(vGround * 0.012 + 21.0)));
     rockC = mix(rockC, broad, farK * 0.8);
     // the edge of the rock is broken up, and loose stones spill a little way below it
     float rk = smoothstep(0.35, 0.65, vRock + (gFbm(vGround * 0.4) - 0.5) * 0.7);
@@ -727,6 +729,14 @@ function buildTrees(track, photo, colliders) {
     { parts: [[crownFar, smallMat, true], [boughs, birchMat, false]], chunks: createChunker(260), count: 0 },
     { parts: [[bushGeo, smallMat, true]], chunks: createChunker(120), count: 0 },
   ];
+  if (THEME === 'kerala') {           // 7, 8: coconut palms near and far
+    const near = palmParts(12, 8), far = palmParts(8, 4);
+    const frondMat = leafy(new THREE.MeshStandardMaterial({ map: near.frond, vertexColors: true, roughness: 0.8, metalness: 0, alphaTest: 0.35, alphaToCoverage: true, side: THREE.DoubleSide, envMapIntensity: 0.7 }));
+    const palmBark = new THREE.MeshStandardMaterial({ map: near.bark, roughness: 1 }), nutMat = new THREE.MeshStandardMaterial({ color: '#5d6b22', roughness: 0.7 });
+    const nuts = mergeGeometries(near.nuts);
+    kinds.push({ parts: [[near.crown, frondMat, true], [near.trunk, palmBark, false], [nuts, nutMat, false]], chunks: createChunker(80), count: 0 },
+      { parts: [[far.crown, frondMat, true], [far.trunk, palmBark, false], [nuts, nutMat, false]], chunks: createChunker(260), count: 0 });
+  }
 
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
@@ -753,11 +763,19 @@ function buildTrees(track, photo, colliders) {
     const h = track.heightFrom(n, x, z);
     if (h < WATER_Y + 1.2 || h - LIFT > 100) continue;
     if (THEME === 'desert' || (THEME === 'city' && rnd() < 0.9)) continue;      // hardly a tree in the desert or the city
+    if (THEME === 'kerala' && rnd() < 0.72) {         // Kerala: mostly coconut palms, thickest near the sea
+      const k = 0.8 + rnd() * 0.5, kind = kinds[n.d < NEAR ? 7 : 8];
+      p.set(x, h - 0.2, z); q.setFromAxisAngle(up, rnd() * Math.PI * 2); s.set(k, k * (0.85 + rnd() * 0.35), k);
+      c.setHSL(0.2 + rnd() * 0.06, 0.35 + rnd() * 0.2, 0.5 + rnd() * 0.2, THREE.SRGBColorSpace);
+      kind.chunks.add(x, z, m.compose(p, q, s), c); kind.count++; total++;
+      if (n.d < 40) colliders.addCircle(x, z, 0.3);
+      continue;
+    }
     if (COAST && (h < WATER_Y + 4 || rnd() < (n.lat < 0 ? 0.965 : 0.4))) continue;
     // trees grow in stands: broadleaf woods low down, firs taking over higher up
     const stand = Math.sin(x * 0.006 + 1.7) + Math.sin(z * 0.0045 + 0.3) + Math.sin((x + z) * 0.011);
-    const leafyHere = THEME !== 'snow' && rnd() < Math.max(0.06, Math.min(0.9, 0.42 + stand * 0.3 - Math.max(0, h - 35) * 0.02));
-    const species = leafyHere ? (rnd() < 0.22 ? 4 : 2) : 0;
+    const leafyHere = THEME === 'kerala' || (THEME !== 'snow' && rnd() < Math.max(0.06, Math.min(0.9, 0.42 + stand * 0.3 - Math.max(0, h - 35) * 0.02)));
+    const species = leafyHere ? (rnd() < 0.22 && THEME !== 'kerala' ? 4 : 2) : 0;
     const kind = kinds[species + (n.d < NEAR ? 0 : 1)];
     const k = leafyHere ? 0.7 + rnd() * 0.7 : 0.75 + rnd() * 0.85;   // firs 7.5 m to 16 m tall, the others 7 m to 14 m
     p.set(x, h - 0.25, z);
@@ -800,10 +818,11 @@ function buildTrees(track, photo, colliders) {
   for (const [i, k] of kinds.entries()) {
     const hi = k.chunks.build(k.parts, { castShadow: true });
     g.add(hi);
-    const simple = i === 0 || i === 2 || i === 4 ? kinds[i + 1].parts : null;
+    const simple = i === 0 || i === 2 || i === 4 || i === 7 ? kinds[i + 1].parts : null;
     const lo = simple && k.chunks.build(simple, { castShadow: true });
     if (lo) g.add(lo);
     g.userData.lod.push({ hi: [...hi.children], lo: lo ? [...lo.children] : null, bush: i === 6 });
+    if (i === 7) { kinds.splice(8, 1); break; }       // the far palms were drawn as the simple version of the near ones
   }
   g.userData.counts = kinds.map((k) => k.count);
   return g;
@@ -963,7 +982,7 @@ function buildWater({ depth, size, cells }) {
   waveMap.wrapS = waveMap.wrapT = THREE.RepeatWrapping; waveMap.magFilter = THREE.LinearFilter; waveMap.minFilter = THREE.LinearMipmapLinearFilter; waveMap.generateMipmaps = true; waveMap.anisotropy = 8; waveMap.needsUpdate = true;
   const mat = new THREE.MeshStandardMaterial({ color: COAST ? '#1d4f63' : '#27505a', roughness: 0.1, metalness: 0.35 });
   mat.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uWave: { value: waveMap }, uDeep: { value: depth }, uWind: wind, uSea: { value: COAST ? 1 : 0.3 }, uMap: { value: new THREE.Vector2(size, cells) } });
+    Object.assign(s.uniforms, { uWave: { value: waveMap }, uDeep: { value: depth }, uWind: wind, uSea: { value: COAST || THEME === 'kerala' ? 1 : 0.3 }, uMap: { value: new THREE.Vector2(size, cells) } });
     s.vertexShader = 'varying vec2 vSea;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vSea = position.xz;');
     s.fragmentShader = `varying vec2 vSea; uniform sampler2D uWave, uDeep; uniform float uWind, uSea; uniform vec2 uMap; float vFoam;\n` + s.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
@@ -1038,6 +1057,8 @@ export async function buildWorld(scene, track, renderer) {
   scene.add(roadside);
   const city = THEME === 'city' ? buildCity(track, info, colliders) : null;
   if (city) scene.add(city);
+  const kerala = THEME === 'kerala' ? buildKerala(track, info, colliders) : null;       // the buildings of a real-map route
+  if (kerala) scene.add(kerala);
   const grass = THEME === 'city' || THEME === 'desert' ? new THREE.Group() : buildGrass(track, colliders, assets.photo);
   { const seen = new Set(); grass.traverse((o) => { if (o.material && !seen.has(o.material)) { seen.add(o.material); leafy(o.material); } }); }   // the verge moves in the wind too
   scene.add(villages, grass);
@@ -1046,7 +1067,7 @@ export async function buildWorld(scene, track, renderer) {
   trackside.userData.clusters.push(...places.userData.stands);
   const trees = buildTrees(track, assets.photo, colliders);
   scene.add(trees);
-  const sky = createSky(scene, assets.sunDir, COAST);
+  const sky = createSky(scene, assets.sunDir, COAST || THEME === 'kerala');
   const smoke = buildSmoke(villages);
   scene.add(smoke);
   // how far things are drawn, in metres, for each graphics setting (Low, Medium, High, Ultra)
@@ -1116,6 +1137,7 @@ export async function buildWorld(scene, track, renderer) {
       if (coast) coast.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
       roadside.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
       if (city) city.userData.setNight(Math.min(1, Math.max(0, (t - 0.25) * 2.5)));
+      if (kerala) kerala.userData.setNight(Math.min(1, Math.max(0, (t - 0.3) * 2.5)));
       if (THEME === 'desert') scene.fog.color.lerp(new THREE.Color('#e9cfa6').multiplyScalar(mix([1, 0.08, 0.03]) * dim), 0.45);
       if (THEME === 'city') scene.fog.color.lerp(new THREE.Color(night > 0.5 ? '#3b2c22' : '#c9ccd2').multiplyScalar(mix([1, 0.12, 0.06]) * dim), 0.4);
       const clear = fog || snowing ? 0 : 1 - Math.min(1, rain * 1.4);

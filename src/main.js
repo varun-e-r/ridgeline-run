@@ -59,8 +59,11 @@ function savedJson(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 }
 const ROUTE_KEY = 'ridgeline-run.route';
-const route = ROUTES[Number(localStorage.getItem(ROUTE_KEY))] ? Number(localStorage.getItem(ROUTE_KEY)) : 0; // changing route reloads the page
-const track = buildTrack(route);
+let route = ROUTES[Number(localStorage.getItem(ROUTE_KEY))] ? Number(localStorage.getItem(ROUTE_KEY)) : 0; // changing route reloads the page
+// a route from the real map comes with its own file of roads, heights and buildings
+const realData = ROUTES[route]?.real ? await fetch(`assets/routes/${ROUTES[route].real}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
+if (ROUTES[route]?.real && !realData) { route = 0; localStorage.setItem(ROUTE_KEY, '0'); }      // its file could not be loaded: the first route instead
+const track = buildTrack(route, realData);
 const world = await buildWorld(scene, track, renderer); // waits for the sky and textures to load
 await loadCarAssets(world.envMap, CARS);                 // the three car models
 document.getElementById('loading').remove();
@@ -872,7 +875,7 @@ function setQuality(q) {
 
 // ---------- your progress: credits, and the cars and routes you own ----------
 const CAR_PRICE = [0, 6000, 2000, 3500, 5500, 7000];
-const ROUTE_PRICE = [0, 1500, 3000, 2500, 3500, 4000];
+const ROUTE_PRICE = [0, 1500, 3000, 2500, 3500, 4000, 0];
 const PROFILE_KEY = 'ridgeline-run.profile';
 const profile = (() => {
   let p = savedJson(PROFILE_KEY);
@@ -883,7 +886,7 @@ const profile = (() => {
   p.credits = Math.round(p.credits);
   if (!Array.isArray(p.routes)) p.routes = [true, false];
   p.cars = CAR_PRICE.map((_, i) => p.cars[i] === true);
-  p.routes = ROUTE_PRICE.map((_, i) => p.routes[i] === true);
+  p.routes = ROUTE_PRICE.map((pr, i) => p.routes[i] === true || pr === 0);      // free routes are open to everyone
   p.cars[0] = true; p.routes[0] = true;
   return p;
 })();
@@ -1490,6 +1493,7 @@ function syncMenu() {
     `${ROUTES[route].name}, ${km} km. No clock, just the road and some traffic.`,
     `${ROUTES[route].name}, ${km} km. Patrol cars are after you, and the longer it lasts the harder they come. Lose them all and keep the bounty. Get boxed in and you are busted.`,
   ][mode] : 'Paused.';
+  if (ROUTES[route].real) el('menuSub').textContent += ' Real roads and buildings from the map: © OpenStreetMap contributors.';
 }
 function setMenu(open) {
   if (!open && mode === 5 && !online.live) open = true;

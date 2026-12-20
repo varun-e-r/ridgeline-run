@@ -21,11 +21,22 @@ export const ROUTES = [
   { name: 'Frostpass', blurb: 'A snowy mountain pass', theme: 'snow', K: 76, r0: 560, r3: 150, r7: 78, r11: 30, p3: 4.1, p7: 1.5, p11: 5.2, y0: 112, y1: 34, y3: 10, y7: 3 },
   // streets through a city: best at night
   { name: 'Neon Quarter', blurb: 'City streets, best at night', theme: 'city', K: 80, r0: 470, r3: 55, r7: 44, r11: 30, p3: 0.7, p7: 2.8, p11: 1.9, y0: 20, y1: 2.5, y3: 1.2, y7: 0.6 },
+  // real roads, from the map: Kovalam beach, Vizhinjam and the highway bypass, Thiruvananthapuram, Kerala
+  { name: 'Kovalam Coast', blurb: 'Real roads by the beach in Kerala', theme: 'kerala', real: 'kovalam', r0: 1300, r3: 0, r7: 0, r11: 0 },
 ];
 let SHAPE = ROUTES[0];
 export let COAST = false;       // is this the island route?
 export let THEME = 'green';     // green, coast, desert, snow or city
 export let WORLD_RADIUS = 1020; // furthest the road gets from the centre (set when the route is built)
+export let REAL = null;         // a route from the real map: its points, ground heights and buildings
+
+// the real ground: heights on a square grid, read between the grid points
+function realHeight(x, z) {
+  const G = REAL.grid, n = G.n, c = G.cell, h = G.h;
+  const fx = Math.min(n - 1.001, Math.max(0, (x + G.size / 2) / c)), fz = Math.min(n - 1.001, Math.max(0, (z + G.size / 2) / c));
+  const i = Math.floor(fx), j = Math.floor(fz), tx = fx - i, tz = fz - j, k = j * n + i;
+  return (h[k] * (1 - tx) + h[k + 1] * tx) * (1 - tz) + (h[k + n] * (1 - tx) + h[k + n + 1] * tx) * tz;
+}
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const smoothstep = (a, b, x) => {
@@ -59,6 +70,7 @@ function island(x, z) {
 
 // Rolling hills, a lake basin in the middle of the loop, and mountains far out.
 function hills(x, z) {
+  if (REAL) return realHeight(x, z);
   if (COAST) return island(x, z);
   const r = Math.hypot(x, z);
   if (THEME === 'city') return 20 + 1.2 * Math.sin(x * 0.004) * Math.cos(z * 0.005) + Math.max(0, r - (WORLD_RADIUS + 80)) * 0.12;
@@ -77,13 +89,17 @@ function hills(x, z) {
   return h;
 }
 
-export function buildTrack(route = 0) {
+// real: the route file of a real-map route (see ROUTES), loaded before this is called
+export function buildTrack(route = 0, real = null) {
   SHAPE = ROUTES[route] || ROUTES[0];
+  if (SHAPE.real && !real) SHAPE = ROUTES[0];       // the file could not be loaded: the first route instead
+  REAL = SHAPE.real ? real : null;
   COAST = !!SHAPE.coast; THEME = SHAPE.theme ?? (COAST ? 'coast' : 'green');
-  WORLD_RADIUS = SHAPE.r0 + SHAPE.r3 + SHAPE.r7 + SHAPE.r11;
+  WORLD_RADIUS = REAL ? REAL.radius + 40 : SHAPE.r0 + SHAPE.r3 + SHAPE.r7 + SHAPE.r11;
   const pts = [];
   const S = SHAPE;
-  for (let k = 0; k < S.K; k++) {
+  if (REAL) for (const [x, y, z] of REAL.pts) pts.push(new THREE.Vector3(x, y, z));
+  else for (let k = 0; k < S.K; k++) {
     const a = (k / S.K) * Math.PI * 2;
     const r = ringR(S, a), y = ringY(S, a);
     pts.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));

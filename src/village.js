@@ -22,6 +22,7 @@ function curtains() {
 }
 
 export function buildVillages(track, info, colliders, photo) {
+  if (THEME === 'kerala') { const g = new THREE.Group(); g.userData = { centres: [], smokes: [], wallMats: [] }; return g; }     // a real-map route has its own buildings
   const { N, px, pz } = track;
   const { fx, fz, curv } = info;
   const rnd = makeRng(4242);
