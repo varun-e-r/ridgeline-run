@@ -106,7 +106,7 @@ function buildTerrain(track, assets) {
   const grass = new THREE.Color(0.42, 0.9, 0.3);
   const dry = new THREE.Color(0.95, 1.0, 0.62);
   const rock = new THREE.Color(1.0, 1.0, 1.0);
-  const sand = new THREE.Color(1.7, 1.5, 1.1);
+  const sand = new THREE.Color(1.45, 1.5, 1.5);
   const verge = new THREE.Color(0.85, 0.95, 0.65);
   const heights = new Float32Array(pos.count), wornMix = new Float32Array(pos.count);
   const col = new THREE.Color();
