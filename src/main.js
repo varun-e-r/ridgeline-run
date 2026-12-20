@@ -180,7 +180,7 @@ resize();
 const el = (id) => document.getElementById(id);
 // ---------- input ----------
 const keys = new Set();
-const GAME_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'KeyZ']);
+const GAME_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'KeyZ', 'Slash', 'Period']);
 let cameraMode = 0; // 0 chase, 1 bonnet
 window.addEventListener('keydown', (e) => {
   if (e.target?.tagName === 'INPUT') return;       // typing a name or a room code
@@ -363,9 +363,15 @@ function setGearbox(manual) {
 }
 function readInput() {
   const k = (a, b) => (keys.has(a) || keys.has(b) ? 1 : 0);
+  if (duel.on) {                    // two players: the arrow keys are player 2's
+    input.throttle = k('KeyW'); input.brake = k('KeyS'); input.steer = k('KeyD') - k('KeyA');
+    input2.throttle = k('ArrowUp'); input2.brake = k('ArrowDown'); input2.steer = k('ArrowRight') - k('ArrowLeft'); input2.handbrake = keys.has('Period'); input2.boost = keys.has('Slash');
+    if (!menuOpen && !resultsOpen) pads.readSecond(input2);
+  } else {
   input.throttle = k('KeyW', 'ArrowUp');
   input.brake = k('KeyS', 'ArrowDown');
   input.steer = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft');
+  }
   input.handbrake = keys.has('Space');
   input.boost = keys.has('KeyX');
   // a controller or steering wheel, if there is one
@@ -635,7 +641,7 @@ const camLook = new THREE.Vector3();
 const wantPos = new THREE.Vector3();
 const wantLook = new THREE.Vector3();
 let camReady = false;
-function updateCamera(dt) { placeCamera(dt); police.clearView(camera.position); }
+function updateCamera(dt) { placeCamera(dt); placeCam2(dt); police.clearView(camera.position); }
 function placeCamera(dt) {
   const s = car.view; // the smoothed position that is actually drawn
   const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
@@ -916,6 +922,113 @@ let level = savedInt('ridgeline-run.level', 0, 2, 1);   // 0 easy, 1 normal, 2 h
 // the event as it will be driven: your own choices, or what the career asks for
 const ruleNow = () => (careerOn ? career.event.rule ?? null : mode === 0 ? rule : null), rivalsNow = () => (careerOn ? career.event.rivals ?? 3 : mode === 0 ? rivalCount : 3);
 const fights = () => (ruleNow() === 'hunt' ? false : ruleNow() ? true : careerOn ? !!career.event.battle : battleOn), rivalLevel = () => (careerOn ? career.event.level ?? 1 : level);
+// ---------- two players on one screen ----------
+// Player 1 drives the usual car in the top half; player 2 a second car in the bottom half. No rivals:
+// the two race each other for the laps set in the menu.
+let twoOn = localStorage.getItem('ridgeline-run.two') === '1';
+let car2 = null, cam2 = null, p2Car = savedInt('ridgeline-run.p2car', 0, CARS.length - 1, 1);
+const input2 = { throttle: 0, brake: 0, steer: 0, handbrake: false, boost: false };
+const duel = { on: false, hold: false, count: 0, t: 0, laps: 3, over: false, wait: 0, p: [] };
+const ownedCar = (i) => !!profile.cars[i];
+function nextP2(step = 1) { for (let k = 1; k <= CARS.length; k++) { const i = (p2Car + k * step + CARS.length * 4) % CARS.length; if (ownedCar(i)) { p2Car = i; break; } } localStorage.setItem('ridgeline-run.p2car', String(p2Car)); syncMenu(); }
+function duelStart(laps) {
+  if (!ownedCar(p2Car)) p2Car = 0;
+  if (!car2) { car2 = createCar(track, world.envMap, p2Car, world.colliders); scene.add(car2.mesh); cam2 = camera.clone(); }
+  if (car2.index !== p2Car) car2.setCar(p2Car);
+  car2.paint = (car.paint + 4) % PAINTS.length || 2; car2.setCar(p2Car);
+  car2.mesh.visible = true; car2.damage = 0; car2.repairBody(); car2.fuel = 1; car2.freshTyres(78); car2.tyres.rate = 0; car2.nitro = 1;
+  car.placeOnRoad(track.N - 14, -1.9); car2.placeOnRoad(track.N - 14, 1.9); car2.present(1);
+  duel.on = true; duel.hold = true; duel.count = 3.4; duel.t = 0; duel.laps = laps; duel.over = false; duel.wait = 0;
+  duel.p = [car, car2].map((c) => ({ c, lap: 0, last: c.state.idx, time: 0, done: 0, best: 0, lapT: 0, armed: false }));
+  pads.split = true; document.body.classList.add('duel'); lap.running = false;
+}
+function duelStop() {
+  if (!duel.on && !car2?.mesh.visible) return;
+  duel.on = false; duel.hold = false; pads.split = false; document.body.classList.remove('duel');
+  if (car2) car2.mesh.visible = false;
+  resize();
+}
+// whereabouts on the course, in road samples, for who is ahead
+const duelProg = (q) => q.lap * track.N + (q.armed ? q.c.state.idx : q.c.state.idx - track.N);
+function duelStep(dt) {
+  if (duel.count > 0) {
+    const was = duel.count; duel.count -= dt;
+    for (const k of [3, 2, 1]) if (was > k && duel.count <= k) { audio.beep(520, 0.18); note(String(k)); }
+    if (duel.count <= 0) { duel.hold = false; audio.beep(1040, 0.5); showFlag('green', 'Go!', 1.5); }
+  }
+  const h = duel.hold || duel.over;
+  input2.hold = h; input2.shiftUp = input2.shiftDown = false;
+  car2.step(dt, input2);
+  if (duel.count <= 0) duel.t += dt;
+  // the two cars push each other apart
+  const a = car.state, b = car2.state, dx = a.x - b.x, dz = a.z - b.z, d = Math.hypot(dx, dz);
+  if (d < 3.4 && d > 1e-3 && Math.abs(a.y - b.y) < 2) {
+    const nx = dx / d, nz = dz / d, over = 3.4 - d;
+    a.x += nx * over / 2; a.z += nz * over / 2; b.x -= nx * over / 2; b.z -= nz * over / 2;
+    const closing = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
+    if (closing < 0) { const j = closing * 0.55; a.vx -= j * nx; a.vz -= j * nz; b.vx += j * nx; b.vz += j * nz; if (-closing > 2) audio.impact(-closing * 0.5); }
+    car.keepInRail?.(); car2.keepInRail?.();
+  }
+  const N = track.N;
+  duel.p.forEach((q, k) => {
+    const i = q.c.state.idx;
+    if (q.last > N * 0.9 && i < N * 0.1 && q.c.state.speed > 0) {
+      if (!q.armed) q.armed = true;
+      else if (!q.done) {
+        q.best = q.best ? Math.min(q.best, q.lapT) : q.lapT; q.lap++; q.lapT = 0;
+        if (q.lap >= duel.laps) { q.done = duel.t; note(`Player ${k + 1} is home in ${fmt(q.done)}`); audio.beep(990, 0.4); if (!duel.wait) duel.wait = 25; }
+        else if (q.lap === duel.laps - 1) showFlag('white', `Player ${k + 1}: final lap`, 2);
+      }
+    } else if (q.last < N * 0.1 && i > N * 0.9 && q.armed && !q.done) q.lap--;      // went back over the line
+    q.last = i;
+    if (duel.count <= 0 && !q.done) q.lapT += dt;
+  });
+  if (duel.wait && !duel.over) { duel.wait -= dt; if (duel.p.every((q) => q.done) || duel.wait <= 0) duelEnd(); }
+}
+function duelEnd() {
+  duel.over = true;
+  const order = [...duel.p].map((q, k) => ({ ...q, k })).sort((x, y) => (x.done || 1e9) - (y.done || 1e9) || duelProg(y) - duelProg(x));
+  after(1.4, () => {
+    if (!duel.on) return;
+    resultsOpen = true; document.body.classList.add('results'); audio.setPaused(true); el('results').classList.add('show'); keys.clear();
+    el('resReplay').style.display = 'none';
+    el('resTitle').textContent = `Player ${order[0].k + 1} wins!`;
+    el('resSub').textContent = `${ROUTES[route].name} · ${duel.laps} lap${duel.laps > 1 ? 's' : ''} · ${CARS[car.index].name} v ${CARS[car2.index].name}`;
+    el('resTable').innerHTML = order.map((q, i) => `<tr><td>${i + 1}</td><td>Player ${q.k + 1} <small style="opacity:.6">${q.c.spec.name}</small></td><td>${q.done ? fmt(q.done) : 'Did not finish'}</td><td><small>best lap ${fmt(q.best)}</small></td></tr>`).join('');
+    el('resAgain').textContent = 'Race again';
+  });
+}
+function duelHud() {
+  if (!duel.on) return;
+  const [p1, p2] = duel.p, lead = duelProg(p1) >= duelProg(p2) ? 0 : 1;
+  duel.p.forEach((q, k) => {
+    const pos = q.done ? (duel.p[1 - k].done && duel.p[1 - k].done < q.done ? 2 : 1) : duel.p[1 - k].done ? 2 : lead === k ? 1 : 2;
+    el(`duel${k + 1}`).innerHTML = `<b>${Math.round(Math.abs(q.c.state.speed) * 3.6)}</b>km/h · P${k + 1} · ${pos === 1 ? '1st' : '2nd'} · Lap ${Math.min(duel.laps, q.lap + 1)}/${duel.laps}${q.done ? ' · home' : ` · ${fmt(q.lapT)}`}`;
+  });
+}
+// the second view follows player 2 from behind, a little smoothed
+const c2at = new THREE.Vector3(), c2look = new THREE.Vector3();
+function placeCam2(dt) {
+  if (!duel.on) return;
+  const s = car2.view, fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), v = Math.abs(car2.state.speed);
+  const back = 6.2 + Math.min(1.4, v / 40), up = 2.1;
+  const want = c2at.set(s.x - fx * back, s.y + up, s.z - fz * back), k = 1 - Math.exp(-dt * 9);
+  if (cam2.position.distanceTo(want) > 30) cam2.position.copy(want); else cam2.position.lerp(want, k);
+  c2look.set(s.x + fx * 3, s.y + 0.9, s.z + fz * 3); cam2.lookAt(c2look);
+  cam2.fov = 60 + Math.min(10, v / 6); cam2.near = camera.near; cam2.far = camera.far;
+}
+function drawDuel() {
+  const w = window.innerWidth, h = window.innerHeight, half = Math.floor(h / 2);
+  renderer.setScissorTest(true);
+  for (const [cam, y] of [[camera, h - half], [cam2, 0]]) {
+    cam.aspect = w / half; cam.updateProjectionMatrix();
+    renderer.setViewport(0, y, w, half); renderer.setScissor(0, y, w, half);
+    renderer.render(scene, cam);
+  }
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, w, h);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+el('p2Car').addEventListener('click', () => { audio.start(); nextP2(); });
 // ---------- the daily challenge ----------
 // Everyone gets the same route, car, time and weather on the same day, picked from the date. Any route and car
 // can be driven that day, upgrades are left out so it is fair, and your best lap of the day is kept.
@@ -991,7 +1104,7 @@ wire('springRow', (v) => setSetup({ springs: v }));
 wire('balanceRow', (v) => setSetup({ balance: v }));
 wire('weatherRow', (v) => setWeather(v));
 wire('qualityRow', (v) => setQuality(v));
-wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; careerOn = v === 7; localStorage.setItem('ridgeline-run.career', careerOn ? '1' : '0'); dailyOn = v === 11; localStorage.setItem('ridgeline-run.daily', dailyOn ? '1' : ''); if (dailyOn) v = 2; if (careerOn) { aimCareer(); dirty = true; syncMenu(); return; } rule = RULES[v] ?? null; localStorage.setItem('ridgeline-run.rule', rule ? String(v) : ''); battleOn = v === 6; localStorage.setItem('ridgeline-run.battle', battleOn ? '1' : '0'); if (battleOn || rule) v = 0; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
+wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; careerOn = v === 7; localStorage.setItem('ridgeline-run.career', careerOn ? '1' : '0'); dailyOn = v === 11; localStorage.setItem('ridgeline-run.daily', dailyOn ? '1' : ''); twoOn = v === 12; localStorage.setItem('ridgeline-run.two', twoOn ? '1' : ''); if (dailyOn || twoOn) v = 2; if (careerOn) { aimCareer(); dirty = true; syncMenu(); return; } rule = RULES[v] ?? null; localStorage.setItem('ridgeline-run.rule', rule ? String(v) : ''); battleOn = v === 6; localStorage.setItem('ridgeline-run.battle', battleOn ? '1' : '0'); if (battleOn || rule) v = 0; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
 wire('lapsRow', (v) => { raceLaps = v; localStorage.setItem('ridgeline-run.laps', String(v)); dirty = true; syncMenu(); });
 wire('rivalRow', (v) => { rivalCount = v; localStorage.setItem('ridgeline-run.rivals', String(v)); dirty = true; syncMenu(); });
 wire('levelRow', (v) => { level = v; localStorage.setItem('ridgeline-run.level', String(v)); dirty = true; syncMenu(); });
@@ -1064,6 +1177,7 @@ function startSession(on = null) {
   applyLook(L.time, L.weather);
   pace.halve = false; pace.uneven = 0; pace.settle = 30;      // each event gets a fresh chance at the screen's full speed
   loadTraffic(world.envMap).then((t) => world.roadside.userData.park(t));   // in case they did not arrive the first time
+  if (!(twoOn && mode === 2 && !careerOn && !on)) duelStop();
   patrolBar(false); battle.stop(); traffic.stop(); police.stop(); chaseOver = false; chaseRun++; audio.siren(0); later = null;
   officers.reset(); ending = null; heli.stop(); audio.chopper(0); el('bustFx').className = ''; document.body.classList.remove('ending');
   flagKind = ''; flagHold = 0; el('flag').className = 'hud';   // no flag left over from the last run
@@ -1077,6 +1191,7 @@ function startSession(on = null) {
   } else {
     race.stop();
     car.placeOnRoad(track.N - 14);
+    if (twoOn && mode === 2 && !careerOn) duelStart(raceLaps);
     if (mode === 3) traffic.start(12, track.N - 14);
     if (mode === 4) police.start(track.N - 14, car.spec.handling.vmax).then((ok) => { if (ok === false && mode === 4 && !police.active) note('The patrol cars could not be loaded — free drive instead'); });
     if (mode === 4) traffic.start(7, track.N - 14);
@@ -1139,7 +1254,7 @@ const battlePay = () => (battle.on ? Math.min(500, battle.hits * 50) : 0), battl
 let onlinePaid = false, ownPaint = null;      // in an online race your car can be given another colour, so no two look alike
 // the race is over, or the room is: the car goes back to the start line behind the menu
 function offRoad() {
-  patrolBar(false);
+  patrolBar(false); duelStop();
   cond = null; skyRnd = Math.random; later = null; battle.stop(); race.stop();
   tuneCar();
   const own = savedInt(CAR_KEY, 0, CARS.length - 1, 0); if (car.index !== own || ownPaint !== null) { car.paint = ownPaint ?? car.paint; ownPaint = null; car.setCar(own); }
@@ -1341,7 +1456,8 @@ function syncMenu() {
   mark('stripeRow', looks[0]); mark('tintRow', looks[1]); mark('rimRow', looks[3]); mark('flameRow', looks[4]); if (document.activeElement !== el('numBox')) el('numBox').value = looks[2] || ''; el('tintRow').style.display = looks[0] ? '' : 'none';
   mark('paintRow', car.paint); mark('carRow', car.index); mark('timeRow', time); mark('weatherRow', weather); mark('qualityRow', quality);
   mark('gearboxRow', car.manual ? 1 : 0); mark('tyreRow', setup.tyres); mark('gearingRow', setup.gearing); mark('springRow', setup.springs); mark('balanceRow', setup.balance);
-  mark('modeRow', careerOn ? 7 : dailyOn && mode === 2 ? 11 : mode === 0 && rule ? RULE_V[rule] : mode === 0 && battleOn ? 6 : mode); mark('rivalRow', rivalCount); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
+  mark('modeRow', careerOn ? 7 : dailyOn && mode === 2 ? 11 : twoOn && mode === 2 ? 12 : mode === 0 && rule ? RULE_V[rule] : mode === 0 && battleOn ? 6 : mode); mark('rivalRow', rivalCount); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
+  document.body.classList.toggle('two', twoOn && mode === 2 && !careerOn); el('p2Car').textContent = `Player 2 drives: ${CARS[ownedCar(p2Car) ? p2Car : 0].name} (change)`;
   document.body.classList.toggle('online', mode === 5); document.body.classList.toggle('onrace', online.live);
   const E = career.event;
   { const D = dailyFor(today()), best = dailyBook().days[D.day]; const s = dailyStreak(dailyBook()); el('dailyLine').textContent = `Today: ${ROUTES[D.route].name}, ${CARS[D.car].name}${best ? ` · best ${fmt(best)}` : ''}${s > 1 ? ` · ${s} days in a row` : ''}`; }
@@ -1360,7 +1476,7 @@ function syncMenu() {
   el('credits').textContent = `${profile.credits} credits`;
   const fresh = !started || dirty;
   const round = champ && champ.round < ROUNDS.length ? champ.round : 0;
-  el('go').textContent = fresh ? careerOn ? `Start: ${E.name}` : [rule ? ({ last: 'Start the fight', knockout: 'Start the knockout', hunt: 'Start the pursuit' }[rule]) : battleOn ? 'Start the battle' : 'Start race', round ? `Start round ${round + 1}` : 'Start championship', dailyOn ? 'Start the daily challenge' : 'Start time trial', 'Start free drive', 'Start the chase', ''][mode] : 'Resume';
+  el('go').textContent = fresh ? careerOn ? `Start: ${E.name}` : [rule ? ({ last: 'Start the fight', knockout: 'Start the knockout', hunt: 'Start the pursuit' }[rule]) : battleOn ? 'Start the battle' : 'Start race', round ? `Start round ${round + 1}` : 'Start championship', dailyOn ? 'Start the daily challenge' : twoOn ? 'Start the two-player race' : 'Start time trial', 'Start free drive', 'Start the chase', ''][mode] : 'Resume';
   const ob = mode === 5 ? online.button() : null;
   if (ob) el('go').textContent = ob.text || '';
   el('go').style.display = ob?.hidden ? 'none' : ''; el('go').disabled = !!ob?.off;
@@ -1370,7 +1486,7 @@ function syncMenu() {
   el('menuSub').textContent = mode === 5 ? 'Race real people, live. Create a room and send the link, or join with a code.' : fresh ? careerOn ? `${E.name}: ${ROUTES[E.route].name}, ${['day', 'evening', 'night', 'dusk'][E.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow'][E.weather]}. ${E.chase ? 'Get away from the police.' : `${E.rule === 'knockout' ? 'Knockout: last place goes out every 30 seconds' : E.rule === 'last' ? 'Four hits and you are out' : `${E.boss ? `Race ${E.boss.name}, who has never been beaten, ` : E.battle ? 'A battle race, ' : ''}${E.laps} lap${E.laps > 1 ? 's' : ''}`}. ${E.place === 1 ? 'Win' : `Finish ${nth(E.place)} or better`} to move on.`} Pays ${E.pay} credits.` : [
     rule === 'hunt' ? `${ROUTES[route].name}. You are the police. Street racers have a head start: stay right on each one until it pulls over, before it gets away. Four minutes.` : rule === 'knockout' ? `${ROUTES[route].name}. Every 30 seconds the car in last place goes out. Powers are allowed. Be the one who is left.` : rule === 'last' ? `${ROUTES[route].name}. Every car can take four hits. Collect powers, ram, and be the last car running.` : battleOn ? `${ROUTES[route].name}, ${km} km. Drive through the glowing crates for a power, then use it on your rivals. Ram with the nitro on to spin them.` : `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
     `Four rounds on the first three routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
-    dailyOn ? `Today: ${dailyText()}` : `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
+    twoOn ? `${ROUTES[route].name}, ${km} km. Two players, one screen: first home after ${raceLaps} lap${raceLaps > 1 ? 's' : ''} wins.` : dailyOn ? `Today: ${dailyText()}` : `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
     `${ROUTES[route].name}, ${km} km. No clock, just the road and some traffic.`,
     `${ROUTES[route].name}, ${km} km. Patrol cars are after you, and the longer it lasts the harder they come. Lose them all and keep the bounty. Get boxed in and you are busted.`,
   ][mode] : 'Paused.';
@@ -1494,11 +1610,12 @@ function sparkAt(n, count) {
 }
 function tick(dt, inp) {
   inp.shiftUp = shiftQueue > 0; inp.shiftDown = shiftQueue < 0; shiftQueue = 0;
-  inp.hold = race.count > 0 || pitHold(inp);
+  inp.hold = race.count > 0 || pitHold(inp) || (duel.on && (duel.hold || duel.over));
   if (online.live && (race.mine.done || menuOpen || resultsOpen)) inp = race.mine.done ? { ...inp, ...autopilot(0.4, 22), handbrake: false, boost: false, hold: false } : { ...inp, throttle: 0, brake: 0, steer: 0, handbrake: false, boost: false };
                    // held on the grid until the lights go out; the engine still revs
   inp = battle.input(inp);
   car.step(dt, inp);
+  if (duel.on) duelStep(dt);
   const r = race.update(dt, car);
   battle.update(dt);
   if (r.bust) { note(`${r.bust.name} pulled over — busted!`); audio.beep(880, 0.4); }
@@ -1557,7 +1674,7 @@ function tick(dt, inp) {
   }
   if (race.state === 'racing') replay.record();
   if (r.finished && !online.live) { replay.record(); settleRace(); audio.beep(990, 0.6); audio.shot('cheer', 0.8); after(1.2, () => { if (race.state === 'finished') showResults(true); }); }
-  updateLap(dt);
+  if (!duel.on) updateLap(dt);
   const s = car.state;
   worst = Math.max(worst, car.damage);
   if (s.impact > 1.5) style.knock();
@@ -1696,6 +1813,7 @@ function updateMirror() {
 }
 // Draws the picture. On Ultra quality it goes through the glow and speed-blur step.
 function draw() {
+  if (duel.on) { duelHud(); drawDuel(); return; }
   updateMirror();
   if (post && quality === 3) {
     const v = Math.abs(car.state.speed);
@@ -1731,8 +1849,8 @@ function sirenShift() {
 }
 // Follows the road and slows for bends: it takes the car round after the flag online, and drives in tests.
 // grade: share of the grip it uses.
-function autopilot(grade = 0.7, top = 1e9) {
-  const s = car.state, H = car.spec.handling, G = H.grip * car.mods.grip, N = track.N;
+function autopilot(grade = 0.7, top = 1e9, c = car) {
+  const s = c.state, H = c.spec.handling, G = H.grip * c.mods.grip, N = track.N;
   const j = (s.idx + Math.round(5 + s.speed * 0.35)) % N;
   let a = Math.atan2(track.px[j] - s.x, track.pz[j] - s.z) - s.yaw; a -= Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
   const Ld = Math.hypot(track.px[j] - s.x, track.pz[j] - s.z), v = Math.max(1, Math.abs(s.speed));
@@ -1761,7 +1879,7 @@ function frame(now) {
     acc += dt;
     while (acc >= STEP) { tick(STEP, inp); acc -= STEP; }
     battle.draw(dt);
-    car.present(acc / STEP);
+    car.present(acc / STEP); if (duel.on) car2.present(acc / STEP);
     race.present(acc / STEP); traffic.present(acc / STEP); police.present(acc / STEP);
     const cs = car.state;
     // the nearest other car, for its engine note
@@ -1820,7 +1938,7 @@ window.__game = {
     for (let k = 0; k < n; k++) tick(STEP, i);
     return { ...car.state };
   },
-  pilot: autopilot,
+  pilot: autopilot, duel, input2, get car2() { return car2; }, set two(v) { twoOn = v; if (v) { mode = 2; dailyOn = false; careerOn = false; } dirty = true; },
   drive(n, grade) { for (let k = 0; k < n; k++) tick(STEP, { handbrake: false, ...this.pilot(grade) }); return { ...car.state }; },
   render() { car.present(1); race.present(1); traffic.present(1); police.present(1); updateCamera(1); world.follow(car.mesh.position); updateHud(); draw(); },
 };

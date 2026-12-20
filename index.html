@@ -33,6 +33,12 @@
     }
     #map { right: 20px; top: 20px; width: 180px; height: 180px; padding: 4px; }
     #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #10151a; font-size: 18px; letter-spacing: 0.06em; z-index: 5; }
+    #twoBox { display: none; margin-top: 8px; } body.two #twoBox { display: block; } #twoBox .small { font-size: 12px; opacity: 0.75; margin: 6px 2px 0; }
+    body.duel .hud:not(#note):not(#flag) { display: none !important; }
+    .duelHud { position: fixed; left: 14px; z-index: 5; display: none; font: 600 15px ui-sans-serif, system-ui, sans-serif; color: #fff; background: rgba(8,14,20,0.55); border-radius: 10px; padding: 6px 12px; pointer-events: none; }
+    .duelHud b { font-size: 26px; margin-right: 6px; } body.duel .duelHud { display: block; }
+    #duel1 { top: 12px; } #duel2 { top: calc(50% + 12px); }
+    #duelLine { position: fixed; left: 0; right: 0; top: 50%; height: 3px; margin-top: -1px; background: #0b1016; z-index: 4; display: none; } body.duel #duelLine { display: block; }
     .emoBar { display: flex; gap: 6px; justify-content: center; margin-top: 10px; }
     .emoBar button { font-size: 20px; padding: 4px 8px; min-width: 40px; line-height: 1.2; }
     #emoRace { position: fixed; display: none; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 6; margin: 0; }
@@ -328,7 +334,12 @@
         <button data-v="0">Race<small>Against three rivals</small></button><button data-v="6">Battle race<small>Attack the others as you race</small></button><button data-v="8">Knockout<small>Last place goes out every 30 seconds</small></button><button data-v="9">Last car running<small>Four hits and you are out</small></button><button data-v="10">Police pursuit<small>You are the police: bust the racers</small></button><button data-v="1">Championship<small>Four rounds, points</small></button>
         <button data-v="2">Time trial<small>Chase your best lap</small></button><button data-v="3">Free drive<small>Open road with traffic</small></button>
         <button data-v="4">Police chase<small>Lose the patrol cars before they box you in</small></button>
+        <button data-v="12" style="grid-column:1 / -1">Two players<small>Split screen on one computer: keyboard or two controllers</small></button>
         <button data-v="5" style="grid-column:1 / -1">Race friends online<small>Up to six players, live. Send them a link</small></button>
+      </div>
+      <div id="twoBox">
+        <button id="p2Car" class="wide"></button>
+        <p class="small">Player 1 (top): W A S D, Space handbrake, X nitro. Player 2 (bottom): arrow keys, full stop handbrake, slash nitro. Or a controller each.</p>
       </div>
       <div id="onlineBox">
         <h2>Online room</h2>
@@ -456,6 +467,7 @@
   <div id="power" class="panel hud"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><div><b id="powerName"></b><div id="powerTip"></div></div><kbd>Z</kbd></div>
   <div id="style" class="panel hud"></div>
   <div id="note" class="panel hud"></div>
+  <div id="duel1" class="duelHud"></div><div id="duel2" class="duelHud"></div><div id="duelLine"></div>
   <div id="emoRace" class="emoBar hud" aria-label="Quick messages"></div>
 
   <canvas id="map" class="panel hud" width="360" height="360" aria-label="Route map"></canvas>

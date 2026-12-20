@@ -26,6 +26,8 @@ export function createPads({ key, onFound, onLost, onWizard, menuRoot }) {
   const list = () => { try { return navigator.getGamepads ? [...navigator.getGamepads()].filter((p) => p && p.connected !== false) : []; } catch { return []; } };
   const first = new Map();              // the value each axis had when it was first seen
   const held = new Map();               // which buttons were down last time, so a press counts once
+  let split = false;                    // two players: the first controller is player 1's, the second player 2's
+  const players = (pads) => pads.filter((p) => !isWheel(p));
   let used = -1e9, lastBuzz = 0, wiz = null, navAt = 0, navDir = '', padKeys = new Set();
 
   // An axis says 0 until it is touched for the first time, which would look like a half-pressed pedal.
@@ -70,6 +72,7 @@ export function createPads({ key, onFound, onLost, onWizard, menuRoot }) {
     }
     for (const p of pads) {
       if (isWheel(p)) continue;
+      if (split && where === 'drive' && p !== players(pads)[0]) continue;
       const B = (i) => !!p.buttons[i]?.pressed, V = (i) => p.buttons[i]?.value || 0, once = (i) => pressed(`${p.index}/${i}`, B(i));
       const x = p.axes[0] || 0, y = p.axes[1] || 0;
       if (Math.abs(x) > 0.3 || Math.abs(y) > 0.3 || p.buttons.some((b) => b.pressed)) used = performance.now();
@@ -195,6 +198,16 @@ export function createPads({ key, onFound, onLost, onWizard, menuRoot }) {
 
   return {
     read, buzz, startWizard, stopWizard,
+    set split(v) { split = !!v; },
+    // player 2: the second controller (or the only one, if a wheel is player 1's), driving only
+    readSecond(input) {
+      const all = list(), ps = players(all), p = bind && find(all, bind.steer) ? ps[0] : ps[1]; if (!p) return;
+      const B = (i) => !!p.buttons[i]?.pressed, V = (i) => p.buttons[i]?.value || 0, x = p.axes[0] || 0;
+      const m = clamp((Math.abs(x) - 0.1) / 0.86, 0, 1), s = Math.sign(x) * m ** [2, 1.5, 1][feel] + (B(15) ? 1 : 0) - (B(14) ? 1 : 0);
+      if (s && !input.steer) input.steer = clamp(s, -1, 1);
+      input.throttle = Math.max(input.throttle, V(7)); input.brake = Math.max(input.brake, V(6));
+      input.handbrake = input.handbrake || B(0); input.boost = input.boost || B(2);
+    },
     skip() { if (wiz && wiz.step >= 5) next(); },
     get busy() { return !!wiz; },
     get feel() { return feel; }, set feel(v) { feel = v; localStorage.setItem(FEEL_KEY, String(v)); },
