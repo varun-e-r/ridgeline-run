@@ -1,4 +1,16 @@
-// All sound is made live in the browser: no audio files.
+// Sound. Real recordings (public/assets/sounds) do most of the work; a few quiet generated tones fill in
+// underneath, and take over if a recording cannot be loaded.
+
+// Seconds in each loop. The files carry a little extra at both ends, so the loop is seamless in every browser.
+const LOOPS = { v8_low: 1.13664, v8_high: 1.21664, lotus_low: 1.28522, lotus_high: 1.05993, race_low: 0.86408, race_mid: 0.68256, race_high: 0.62957,
+  squeal: 0.99406, skid: 0.98596, gravel: 4.93694, siren: 5.04696, crowd: 8.9971, rain: 8.93946, birds: 15.89315, heli: 2.25941 };
+const SHOTS = ['crash_big', 'crash_glass', 'crash_small', 'glass', 'cheer', 'wheelgun', 'shift', 'thunder1', 'thunder2'];
+// Each car's engine: recordings made at different revs, blended into one another as the revs climb.
+const ENGINES = [
+  [['race_low', 1800], ['race_mid', 2720], ['race_high', 3250]],
+  [['v8_low', 1000], ['v8_high', 2900]],
+  [['lotus_low', 1000], ['lotus_high', 3700]],
+];
 export function createAudio() {
   let ctx = null, master, on = true, paused = false;
   let osc1, osc2, osc3, engFilter, engGain, squealGain, squealFilter, windGain, rumbleGain, noiseBuf;
@@ -6,7 +18,37 @@ export function createAudio() {
   let whine, whineGain, kerbOsc, kerbGain, scrubGain, scrubFilter, otherOsc, otherFilter, otherGain, limitT = 0;
   let sirenOsc = null, sirenGain = null;
   let chopGain = null;
-  let recSrc = null, recFilter, recGain;   // the recorded engine loop, once it has loaded
+  const bank = {}, loops = {};                // the recordings, and the ones now playing round and round
+  let engBus = null, engTone = null;          // the recorded engine passes through these
+  const layers = {};
+  function loopOf(name, to = master) {
+    if (loops[name]) return loops[name];
+    const buf = bank[name];
+    if (!buf) return null;
+    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.loopStart = 0.2; src.loopEnd = 0.2 + LOOPS[name];
+    const g = ctx.createGain(); g.gain.value = 0;
+    src.connect(g).connect(to);
+    src.start(0, 0.2 + Math.random() * LOOPS[name] * 0.9);
+    return (loops[name] = { src, g });
+  }
+  // sets how loud, and how fast, a loop plays; it is only started once it is first needed
+  function play(name, vol, rate = 1, ease = 0.1) {
+    if (vol <= 0.0005 && !loops[name]) return !!bank[name];
+    const l = loopOf(name);
+    if (!l) return false;
+    l.g.gain.setTargetAtTime(vol, ctx.currentTime, ease);
+    l.src.playbackRate.setTargetAtTime(rate, ctx.currentTime, 0.06);
+    return true;
+  }
+  function shot(name, vol, rate = 1, at = 0) {
+    if (!ctx || !level() || !bank[name]) return false;
+    const src = ctx.createBufferSource(); src.buffer = bank[name]; src.playbackRate.value = rate;
+    const g = ctx.createGain(); g.gain.value = vol;
+    src.connect(g).connect(master);
+    src.start(ctx.currentTime + at);
+    return true;
+  }
+  let lastHit = 0;
   let musicOn = true, musicGain = null, musicTimer = 0, nextBar = 0, bar = 0;
   const noiseLoop = (filterType, freq, q) => {
     const src = ctx.createBufferSource();
@@ -54,7 +96,8 @@ export function createAudio() {
       try {
         ctx = new AudioContext();
         master = ctx.createGain(); master.gain.value = level();
-        master.connect(ctx.destination);
+        const limit = ctx.createDynamicsCompressor(); limit.threshold.value = -10; limit.ratio.value = 6;   // a crash never crackles
+        master.connect(limit).connect(ctx.destination);
         noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
         const d = noiseBuf.getChannelData(0);
         for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -85,15 +128,13 @@ export function createAudio() {
         [intakeGain, intakeFilter] = noiseLoop('bandpass', 900, 1.4);
         [rainGain] = noiseLoop('highpass', 3200, 0.3);
 
-        // A recorded racing engine, played faster or slower to follow the revs. The generated
-        // tones above carry on quietly underneath; if the file cannot be loaded they do all the work.
-        fetch('assets/sounds/engine.wav').then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)).then((buf) => {
-          recFilter = ctx.createBiquadFilter(); recFilter.type = 'lowpass'; recFilter.frequency.value = 1200;
-          recGain = ctx.createGain(); recGain.gain.value = 0;
-          const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
-          src.connect(recFilter).connect(recGain).connect(master);
-          src.start(); recSrc = src;
-        }).catch(() => {});
+        engTone = ctx.createBiquadFilter(); engTone.type = 'lowpass'; engTone.frequency.value = 1500;
+        engBus = ctx.createGain(); engBus.gain.value = 0;
+        engTone.connect(engBus).connect(master);
+        for (const n of [...Object.keys(LOOPS), ...SHOTS]) {
+          fetch(`./assets/sounds/${n}.mp3`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+            .then((b) => ctx.decodeAudioData(b)).then((buf) => { bank[n] = buf; }).catch((e) => console.warn('Sound not loaded:', n, e));
+        }
 
         musicGain = ctx.createGain(); musicGain.gain.value = 0;
         musicGain.connect(ctx.destination);
@@ -123,7 +164,7 @@ export function createAudio() {
     hidden(h) { if (ctx) (h ? ctx.suspend() : ctx.resume()).catch(() => {}); },
     setPaused(p) { paused = p; if (ctx) master.gain.setTargetAtTime(level(), ctx.currentTime, 0.03); },
     // voice: how high this car's engine sings (1 = normal). near: the closest other car { dist, v, closing }.
-    update({ rpm, throttle, speed, slip, offRoad, rain = false, kerb = 0, limiter = false, spin = 0, lateral = 0, voice = 1, near = null, boost = false }) {
+    update({ rpm, throttle, speed, slip, offRoad, rain = false, kerb = 0, limiter = false, spin = 0, lateral = 0, voice = 1, car = 0, near = null, boost = false, inside = false, crowd = 0, calm = 0 }) {
       if (!ctx) return;
       const t = ctx.currentTime, f = (rpm / 28) * voice, v = Math.abs(speed);
       whine.frequency.setTargetAtTime(300 + v * 26, t, 0.05);
@@ -133,18 +174,24 @@ export function createAudio() {
       // tyres hum and scrub as they load up in a corner, well before they slide
       scrubFilter.frequency.setTargetAtTime(300 + v * 6, t, 0.1);
       scrubGain.gain.setTargetAtTime(offRoad ? 0 : Math.min(0.07, Math.max(0, lateral - 3) * 0.008 + spin * 0.05), t, 0.08);
-      if (near && near.dist < 60) {
+      if (near && near.dist < 90) {
         // pitch rises as a car closes on you and falls as it pulls away
-        otherOsc.frequency.setTargetAtTime((50 + near.v * 2.6) * (1 + Math.max(-0.12, Math.min(0.12, near.closing / 340))), t, 0.05);
-        otherGain.gain.setTargetAtTime(0.11 / (1 + (near.dist * near.dist) / 60), t, 0.08);
-      } else otherGain.gain.setTargetAtTime(0, t, 0.2);
+        const shift = 1 + Math.max(-0.12, Math.min(0.12, near.closing / 340)), vol = 1 / (1 + (near.dist * near.dist) / 110);
+        if (!play('race_mid', 0.5 * vol, (0.75 + (near.v % 17) / 17 * 0.75 + near.v * 0.008) * shift)) {
+          otherOsc.frequency.setTargetAtTime((50 + near.v * 2.6) * shift, t, 0.05);
+          otherGain.gain.setTargetAtTime(0.11 * vol, t, 0.08);
+        } else otherGain.gain.setTargetAtTime(0, t, 0.2);
+      } else { otherGain.gain.setTargetAtTime(0, t, 0.2); play('race_mid', 0, 1, 0.2); }
       sub.frequency.setTargetAtTime(f / 4, t, 0.03);
       subGain.gain.setTargetAtTime(0.05 + throttle * 0.05, t, 0.08);
       wobble.frequency.setTargetAtTime(f / 6, t, 0.05);              // lumpy at idle, smooth when revved
       wobbleGain.gain.setTargetAtTime(Math.max(0, 0.02 - rpm * 0.000004), t, 0.1);
       intakeFilter.frequency.setTargetAtTime(500 + rpm * 0.22 + (boost ? 1800 : 0), t, 0.05);
       intakeGain.gain.setTargetAtTime(throttle * Math.min(0.07, rpm * 0.00001) + (boost ? 0.16 : 0), t, 0.06);   // nitro hisses
-      rainGain.gain.setTargetAtTime(rain ? 0.035 : 0, t, 0.5);
+      rainGain.gain.setTargetAtTime(rain && !bank.rain ? 0.035 : 0, t, 0.5);
+      play('rain', rain ? (inside ? 0.5 : 0.32) : 0, 1, 0.5);
+      play('crowd', crowd * 0.55, 1, 0.4);
+      play('birds', rain ? 0 : calm * 0.3, 1, 0.8);
       osc1.frequency.setTargetAtTime(f, t, 0.03);
       osc2.frequency.setTargetAtTime(f / 2, t, 0.03);
       osc3.frequency.setTargetAtTime(f * 1.503, t, 0.03);
@@ -152,14 +199,33 @@ export function createAudio() {
       // on the rev limiter the engine cuts in and out
       limitT = limiter ? limitT + 1 : 0;
       const cut = limiter && limitT % 6 < 3 ? 0.35 : 1;
-      engGain.gain.setTargetAtTime((0.03 + throttle * 0.04 + rpm * 0.000003) * cut * (recSrc ? 0.3 : 1), t, limiter ? 0.01 : 0.05);
-      if (recSrc) {
-        recSrc.playbackRate.setTargetAtTime((0.22 + rpm / 3700) * voice, t, 0.04);
-        recFilter.frequency.setTargetAtTime(700 + rpm * 0.5 + throttle * 5000, t, 0.06);   // muffled off the throttle, open on it
-        recGain.gain.setTargetAtTime((0.1 + throttle * 0.16 + rpm * 0.000012) * cut, t, limiter ? 0.01 : 0.05);
-      }
-      squealGain.gain.setTargetAtTime(offRoad ? 0 : Math.min(0.11, slip * 0.14), t, 0.06);
+      // the recorded engine of this car: each recording is loudest near the revs it was made at
+      const set = ENGINES[car] ?? ENGINES[0], have = set.every(([n]) => bank[n]);
+      engGain.gain.setTargetAtTime((0.03 + throttle * 0.04 + rpm * 0.000003) * cut * (have ? 0.12 : 1), t, limiter ? 0.01 : 0.05);
+      subGain.gain.setTargetAtTime((0.05 + throttle * 0.05) * (have ? 0.5 : 1), t, 0.08);
+      if (have) {
+        for (const e of ENGINES) for (const [n] of e) if (layers[n] && e !== set) layers[n].g.gain.setTargetAtTime(0, t, 0.05);
+        set.forEach(([n, at], k) => {
+          if (!layers[n]) {
+            const src = ctx.createBufferSource(); src.buffer = bank[n]; src.loop = true; src.loopStart = 0.2; src.loopEnd = 0.2 + LOOPS[n];
+            const g = ctx.createGain(); g.gain.value = 0;
+            src.connect(g).connect(engTone); src.start(0, 0.2);
+            layers[n] = { src, g };
+          }
+          const x = Math.log(rpm), below = k ? Math.log(set[k - 1][1]) : -1e9, here = Math.log(at), above = k < set.length - 1 ? Math.log(set[k + 1][1]) : 1e9;
+          const share = x < here ? (k ? Math.max(0, (x - below) / (here - below)) : 1) : k < set.length - 1 ? Math.max(0, 1 - (x - here) / (above - here)) : 1;
+          layers[n].g.gain.setTargetAtTime(Math.sin(Math.min(1, share) * Math.PI / 2), t, 0.04);
+          layers[n].src.playbackRate.setTargetAtTime(rpm / at, t, 0.035);
+        });
+        engTone.frequency.setTargetAtTime((900 + rpm * 0.55 + throttle * 6500) * (inside ? 0.45 : 1), t, 0.06);   // muffled off the throttle or from the seat, open on it
+        engBus.gain.setTargetAtTime((0.2 + throttle * 0.3 + rpm * 0.00002) * cut, t, limiter ? 0.01 : 0.05);
+      } else engBus?.gain.setTargetAtTime(0, t, 0.05);
+      const sl = offRoad ? 0 : Math.min(1, slip);
+      const wet = rain ? 0.35 : 1;                                                       // wet tyres hiss more than they squeal
+      const real = play('squeal', Math.max(0, sl - 0.25) * 0.5 * wet, 0.85 + v * 0.004, 0.05) && play('skid', Math.min(0.35, sl * 0.4) * wet, 0.9 + v * 0.003, 0.05);
+      squealGain.gain.setTargetAtTime(offRoad || real ? 0 : Math.min(0.11, slip * 0.14), t, 0.06);
       squealFilter.frequency.setTargetAtTime(1500 + v * 14, t, 0.1);
+      play('gravel', offRoad ? Math.min(0.7, v * 0.05) : 0, 0.8 + Math.min(0.6, v * 0.015), 0.08);
       windGain.gain.setTargetAtTime(Math.min(0.16, v * v * 0.00004), t, 0.2);
       rumbleGain.gain.setTargetAtTime(offRoad ? Math.min(0.3, v * 0.02) : Math.min(0.05, v * 0.0012), t, 0.1);
     },
@@ -167,8 +233,13 @@ export function createAudio() {
     toggleMusic() { musicOn = !musicOn; return musicOn; },
     get music() { return musicOn; },
     // a police siren, rising and falling. volume 0 = silent, 1 = right behind you
-    siren(volume) {
+    siren(volume, shift = 1) {
       if (!ctx) return;
+      if (bank.siren) {
+        play('siren', Math.max(0, Math.min(1, volume)) ** 1.5 * 0.5, shift, 0.2);
+        sirenGain?.gain.setTargetAtTime(0, ctx.currentTime, 0.1);
+        return;
+      }
       if (!sirenOsc) {
         if (volume <= 0) return;
         sirenOsc = ctx.createOscillator(); sirenOsc.type = 'sawtooth'; sirenOsc.frequency.value = 950;
@@ -185,6 +256,7 @@ export function createAudio() {
     // helicopter blades overhead: a low thudding. volume 0 = silent, 1 = right above
     chopper(volume) {
       if (!ctx) return;
+      if (play('heli', Math.max(0, Math.min(1, volume)) * 0.75, 1, 0.3)) { chopGain?.gain.setTargetAtTime(0, ctx.currentTime, 0.1); return; }
       if (!chopGain) {
         if (volume <= 0) return;
         const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
@@ -202,6 +274,9 @@ export function createAudio() {
       }
       chopGain.gain.setTargetAtTime(Math.max(0, Math.min(1, volume)) * 0.55, ctx.currentTime, 0.3);
     },
+    // one-off recordings by name: 'cheer', 'glass', 'wheelgun', 'shift', 'thunder1' ...
+    shot,
+    get debug() { return { ctx, bank, loops, layers, master }; },
     // a short tone: the start countdown and the finish
     beep(freq = 660, seconds = 0.18) {
       if (!ctx || !on) return;
@@ -233,6 +308,12 @@ export function createAudio() {
     impact(strength) {
       if (!ctx || !level()) return;
       const t = ctx.currentTime;
+      // a scrape along a barrier is many small knocks: only the first, or a harder one, is heard as a crash
+      if (t - lastHit > 0.35) {
+        lastHit = t;
+        const r = 0.9 + Math.random() * 0.2;
+        if (strength > 11) { shot('crash_glass', 0.8, r); shot('crash_big', 0.5, r); } else if (strength > 5.5) shot('crash_big', Math.min(0.9, strength * 0.08), r * 1.1); else shot('crash_small', Math.min(0.7, 0.1 + strength * 0.1), r);
+      }
       const src = ctx.createBufferSource(); src.buffer = noiseBuf;
       const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 260 + strength * 40;
       const g = ctx.createGain();

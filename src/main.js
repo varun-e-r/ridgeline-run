@@ -1100,7 +1100,7 @@ const replay = (() => {
       const e = a.length - 5, back = (b[0] - a[0]) * Math.sin(yaw) + (b[2] - a[2]) * Math.cos(yaw) < 0 ? -1 : 1;
       const v = Math.hypot(b[0] - a[0], b[2] - a[2]) * 30 * back;
       car.spinWheels(v * dt * rate, mix(e + 2));
-      audio.update({ rpm: mix(e) * (rate < 1 ? 0.6 : 1), throttle: mix(e + 1), speed: v, slip: mix(e + 3), offRoad: false, rain: look.weather === 1, voice: [1, 1.22, 1.1][car.index] ?? 1, boost: a[e + 4] > 0 });
+      audio.update({ rpm: mix(e) * (rate < 1 ? 0.6 : 1), throttle: mix(e + 1), speed: v, slip: mix(e + 3), offRoad: false, rain: look.weather === 1, voice: [1, 1.22, 1.1][car.index] ?? 1, car: car.index, boost: a[e + 4] > 0 });
       race.rivals.forEach((r, n) => {
         const o = 6 + n * 4;
         if (a.length <= o + 5) return;
@@ -1166,7 +1166,7 @@ function tick(dt, inp) {
     if (p.event === 'busted' || p.event === 'escaped') endChase(p.event === 'escaped');
   }
   if (race.state === 'racing') replay.record();
-  if (r.finished) { replay.record(); settleRace(); audio.beep(990, 0.6); after(1.2, () => { if (race.state === 'finished') showResults(true); }); }
+  if (r.finished) { replay.record(); settleRace(); audio.beep(990, 0.6); audio.shot('cheer', 0.8); after(1.2, () => { if (race.state === 'finished') showResults(true); }); }
   updateLap(dt);
   const s = car.state;
   if (s.impact > 1.5) { shake = Math.min(1.5, shake + s.impact * 0.12); audio.impact(s.impact); }
@@ -1214,6 +1214,7 @@ function updateEffects(dt, inp) {
     }
     audio.pop?.();
   }
+  if (live && s.shifting && !wasShifting) audio.shot('shift', 0.22, 1.1);
   wasShifting = s.shifting; lastThr = s.thr;
   // nitro burns blue from the exhausts
   if (live && s.boost) for (const side of [-0.32, 0.32]) {
@@ -1274,6 +1275,19 @@ function warmUp() {
   for (const o of off) o.visible = false;
   for (const o of uncull) o.frustumCulled = true;
 }
+// How much of the crowd can be heard: loud by the grandstand at the start, quiet elsewhere.
+function crowdNoise(cs) {
+  const i = Math.min(cs.idx, track.N - cs.idx) * track.spacing;
+  return Math.max(0, 1 - i / 190) ** 1.4 * (lookDark ? 0.6 : 1);
+}
+// A siren sounds higher as it closes on you and lower as it drops away.
+let sirenGap = 0, sirenPitch = 1;
+function sirenShift() {
+  if (!police.active) return 1;
+  const closing = Math.max(-40, Math.min(40, (sirenGap - police.nearest) * 60)); sirenGap = police.nearest;
+  sirenPitch += (1 + closing / 340 - sirenPitch) * 0.05;
+  return sirenPitch;
+}
 function frame(now) {
   requestAnimationFrame(frame);   // asked for first, so one bad frame cannot stop the game for good
   if (pace.halve && (pace.odd = !pace.odd)) return;   // an even 60 a second on a faster screen
@@ -1297,13 +1311,14 @@ function frame(now) {
     let near = null;
     for (const r of [...race.rivals, ...traffic.cars, ...police.cars]) {
       const dx = r.x - cs.x, dz = r.z - cs.z, dist = Math.hypot(dx, dz);
-      if (dist < 60 && (!near || dist < near.dist)) near = { dist, v: r.v, closing: dist > 1 ? ((cs.vx - r.fx * r.v) * dx + (cs.vz - r.fz * r.v) * dz) / dist : 0 };
+      if (dist < 90 && (!near || dist < near.dist)) near = { dist, v: r.v, closing: dist > 1 ? ((cs.vx - r.fx * r.v) * dx + (cs.vz - r.fz * r.v) * dz) / dist : 0 };
     }
     audio.update({
       rpm: cs.rpm, throttle: cs.thr, speed: cs.speed, slip: cs.slip, offRoad: cs.offRoad, rain: look.weather === 1,
-      boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1][car.index] ?? 1, near,
+      boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1][car.index] ?? 1, car: car.index, near,
+      inside: cameraMode === 2, crowd: crowdNoise(cs), calm: Math.max(0, 1 - Math.abs(cs.speed) / 14),
     });
-    audio.siren(police.active && police.state === 'chase' ? Math.max(0.12, 1 - police.nearest / 170) : police.state === 'busted' ? 0.5 : 0);
+    audio.siren(police.active && police.state === 'chase' ? Math.max(0.12, 1 - police.nearest / 170) : police.state === 'busted' ? 0.5 : 0, sirenShift(cs));
     updateHeli(dt);
     audio.chopper(heli.active ? Math.max(0.08, 1 - heli.dist / 240) : 0);
   }
@@ -1339,7 +1354,7 @@ requestAnimationFrame(frame);
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
-  police, heli, updateHeli, pace, warmUp, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  police, heli, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
     for (let k = 0; k < n; k++) tick(STEP, i);
