@@ -163,7 +163,7 @@ export function createRace(scene, track, info, envMap) {
   function seatDriver(built, spec, i) {
     if (!api.people || !spec.seat) return false;
     const [sx, sy, sz] = spec.seat;
-    built.car.add(buildDriver(api.people, spec.seat, spec.wheelDef ?? { c: [sx, sy - 0.36, sz + 0.5], up: [0, 0.94, 0.34], r: 0.17 }, ['#2f5fb0', '#2f8f4a', '#c9a227'][i % 3]));
+    built.car.add(buildDriver(api.people, spec.seat, spec.wheelDef ?? { c: [sx, sy - 0.36, sz + 0.5], up: [0, 0.94, 0.34], r: 0.17 }, 1 + (i % 3)));
     return true;
   }
   function stop() { clear(); state = 'off'; results = null; }

@@ -620,7 +620,7 @@ function placeCamera(dt) {
     camYaw = s.yaw;
     const [sx, sy, sz] = car.spec.seat; // driver's eye point inside the cabin
     camPos.set(s.x + fx * sz + fz * sx, s.y + sy + s.bodyHeave, s.z + fz * sz - fx * sx);
-    camLook.set(camPos.x + fx * 20, camPos.y - 0.6 + Math.sin(s.pitch - s.bodyPitch) * 20, camPos.z + fz * 20);
+    camLook.set(camPos.x + fx * 20, camPos.y - 1.5 + Math.sin(s.pitch - s.bodyPitch) * 20, camPos.z + fz * 20);
   } else {
     camYaw = s.yaw;
     const cab = car.spec.cabin[0]; // sits on the bonnet just ahead of the windscreen
@@ -628,6 +628,8 @@ function placeCamera(dt) {
     camLook.set(s.x + fx * 22, s.y + cab[3] - 0.1 + Math.sin(s.pitch - s.bodyPitch) * 22, s.z + fz * 22);
   }
   camReady = true;
+  const near = cameraMode === 2 ? 0.14 : 0.3;                   // your own arms are close to your eyes
+  if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
   const floor = track.groundHeight(camPos.x, camPos.z) + 0.9;
   if (camPos.y < floor) camPos.y = floor;
   camera.position.copy(camPos);

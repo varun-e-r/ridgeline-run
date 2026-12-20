@@ -108,7 +108,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
       const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 20).rotateX(Math.PI / 2), dark);
       steerWheel.add(rim, spoke, spoke2, hub);
       const column = new THREE.Group();
-      column.position.set(sx, sy - 0.36, sz + 0.5); column.rotation.x = 0.35;
+      column.position.set(sx, sy - 0.31, sz + 0.54); column.rotation.x = 0.35;
       column.add(steerWheel);
       cockpit.add(dash, hood, column);
       cockpit.visible = false;
@@ -149,7 +149,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
         wheelAt = spec.wheelDef;
       } else {
         const tilt = 0.35;
-        wheelAt = { c: [sx, sy - 0.36, sz + 0.5], up: [0, Math.cos(tilt), Math.sin(tilt)], r: 0.17 };
+        wheelAt = { c: [sx, sy - 0.31, sz + 0.54], up: [0, Math.cos(tilt), Math.sin(tilt)], r: 0.17 };
       }
       if (api.people) { driver = buildDriver(api.people, spec.seat, wheelAt); bodyG.add(driver); }
     }

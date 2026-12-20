@@ -880,6 +880,7 @@ export async function buildWorld(scene, track, renderer) {
   scene.add(villages, grass);
   const trackside = buildTrackside(track, info, colliders);
   scene.add(trackside);
+  trackside.userData.clusters.push(...places.userData.stands);
   const trees = buildTrees(track, assets.photo, colliders);
   scene.add(trees);
   const sky = createSky(scene, assets.sunDir);

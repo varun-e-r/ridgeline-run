@@ -231,6 +231,7 @@ export function buildPlaces(track, info, colliders, centres, photo) {
     }
   }
 
+  const stands = [];        // where people stand on the steps of the grandstand
   // ---------- the start: advertising boards, a grandstand, the pit building, a timing tower ----------
   {
     // boards along the foot of the crowd, where the fence already is
@@ -276,6 +277,19 @@ export function buildPlaces(track, info, colliders, centres, photo) {
       const roofG = new THREE.BoxGeometry(LEN + 1.5, 0.25, 11).rotateX(-0.09);
       add(roofG, steel, 0, 7.9, -0.4, 0, g);
       for (let e = -LEN / 2 + 1; e <= LEN / 2 - 1; e += (LEN - 2) / 5) add(new THREE.CylinderGeometry(0.13, 0.13, 8.2, 8), steel, e, 3.6, 4.4, 0, g);
+      // people on the steps, in three blocks so that those out of view cost nothing
+      g.updateMatrixWorld(true);
+      const v = new THREE.Vector3();
+      for (let block = 0; block < 3; block++) {
+        const spots = [];
+        for (let k = 0; k < 40; k++) {
+          const t = Math.floor(((k + 0.5) / 40) * 7), e = -LEN / 2 + 1.2 + (block + ((k * 0.618 + t * 0.37) % 1)) * ((LEN - 2.4) / 3);
+          v.set(e, 0.6 + t * 0.62, 4.08 - t * 1.25).applyMatrix4(g.matrixWorld);
+          if (track.groundHeight(v.x, v.z, J(i + e / ds)) > v.y + 0.05 || track.groundHeight(v.x, v.z, J(i - e / ds)) > v.y + 0.05) continue;   // a step buried in the bank
+          spots.push([v.x, v.y, v.z, g.rotation.y + Math.sin(k * 2.4) * 0.25]);
+        }
+        stands.push(spots);
+      }
       group.add(g);
       colliders.addZone(x, z, 26);
     }
@@ -422,6 +436,7 @@ export function buildPlaces(track, info, colliders, centres, photo) {
   if (lampGlow) nightMats.push([lampGlow, 'opacity', 0, 0.95]);
   let night = 0;
 
+  group.userData.stands = stands;
   group.userData.setNight = (k) => {
     night = k;
     for (const [mat, key, day, dark] of nightMats) mat[key] = day + (dark - day) * k;
