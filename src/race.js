@@ -45,10 +45,10 @@ export function touchCars(car, r) {
 // The cars are moved 60 times a second, but the screen may draw more or less often than that.
 // Each car remembers where it was one step ago and is drawn part-way between the two, the same
 // way your own car is, so it does not shake against the camera.
-export function setPose(o, x, y, z, pitch, yaw, snap) {
-  if (!o.pose) { o.pose = new Float64Array(5); o.prev = new Float64Array(5); snap = true; }
+export function setPose(o, x, y, z, pitch, yaw, snap, roll = 0) {
+  if (!o.pose) { o.pose = new Float64Array(6); o.prev = new Float64Array(6); snap = true; }
   const t = o.prev; o.prev = o.pose; o.pose = t;
-  t[0] = x; t[1] = y; t[2] = z; t[3] = pitch; t[4] = yaw;
+  t[0] = x; t[1] = y; t[2] = z; t[3] = pitch; t[4] = yaw; t[5] = roll;
   if (snap) o.prev.set(t);
 }
 export function presentPose(o, a) {
@@ -57,7 +57,7 @@ export function presentPose(o, a) {
   o.mesh.position.set(p[0] + (q[0] - p[0]) * a, p[1] + (q[1] - p[1]) * a, p[2] + (q[2] - p[2]) * a);
   let d = q[4] - p[4];
   d -= Math.round(d / (Math.PI * 2)) * Math.PI * 2;
-  o.mesh.rotation.set(p[3] + (q[3] - p[3]) * a, p[4] + d * a, 0);
+  o.mesh.rotation.set(p[3] + (q[3] - p[3]) * a, p[4] + d * a, p[5] + (q[5] - p[5]) * a);
 }
 
 export function createRace(scene, track, info, envMap) {
@@ -67,7 +67,8 @@ export function createRace(scene, track, info, envMap) {
   let state = 'off';                      // off | countdown | racing | finished
   let clock = 0, count = 0, laps = 1, lit = false, envLevel = 1, gripK = 1;
   const meCar = { prog: 0, lat: 0, v: 0 };  // your car, as the rivals see it
-  const me = { lap: -1, lastIdx: 0, prog: 0, time: 0, done: false };
+  let cutT = 0;
+  const me = { pen: 0, lap: -1, lastIdx: 0, prog: 0, time: 0, done: false };
   let results = null;
 
   // How fast each bit of road can be taken: limited by the bend, and by having to brake for the next one.
@@ -87,6 +88,17 @@ export function createRace(scene, track, info, envMap) {
     return v;
   }
 
+  // The racing line: out wide before a bend, in to the inside at its middle, out wide again after.
+  // Metres to the right of the centre line for every bit of road.
+  const line = (() => {
+    const k = (i) => Math.max(-1, Math.min(1, info.curv[((i % N) + N) % N] * 70));
+    const A = Math.round(34 / ds), raw = new Float32Array(N), out = new Float32Array(N);
+    for (let i = 0; i < N; i++) raw[i] = Math.max(-2.8, Math.min(2.8, 2.7 * k(i) - 1.5 * k(i + A) - 1.1 * k(i - A)));
+    const W = Math.round(14 / ds);
+    for (let i = 0; i < N; i++) { let t = 0; for (let j = -W; j <= W; j++) t += raw[(i + j + N) % N]; out[i] = t / (2 * W + 1); }
+    return out;
+  })();
+
   function clear() {
     for (const r of rivals) {
       scene.remove(r.mesh);
@@ -105,7 +117,10 @@ export function createRace(scene, track, info, envMap) {
     r.y = py[a] + (py[b] - py[a]) * t;
     const drift = Math.atan2(r.latRate, Math.max(4, r.v));       // nose points where the car is heading
     r.yaw = Math.atan2(fx, fz) - drift;
-    setPose(r, r.x, r.y + ROAD_LIFT, r.z, -Math.atan(slope(a) + (slope(b) - slope(a)) * t), r.yaw, snap);
+    // lean to the outside of the bend, as your own car does
+    const lean = Math.max(-0.05, Math.min(0.05, r.v * r.v * info.curv[a] * 0.0032));
+    r.lean = (r.lean || 0) + (lean - (r.lean || 0)) * 0.12;
+    setPose(r, r.x, r.y + ROAD_LIFT, r.z, -Math.atan(slope(a) + (slope(b) - slope(a)) * t), r.yaw, snap, -r.lean);
     if (snap) presentPose(r, 1);
   }
 
@@ -126,13 +141,14 @@ export function createRace(scene, track, info, envMap) {
         name: d.name, car: spec.name, d, mesh, built,
         profile: speedProfile(H.grip * k * d.skill * gripK, H.vmax * (0.9 + 0.08 * d.skill)),
         pull: powertrain(H), power: 0.84 + 0.1 * d.skill, grip: H.grip * gripK, vmax: H.vmax,
-        u: N - GRID[i][0], lat: GRID[i][1], latRate: 0, passing: null, passSide: 1, v: 0, lap: -1, prog: -GRID[i][0], time: 0, done: false, wheelR: spec.wheelR,
+        u: N - GRID[i][0], lat: GRID[i][1], latRate: 0, passing: null, passSide: 1, slipIn: 20 + Math.random() * 40 * d.skill, wide: 0, braking: false, v: 0, lap: -1, prog: -GRID[i][0], time: 0, done: false, wheelR: spec.wheelR,
       };
       rivals.push(r);
       pose(r, true);
     });
     setLights(lit, envLevel);
     meCar.prog = -GRID[3][0]; meCar.lat = GRID[3][1]; meCar.v = 0;
+    me.pen = 0; cutT = 0;
     me.lap = -1; me.done = false; me.time = 0; me.prog = -GRID[3][0];
     state = 'countdown'; clock = 0; count = 3; results = null;
     return { index: N - GRID[3][0], side: GRID[3][1] };   // where your car starts
@@ -143,7 +159,7 @@ export function createRace(scene, track, info, envMap) {
   function setGrip(k) { gripK = k; }
   function setLights(head, env) {
     lit = head; envLevel = env;
-    for (const r of rivals) r.built.lights.set({ head, power: 0, env });
+    for (const r of rivals) r.built.lights.set({ head, power: 0, env, brake: r.braking });
   }
 
   const touch = touchCars;
@@ -164,11 +180,17 @@ export function createRace(scene, track, info, envMap) {
     clock += dt;
 
     // your own lap count: the road index wraps round at the start line
-    if (me.lastIdx > N * 0.9 && s.idx < N * 0.1) me.lap++;
+    if (me.lastIdx > N * 0.9 && s.idx < N * 0.1) { me.lap++; if (laps > 1 && me.lap === laps - 1) out.finalLap = true; }
     else if (me.lastIdx < N * 0.1 && s.idx > N * 0.9) me.lap--;
     me.lastIdx = s.idx;
     me.prog = me.lap * N + s.idx;
     if (!me.done) me.time = clock;
+    // Track limits: driving across the grass on the inside of a bend costs two seconds.
+    const c = info.curv[s.idx];
+    if (!me.done && s.offRoad && Math.abs(c) > 1 / 150 && Math.sign(s.lat) === Math.sign(c) && Math.abs(s.speed) > 12) {
+      cutT += dt;
+      if (cutT > 0.35 && cutT - dt <= 0.35) { me.pen += 2; out.penalty = 2; }
+    } else cutT = 0;
     if (!me.done && me.lap >= laps) { me.done = true; out.finished = true; state = 'finished'; finish(); }
 
     meCar.prog = me.prog; meCar.lat = s.lat; meCar.v = Math.abs(s.speed);
@@ -179,7 +201,20 @@ export function createRace(scene, track, info, envMap) {
       const band = gapToMe > 120 ? 0.94 : gapToMe < -120 ? 1.05 : 1;
       let target = r.profile[Math.floor(r.u) % N] * band;
       if (r.done) target = Math.min(target, 20);               // cruise after the flag
-      let want = r.d.home;
+      let want = line[Math.floor(r.u) % N] + r.d.home * 0.35;
+      // Now and then a driver brakes too late, runs wide and loses time. Better drivers do it less.
+      if (r.wide > 0) {
+        r.wide -= dt;
+        const cHere = info.curv[Math.floor(r.u) % N];
+        want = -Math.sign(cHere || 1) * 3.5;
+        target *= r.wide > 1.4 ? 1.07 : 0.78;
+      } else if (!r.done) {
+        r.slipIn -= dt;
+        if (r.slipIn <= 0 && Math.abs(info.curv[(Math.floor(r.u) + Math.round(30 / ds)) % N]) > 1 / 90) { r.wide = 2.6; r.slipIn = (25 + Math.random() * 45) * (0.6 + r.d.skill * 0.8); }
+      }
+      // Defend: with you close behind and alongside-ish, cover the side you are going for.
+      const back = (r.prog - meCar.prog) * ds;
+      if (back > 2 && back < 13 && !r.passing && r.wide <= 0 && Math.abs(meCar.lat - r.lat) > 1.2 && meCar.v > r.v - 2) want += (meCar.lat - want) * 0.5;
       // once it has pulled out to pass a car it stays out until it is clear, instead of weaving
       if (r.passing) {
         const gap = (r.passing.prog - r.prog) * ds;
@@ -196,6 +231,8 @@ export function createRace(scene, track, info, envMap) {
       }
       if (r.passing) want = r.passing.lat + r.passSide * 2.5;
       want = Math.max(-3.1, Math.min(3.1, want));
+      const slowing = target < r.v - 0.6;
+      if (slowing !== r.braking) { r.braking = slowing; r.built.lights.set({ head: lit, power: 0, env: envLevel, brake: slowing }); }
       r.v += Math.max(-BRAKE * dt, Math.min(Math.max(0.3, r.pull.best(r.v, r.grip) * r.power - 0.0011 * r.v * r.v) * dt, target - r.v));
       const rate = Math.max(-1.7, Math.min(1.7, (want - r.lat) * 1.5));
       r.latRate += Math.max(-3 * dt, Math.min(3 * dt, rate - r.latRate));   // steer gently, no snatching
@@ -213,16 +250,17 @@ export function createRace(scene, track, info, envMap) {
 
   // Everyone in race order: finishers by time, then the rest by distance covered.
   function standings() {
-    const all = [{ name: 'You', you: true, prog: me.prog, done: me.done, time: me.time }, ...rivals.map((r) => ({ name: r.name, car: r.car, prog: r.prog, done: r.done, time: r.time, v: r.v }))];
+    const all = [{ name: 'You', you: true, prog: me.prog, done: me.done, time: me.time + me.pen, penalty: me.pen }, ...rivals.map((r) => ({ name: r.name, car: r.car, prog: r.prog, done: r.done, time: r.time, v: r.v }))];
     all.sort((a, b) => (a.done && b.done ? a.time - b.time : a.done ? -1 : b.done ? 1 : b.prog - a.prog));
     return all;
   }
   function finish() {
-    results = standings().map((e, i) => {
-      // rivals still on the road get a predicted time from the distance they have left
-      const time = e.done ? e.time : clock + ((laps * N - e.prog) * ds) / Math.max(18, e.v || 18);
-      return { ...e, place: i + 1, time, predicted: !e.done };
-    });
+    // rivals still on the road get a predicted time from the distance they have left;
+    // the order is by time, so a penalty can cost you a place
+    results = standings()
+      .map((e) => ({ ...e, time: e.done ? e.time : clock + ((laps * N - e.prog) * ds) / Math.max(18, e.v || 18), predicted: !e.done }))
+      .sort((a, b) => a.time - b.time)
+      .map((e, i) => ({ ...e, place: i + 1 }));
   }
 
   return {
@@ -237,6 +275,7 @@ export function createRace(scene, track, info, envMap) {
     get position() { return standings().findIndex((e) => e.you) + 1; },
     get total() { return rivals.length + 1; },
     get results() { return results; },
+    get penalty() { return me.pen; },
     get rivals() { return rivals; },
     get time() { return state === 'racing' || state === 'finished' ? me.time : 0; },
   };

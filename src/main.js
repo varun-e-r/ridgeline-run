@@ -599,7 +599,7 @@ function showResults(open) {
   const res = race.results, mine = res.find((r) => r.you);
   el('resTitle').textContent = mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
   el('resSub').textContent = `${race.laps} lap${race.laps > 1 ? 's' : ''} · ${['Easy', 'Normal', 'Hard'][level]} rivals · ${car.spec.name} · ${settled}`;
-  let html = res.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.place}</td><td>${r.name}${r.car ? ` <small style="opacity:.6">${r.car}</small>` : ''}</td><td>${fmt(r.time)}</td></tr>`).join('');
+  let html = res.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.place}</td><td>${r.name}${r.car ? ` <small style="opacity:.6">${r.car}</small>` : ''}</td><td>${fmt(r.time)}${r.penalty ? ` <small style="opacity:.6">incl. +${r.penalty} s</small>` : ''}</td></tr>`).join('');
   let again = 'Race again';
   if (mode === 1 && champ) {
     const over = champ.round >= ROUNDS.length;
@@ -730,6 +730,10 @@ function tick(dt, inp) {
   const r = race.update(dt, car);
   if (r.beep) audio.beep(r.beep, r.beep > 500 ? 0.5 : 0.18);
   knock(r.impact);
+  if (r.penalty) note(`Corner cut: +${r.penalty} s penalty`);
+  if (r.finalLap) note('Final lap');
+  // a rival running wide kicks up dust
+  for (const o of race.rivals) if (o.wide > 0 && o.wide < 1.6 && Math.abs(o.lat) > 2.9 && Math.random() < 0.5) effects.emit(o.x, o.y + 0.2, o.z, (Math.random() - 0.5) * 2, 1, (Math.random() - 0.5) * 2, 0.7, 1.3, 1, 0.3);
   if (traffic.active) knock(traffic.update(dt, car));
   if (race.state === 'racing') replay.record();
   if (r.finished) { replay.record(); settleRace(); audio.beep(990, 0.6); setTimeout(() => { if (race.state === 'finished' && !menuOpen) showResults(true); }, 1200); }
