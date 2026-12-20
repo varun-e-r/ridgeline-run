@@ -61,13 +61,15 @@ export function createPolice(scene, track, info, envMap) {
         const img = o.material.map?.image;
         if (img) {
           const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
-          const g = cv.getContext('2d'); g.drawImage(img, 0, 0);
+          const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+          try {
           const px = g.getImageData(0, 0, cv.width, cv.height), p = px.data;
           for (let i = 0; i < p.length; i += 4) {
             const hi = Math.max(p[i], p[i + 1], p[i + 2]), lo = Math.min(p[i], p[i + 1], p[i + 2]);
             if (hi > 60 && (hi - lo) / hi > 0.25) { const v = Math.min(255, 150 + hi * 0.4); p[i] = v; p[i + 1] = v; p[i + 2] = v * 0.99; }   // coloured paint → white
           }
           g.putImageData(px, 0, 0);
+          } catch (e) { console.warn('Patrol cars keep their own colour on this device', e); }
           const tex = new THREE.CanvasTexture(cv);
           tex.flipY = o.material.map.flipY; tex.colorSpace = o.material.map.colorSpace; tex.wrapS = o.material.map.wrapS; tex.wrapT = o.material.map.wrapT;
           whiteBody.map = tex;

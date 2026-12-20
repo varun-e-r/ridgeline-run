@@ -1600,6 +1600,7 @@ requestAnimationFrame(frame);
 
 // Debug handle for testing from the browser console:
 //   __game.step(120, { throttle: 1 })  runs 2 seconds of driving.
+document.getElementById('noStart').style.display = 'none';
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },

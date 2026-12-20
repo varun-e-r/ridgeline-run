@@ -1,13 +1,14 @@
 // Online rooms. The player who creates a room is its host: everyone else connects straight to the
 // host's browser, which keeps the list of players, starts the races and passes positions on.
-// The free PeerJS service is only used to introduce the browsers to each other (and, on networks that
-// allow no direct connection, to pass the data along).
+// The free PeerJS service is only used to introduce the browsers to each other. There is no relay (the
+// ones PeerJS comes with have been switched off), so two networks that both refuse direct connections cannot meet.
 // Nothing that arrives from another player is trusted: it is all checked and trimmed before use.
 
 const VERSION = 1, PREFIX = 'ridgeline-run-v1-', STORE = 'ridgeline-run.room';
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 export const MAX_PLAYERS = 6;
 const POINTS = [10, 7, 5, 3, 2, 1];
+const CONNECT = { config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] } };   // where a browser asks for its own address
 const FINISH_WAIT = 60000;               // how long the others get after the first car is home
 const SILENT = 12000;                    // nothing heard for this long: that player has gone
 
@@ -151,7 +152,7 @@ export function createNet(limits, on) {
     if (my !== life) return;
     host = true; myN = 1;
     const code = saved?.code || newCode();
-    const p = peer = new Peer(PREFIX + code);
+    const p = peer = new Peer(PREFIX + code, CONNECT);
     let opened = false;
     const again = (ms) => { clearTimeout(retry); if (performance.now() > deadline) { close(saved ? 'Your room could not be opened again.' : 'Could not reach the online service. Check your internet connection and try again.'); return; } const L = life; retry = setTimeout(() => { if (L === life && peer === p) { shut(); openHost(saved); } }, ms); };
     p.on('open', () => {
@@ -227,7 +228,7 @@ export function createNet(limits, on) {
     if (!back) on.status('Looking for the room…');
     try { await load(); } catch { if (my === life) close('The online part of the game could not be loaded. Check your internet connection.'); return; }
     if (my !== life) return;
-    const p = peer = new Peer();
+    const p = peer = new Peer(CONNECT);
     samples = []; let joined = false, why = 'No open room has that code. Check the code, and that your friend still has the game open.';
     const again = (ms) => {
       if (peer !== p) return;
@@ -266,7 +267,7 @@ export function createNet(limits, on) {
       const t = performance.now(), slept = t - beat > 5000; beat = t;
       if (host) {
         if (slept) { for (const g of guests.values()) g.heard = t; return; }          // this device was asleep: let the others catch up
-        for (const [id, g] of [...guests]) if (t - g.heard > SILENT) drop(id, g, 'The connection was lost.');
+        for (const [id, g] of [...guests]) if (t - g.heard > SILENT) drop(id, g);       // no goodbye: a phone that was only asleep finds its own way back
         if (settle()) tell();
       } else if (ctl) { if (slept) heard = Math.max(heard, t - SILENT + 4000); if (t - heard > SILENT) lost(); else if (t - pingAt > 2000) ping(); }
     }, 500);

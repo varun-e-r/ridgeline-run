@@ -136,7 +136,8 @@ export function createAudio() {
         engBus = ctx.createGain(); engBus.gain.value = 0;
         engTone.connect(engBus).connect(master);
         for (const n of [...Object.keys(LOOPS), ...SHOTS]) {
-          fetch(`./assets/sounds/${n}.mp3`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+          const get = () => fetch(`./assets/sounds/${n}.mp3`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+          get().catch(() => new Promise((r) => setTimeout(r, 1500)).then(get))            // one dropped connection: ask once more
             .then((b) => ctx.decodeAudioData(b)).then((buf) => { bank[n] = buf; }).catch((e) => console.warn('Sound not loaded:', n, e));
         }
 

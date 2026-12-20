@@ -314,7 +314,7 @@ function puddleTexture(maxAniso) {
   const W = 256, H = 2048;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
-  const g = c.getContext('2d');
+  const g = c.getContext('2d', { willReadFrequently: true });       // kept in ordinary memory: Safari can refuse to read back a picture held on the graphics chip
   g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
   const rnd = makeRng(77);
   for (let i = 0; i < 46; i++) {
@@ -337,9 +337,12 @@ function puddleTexture(maxAniso) {
   tex.anisotropy = maxAniso;
   // a small copy to look up where the water is (see puddleAt)
   const small = document.createElement('canvas'); small.width = 64; small.height = 512;
-  const sg = small.getContext('2d'); sg.drawImage(c, 0, 0, 64, 512);
-  const d = sg.getImageData(0, 0, 64, 512).data;
-  tex.userData.mask = new Uint8Array(64 * 512).map((_, i) => d[i * 4]);
+  tex.userData.mask = new Uint8Array(64 * 512);
+  try {
+    const sg = small.getContext('2d', { willReadFrequently: true }); sg.drawImage(c, 0, 0, 64, 512);
+    const d = sg.getImageData(0, 0, 64, 512).data;
+    tex.userData.mask = tex.userData.mask.map((_, i) => d[i * 4]);
+  } catch (e) { console.warn('Puddles will not splash on this device', e); }
   return tex;
 }
 

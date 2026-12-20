@@ -8,6 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Ridgeline Run">
+  <link rel="icon" href="icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icon-192.png">
   <title>Ridgeline Run</title>
@@ -47,6 +48,7 @@
       width: min(440px, calc(92vw - 40px)); background: rgba(12, 18, 24, 0.78); backdrop-filter: blur(10px);
       border: 1px solid rgba(255,255,255,0.14); border-radius: 16px; padding: 24px 26px;
     }
+    #menuBox, #resultsBox { color-scheme: dark; }      /* dark scroll bars too */
     #menuBox h1 { margin: 0; font-size: 34px; letter-spacing: 0.02em; }
     #menuBox p { margin: 4px 0 18px; opacity: 0.75; font-size: 14px; }
     #menuBox h2 { margin: 16px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.6; }
@@ -263,6 +265,23 @@
     </g>
   </svg>
   <div id="loading">Loading the route…</div>
+  <div id="noStart" role="alert" style="display:none;position:fixed;inset:0;z-index:50;place-items:center;background:#10151a;text-align:center;padding:24px;line-height:1.5"><div><h2 style="margin:0 0 8px">The game could not start</h2><p id="noStartWhy" style="margin:0 auto 18px;max-width:420px"></p><button id="noStartAgain" style="font:inherit;padding:12px 22px;border-radius:10px;border:0;background:#ffb347;color:#10151a;cursor:pointer">Try again</button></div></div>
+  <script>
+    // If the game cannot start, say so instead of leaving an empty page.
+    (function () {
+      function failed() {
+        setTimeout(function () {
+          if (window.__game) return;
+          var gl = null; try { gl = document.createElement('canvas').getContext('webgl2'); } catch (e) { /* none */ }
+          document.getElementById('noStartWhy').textContent = gl ? 'Something went wrong while loading. Check your internet connection and try again.' : 'This browser cannot show 3D graphics. Turn on hardware acceleration in its settings, or try another browser.';
+          document.getElementById('noStart').style.display = 'grid';
+        }, 1200);
+      }
+      window.addEventListener('error', function (e) { if (!window.__game && (e.target === window || e.target.tagName === 'SCRIPT')) failed(); }, true);
+      window.addEventListener('unhandledrejection', function () { if (!window.__game) failed(); });
+      document.getElementById('noStartAgain').addEventListener('click', function () { location.reload(); });
+    })();
+  </script>
 
   <div id="menu">
     <div id="menuBox">
