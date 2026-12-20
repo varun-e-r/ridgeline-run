@@ -4,6 +4,7 @@ import { createPost } from './post.js';
 import { loadPeople, buildCrowd } from './people.js';
 import { createWreck } from './wreck.js';
 import { createCrew } from './crew.js';
+import { createPads } from './pads.js';
 import { buildTrack } from './track.js';
 import { buildWorld } from './world.js';
 import { createCar } from './car.js';
@@ -162,6 +163,7 @@ window.addEventListener('orientationchange', () => setTimeout(resize, 250));   /
 window.visualViewport?.addEventListener('resize', resize);
 resize();
 
+const el = (id) => document.getElementById(id);
 // ---------- input ----------
 const keys = new Set();
 const GAME_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft']);
@@ -169,6 +171,7 @@ let cameraMode = 0; // 0 chase, 1 bonnet
 window.addEventListener('keydown', (e) => {
   if (GAME_KEYS.has(e.code)) e.preventDefault();
   if (e.repeat) return;
+  if (pads.busy) { if (e.code === 'Escape') pads.stopWizard(); return; }
   audio.start();
   if (photo.on) { if (e.code === 'Enter') photo.save(); else if (e.code === 'KeyF' || e.code === 'Escape') photo.set(false); return; }
   if (replay.playing && (e.code === 'Escape' || e.code === 'Enter' || e.code === 'KeyS')) {
@@ -309,7 +312,30 @@ canvas.addEventListener('wheel', (e) => { if (photo.on) { e.preventDefault(); ph
 
 const input = { throttle: 0, brake: 0, steer: 0, handbrake: false, shiftUp: false, shiftDown: false, hold: false, boost: false };
 let shiftQueue = 0;   // a gear change asked for since the last physics step: +1 up, -1 down
-let padShift = 0;
+const pads = createPads({
+  key(code) { window.dispatchEvent(new KeyboardEvent('keydown', { code })); keys.delete(code); },
+  menuRoot: () => (resultsOpen ? el('results') : menuOpen ? el('menu') : null),
+  onFound(text) { note(text); syncPads(); },
+  // pulled out or flat battery in the middle of a drive: wait in the menu
+  onLost(inUse) { syncPads(); if (inUse && started && !menuOpen && !resultsOpen && !replay.playing && !photo.on) setMenu(true); note('Controller disconnected'); },
+  onWizard(w) {
+    el('wheelSetup').classList.toggle('show', !!w);
+    if (w) { el('wheelStep').textContent = `Step ${w.n} of ${w.of}`; el('wheelText').textContent = w.text; el('wheelExtra').textContent = w.extra; el('wheelSkip').style.display = w.canSkip ? '' : 'none'; } else syncPads();
+  },
+});
+function syncPads() {
+  el('padStatus').textContent = pads.status();
+  for (const b of document.querySelectorAll('#feelRow button')) b.classList.toggle('on', Number(b.dataset.v) === pads.feel);
+  for (const b of document.querySelectorAll('#buzzRow button')) b.classList.toggle('on', (b.dataset.v === '1') === pads.buzzOn);
+  el('wheelForget').style.display = pads.binding ? '' : 'none';
+}
+el('padBox').addEventListener('toggle', syncPads);
+el('wheelBtn').addEventListener('click', () => pads.startWizard());
+el('wheelForget').addEventListener('click', () => { pads.forget(); syncPads(); });
+el('wheelSkip').addEventListener('click', () => pads.skip());
+el('wheelCancel').addEventListener('click', () => pads.stopWizard());
+for (const b of document.querySelectorAll('#feelRow button')) b.addEventListener('click', () => { pads.feel = Number(b.dataset.v); syncPads(); });
+for (const b of document.querySelectorAll('#buzzRow button')) b.addEventListener('click', () => { pads.buzzOn = b.dataset.v === '1'; if (pads.buzzOn) pads.buzz(0.4, 0.7); syncPads(); });
 const GEARBOX_KEY = 'ridgeline-run.manual';
 function setGearbox(manual) {
   car.manual = manual;
@@ -324,22 +350,13 @@ function readInput() {
   input.steer = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft');
   input.handbrake = keys.has('Space');
   input.boost = keys.has('KeyX');
-  // Gamepad, if one is plugged in: left stick, triggers, bottom face button.
-  const pad = navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) : null;
-  if (pad) {
-    const sx = pad.axes[0] || 0;
-    if (Math.abs(sx) > 0.12) input.steer = sx;
-    input.throttle = Math.max(input.throttle, pad.buttons[7]?.value || 0);
-    input.brake = Math.max(input.brake, pad.buttons[6]?.value || 0);
-    input.handbrake = input.handbrake || !!pad.buttons[0]?.pressed;
-    input.boost = input.boost || !!pad.buttons[2]?.pressed;
-    // shoulder buttons change gear
-    // the controller shakes on kerbs, slides, wheelspin and knocks
-    const cs = car.state, buzz = menuOpen || resultsOpen || replay.playing || photo.on ? 0 : Math.min(1, cs.kerb * 0.6 + cs.slip * 0.5 + cs.spin * 0.4 + (cs.offRoad ? 0.35 : 0) + shake * 0.6);
-    if (buzz > 0.08 && pad.vibrationActuator?.playEffect) pad.vibrationActuator.playEffect('dual-rumble', { duration: 60, weakMagnitude: buzz, strongMagnitude: Math.min(1, buzz * 0.7 + shake * 0.5) }).catch(() => {});
-    const want = pad.buttons[5]?.pressed ? 1 : pad.buttons[4]?.pressed ? -1 : 0;
-    if (want && want !== padShift) shiftQueue = want;
-    padShift = want;
+  // a controller or steering wheel, if there is one
+  const where = menuOpen || resultsOpen ? 'menu' : replay.playing || photo.on ? 'other' : 'drive';
+  const g = pads.read(input, where);
+  if (g) shiftQueue = g;
+  if (where === 'drive') {
+    const cs = car.state, v = Math.min(1, Math.abs(cs.speed) / 12);
+    pads.buzz(Math.min(1, (cs.kerb * 0.75 + cs.slip * 0.45) * v + cs.spin * 0.4 + (cs.limiter ? 0.12 : 0)), Math.min(1, (cs.offRoad ? 0.35 * v : 0) + cs.kerb * 0.25 * v + shake * 0.9));
   }
   return input;
 }
@@ -446,7 +463,6 @@ function chooseCar(index) {
 }
 
 // ---------- HUD ----------
-const el = (id) => document.getElementById(id);
 const hud = { lap: el('lapTime'), best: el('bestTime'), note: el('note'), dist: el('dist'), delta: el('delta') };
 let noteTimer = 0;
 function note(text) {
@@ -1411,7 +1427,7 @@ requestAnimationFrame(frame);
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
-  police, heli, wreck, crew, PIT, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  police, heli, wreck, crew, PIT, pads, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
     for (let k = 0; k < n; k++) tick(STEP, i);
