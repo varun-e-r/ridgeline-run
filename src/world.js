@@ -6,6 +6,7 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, WATER_Y, WORLD_RADIUS, smoothstep } from './track.js';
 import { buildPlaces } from './places.js';
+import { createSky } from './sky.js';
 import { makeRng, createChunker, createColliders, roadInfo, buildRails, buildSigns, buildGantry, buildVillages, buildRocks, buildGrass, buildTrackside, buildWalls } from './scenery.js';
 
 const ASSETS = 'assets/'; // relative, so the game also works from a sub-folder of a website
@@ -88,6 +89,7 @@ function markingsTexture(maxAniso) {
   return tex;
 }
 
+const cloudShade = { value: 0 };   // how strong the cloud shadows on the land are
 function buildTerrain(track, assets) {
   const SIZE = 2 * (WORLD_RADIUS + 220), SEG = Math.round(SIZE / 5); // 5 m squares
   const geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
@@ -141,12 +143,16 @@ function buildTerrain(track, assets) {
   // brightness over large distances so the repeating grass photo is not obvious.
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.rockMap = { value: assets.rock.map };
+    shader.uniforms.uWind = wind;
+    shader.uniforms.uCloud = cloudShade;
     shader.vertexShader = 'attribute float rockMix;\nattribute float wornMix;\nvarying float vRock;\nvarying float vWorn;\nvarying vec2 vGround;\n'
       + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRock = rockMix; vWorn = wornMix; vGround = position.xz;');
     shader.fragmentShader = `uniform sampler2D rockMap;
 varying float vRock;
 varying float vWorn;
 varying vec2 vGround;
+uniform float uWind;
+uniform float uCloud;
 float gHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float gNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -168,11 +174,20 @@ float gFbm(vec2 p) { return 0.5 * gNoise(p) + 0.27 * gNoise(p * 2.3 + 7.1) + 0.1
     float earth = max(smoothstep(0.6, 0.74, gFbm(vGround * 0.045 + 31.0)) * 0.8, vWorn * smoothstep(0.25, 0.6, gFbm(vGround * 0.35)));
     vec3 earthC = vec3(0.36, 0.27, 0.17) * (0.55 + 1.5 * lum);
     diffuseColor.rgb = mix(diffuseColor.rgb, earthC, earth);
-    vec3 rockC = texture2D(rockMap, vMapUv * 0.6).rgb;
+    // two sizes of the rock photo, the second turned, mixed at random: no repeating pattern
+    vec2 rUv = vMapUv * 0.6, rUv2 = mat2(0.8, 0.6, -0.6, 0.8) * vMapUv * 0.171;
+    vec3 rockC = mix(texture2D(rockMap, rUv).rgb, texture2D(rockMap, rUv2).rgb, 0.3 + 0.5 * smoothstep(0.35, 0.65, gFbm(vGround * 0.03 + 5.0)));
+    // from far off only the broad shapes are seen: bands of darker stone and thin grass
+    float farK = smoothstep(90.0, 420.0, distance(cameraPosition.xz, vGround));
+    vec3 broad = vec3(0.30, 0.265, 0.215) * (0.6 + 0.9 * gFbm(vGround * 0.016 + 3.0));
+    broad = mix(broad, vec3(0.2, 0.225, 0.11), 0.75 * smoothstep(0.46, 0.64, gFbm(vGround * 0.012 + 21.0)));
+    rockC = mix(rockC, broad, farK * 0.8);
     // the edge of the rock is broken up, and loose stones spill a little way below it
     float rk = smoothstep(0.35, 0.65, vRock + (gFbm(vGround * 0.4) - 0.5) * 0.7);
     float scree = smoothstep(0.08, 0.35, vRock) * (1.0 - rk) * step(0.62, gNoise(vGround * 2.6));
     diffuseColor.rgb = mix(diffuseColor.rgb, rockC * 0.8, max(rk, scree * 0.7));
+    // the shadows of clouds drifting slowly over the hills
+    diffuseColor.rgb *= 1.0 - uCloud * smoothstep(0.48, 0.64, gNoise(vGround * 0.0042 + uWind * vec2(0.012, 0.007)) * 0.7 + gNoise(vGround * 0.011 + uWind * vec2(0.03, 0.018)) * 0.3);
   }`);
   };
   const mesh = new THREE.Mesh(geo, mat);
@@ -747,7 +762,16 @@ function buildTrees(track, maxAniso, colliders) {
     kinds[6].count++;
   }
   const g = new THREE.Group();
-  for (const k of kinds) g.add(k.chunks.build(k.parts, { castShadow: true }));
+  // The detailed trees also have a simpler version, which takes over with distance (see follow).
+  g.userData.lod = [];
+  for (const [i, k] of kinds.entries()) {
+    const hi = k.chunks.build(k.parts, { castShadow: true });
+    g.add(hi);
+    const simple = i === 0 || i === 2 || i === 4 ? kinds[i + 1].parts : null;
+    const lo = simple && k.chunks.build(simple, { castShadow: true });
+    if (lo) g.add(lo);
+    g.userData.lod.push({ hi: [...hi.children], lo: lo ? [...lo.children] : null, bush: i === 6 });
+  }
   g.userData.counts = kinds.map((k) => k.count);
   return g;
 }
@@ -814,6 +838,43 @@ function buildPosts(track, railSide) {
   return mesh;
 }
 
+// Thin smoke from some of the village chimneys, bending away in the wind.
+function buildSmoke(villages) {
+  const PUFFS = 12, from = [];
+  villages.updateMatrixWorld(true);
+  villages.children.forEach((house, i) => {
+    if (i % 3 || !house.children[2]) return;
+    from.push(house.children[2].localToWorld(new THREE.Vector3(0, 1.3, 0)));
+  });
+  const n = from.length * PUFFS, pos = new Float32Array(n * 3), col = new Float32Array(n * 4);
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,0.9)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ map: new THREE.CanvasTexture(c), size: 2.6, vertexColors: true, transparent: true, depthWrite: false }));
+  pts.frustumCulled = false;
+  pts.userData.light = 1;
+  pts.userData.update = (t) => {
+    from.forEach((f, h) => {
+      for (let k = 0; k < PUFFS; k++) {
+        const o = h * PUFFS + k, a = (t * 0.085 + k / PUFFS + h * 0.37) % 1;     // 0 at the chimney, 1 gone
+        pos[o * 3] = f.x + a * a * 9 + Math.sin(t * 0.7 + k * 2 + h) * a * 0.9;
+        pos[o * 3 + 1] = f.y + a * 10;
+        pos[o * 3 + 2] = f.z + a * a * 5 + Math.cos(t * 0.6 + k * 3) * a * 0.7;
+        const v = 0.6 * pts.userData.light;
+        col[o * 4] = col[o * 4 + 1] = v; col[o * 4 + 2] = v * 1.04;
+        col[o * 4 + 3] = 0.3 * Math.min(1, a * 8) * (1 - a);
+      }
+    });
+    geo.attributes.position.needsUpdate = geo.attributes.color.needsUpdate = true;
+  };
+  return pts;
+}
+
 export async function buildWorld(scene, track, renderer) {
   const assets = await loadAssets(renderer);
   scene.background = assets.sky;
@@ -828,6 +889,7 @@ export async function buildWorld(scene, track, renderer) {
   sc.left = -55; sc.right = 55; sc.top = 55; sc.bottom = -55; sc.near = 1; sc.far = 320;
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 0.05;
+  sun.shadow.radius = 2.2;             // softer edges, as from a real sun
   scene.add(sun, sun.target);
   const sunOffset = assets.sunDir.clone().multiplyScalar(150); // sunlight comes from where the sun is in the sky photo
   // rotation between world space and the sun's own view, for snapping the shadow area (see follow)
@@ -855,7 +917,15 @@ export async function buildWorld(scene, track, renderer) {
   scene.add(villages, grass);
   const trackside = buildTrackside(track, info, colliders);
   scene.add(trackside);
-  scene.add(buildTrees(track, maxAniso, colliders));
+  const trees = buildTrees(track, maxAniso, colliders);
+  scene.add(trees);
+  const sky = createSky(scene, assets.sunDir);
+  const smoke = buildSmoke(villages);
+  scene.add(smoke);
+  // how far things are drawn, in metres, for each graphics setting (Low, Medium, High, Ultra)
+  const REACH = [{ tree: 0, all: 600, bush: 70, grass: 0 }, { tree: 45, all: 1000, bush: 150, grass: 110 }, { tree: 110, all: 1600, bush: 260, grass: 190 }, { tree: 170, all: 1600, bush: 320, grass: 230 }];
+  let reach = REACH[2];
+  const lastP = new THREE.Vector3(), ahead = new THREE.Vector3(), step = new THREE.Vector3();
   scene.add(buildRocks(track, colliders, assets.rock));
   scene.add(buildRails(track, info, colliders, assets.envMap));
   scene.add(buildSigns(track, info));
@@ -894,6 +964,10 @@ export async function buildWorld(scene, track, renderer) {
       scene.fog.far = fog ? 190 : 1500 - 850 * rain;
       for (const m of villages.userData.wallMats) m.emissiveIntensity = 2.2 * Math.min(1, Math.max(0, (t - 0.35) * 3));
       places.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
+      const clear = fog ? 0 : 1 - Math.min(1, rain * 1.4);
+      sky.setLook(night * 0.6 + Math.max(0, t - 1) * 0.4, scene.fog.color, Math.max(0, clear));
+      smoke.userData.light = mix([1, 0.12, 0.05]);
+      cloudShade.value = 0.34 * Math.max(0, clear) * (1 - night);
       // a wet road is darker and shiny
       if (road) { road.roughness = 1 - 0.58 * wetRoad; road.color.set('#e0e0e0').lerp(new THREE.Color('#8c8f94'), wetRoad); }
       // puddles fill once the road is properly wet, and are the last thing to dry
@@ -901,17 +975,38 @@ export async function buildWorld(scene, track, renderer) {
       puddles.material.opacity = Math.min(1, Math.max(0, (wetRoad - 0.12) * 1.6));
     },
     // keep the shadow area centred on the car
+    // q: 0 Low .. 3 Ultra
+    setDetail(q) {
+      reach = REACH[q];
+      grass.visible = reach.grass > 0;
+      smoke.visible = q > 0;
+      sky.setDetail(q);
+    },
     follow(p) {
       wind.value = performance.now() / 1000;
+      sky.update(wind.value, p);
+      if (smoke.visible) smoke.userData.update(wind.value);
+      const far = Math.min(reach.all, scene.fog.far);
+      const away = (m) => Math.hypot(m.boundingSphere.center.x - p.x, m.boundingSphere.center.z - p.z) - m.boundingSphere.radius;
+      for (const { hi, lo, bush } of trees.userData.lod) {
+        for (let k = 0; k < hi.length; k++) {
+          const d = away(hi[k]);
+          if (lo) { hi[k].visible = d < reach.tree; lo[k].visible = !hi[k].visible && d < far; } else hi[k].visible = d < (bush ? Math.min(far, reach.bush) : far);
+        }
+      }
       places.userData.update(wind.value);
       for (const ch of grass.children) { // grass is only drawn near the car
         const b = ch.boundingSphere;
-        ch.visible = Math.hypot(b.center.x - p.x, b.center.z - p.z) < 230 + b.radius;
+        ch.visible = Math.hypot(b.center.x - p.x, b.center.z - p.z) < reach.grass + b.radius;
       }
       // Move the shadow area in whole shadow-map pixels only, otherwise every shadow edge
       // shimmers while the car is moving.
       const texel = (sc.right - sc.left) / sun.shadow.mapSize.x;
-      snap.copy(p).applyQuaternion(toLight);
+      // and reach further in front of the car than behind it, where it can be seen
+      step.copy(p).sub(lastP); lastP.copy(p); step.y = 0;
+      const moved = step.length();
+      if (moved > 0.02 && moved < 5) ahead.lerp(step.multiplyScalar(26 / moved), 0.03);
+      snap.copy(p).add(ahead).applyQuaternion(toLight);
       snap.x = Math.round(snap.x / texel) * texel; snap.y = Math.round(snap.y / texel) * texel;
       snap.applyQuaternion(fromLight);
       sun.target.position.copy(snap);

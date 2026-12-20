@@ -334,6 +334,27 @@ function facadeTexture(seed, door) {
   return { map: t, glow };
 }
 
+// Overlapping clay tiles, each a slightly different shade, with moss here and there.
+function roofTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d');
+  const rnd = makeRng(64);
+  const ROWS = 12, COLS = 14, h = 512 / ROWS, w = 512 / COLS;
+  g.fillStyle = '#5a5a5a'; g.fillRect(0, 0, 512, 512);
+  for (let r = 0; r < ROWS; r++) for (let k = -1; k <= COLS; k++) {
+    const x = k * w + (r % 2) * w / 2, y = r * h, v = 178 + rnd() * 66;
+    const gr = g.createLinearGradient(0, y, 0, y + h);
+    gr.addColorStop(0, `rgb(${v * 0.62},${v * 0.6},${v * 0.58})`); gr.addColorStop(0.35, `rgb(${v},${v * 0.97},${v * 0.94})`); gr.addColorStop(1, `rgb(${v * 0.92},${v * 0.9},${v * 0.86})`);
+    g.fillStyle = gr; g.beginPath(); g.roundRect(x + 1, y, w - 2, h - 2, [0, 0, 9, 9]); g.fill();
+  }
+  for (let i = 0; i < 90; i++) { g.fillStyle = `rgba(96,112,60,${rnd() * 0.22})`; g.beginPath(); g.ellipse(rnd() * 512, rnd() * 512, 6 + rnd() * 26, 4 + rnd() * 12, 0, 0, 7); g.fill(); }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
 function houseMesh(w, d, h, roofH, wall, roofMat) {
   const wallMat = wall.plain;
   const group = new THREE.Group();
@@ -352,8 +373,12 @@ function houseMesh(w, d, h, roofH, wall, roofMat) {
   const tris = [Dv, C, F, Dv, F, E, B, A, E, B, E, F, A, Dv, E, C, B, F];
   const roofGeo = new THREE.BufferGeometry();
   roofGeo.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat(), 3));
+  // tiles run down the two slopes; the triangles at each end are wall, not roof
+  const slope = Math.hypot(D, roofH + 0.05);
+  roofGeo.setAttribute('uv', new THREE.Float32BufferAttribute(tris.flatMap(([x, y]) => [x / 3.2, ((y - y0) / (y1 - y0)) * slope / 3.2]), 2));
+  roofGeo.addGroup(0, 12, 0); roofGeo.addGroup(12, 6, 1);
   roofGeo.computeVertexNormals();
-  const roof = new THREE.Mesh(roofGeo, roofMat);
+  const roof = new THREE.Mesh(roofGeo, [roofMat, wall.gable]);
   roof.castShadow = roof.receiveShadow = true;
   group.add(roof);
 
@@ -384,11 +409,13 @@ export function buildVillages(track, info, colliders) {
   }
   const frontTex = facadeTexture(30, true), plainTex = facadeTexture(31, false);
   const wallMats = ['#ffffff', '#f3dcc0', '#e8c9a8', '#d9dfd6', '#f0e4b8'].map((col) => ({
+    gable: new THREE.MeshStandardMaterial({ color: new THREE.Color(col).multiply(new THREE.Color('#e9e2d2')), roughness: 0.95, side: THREE.DoubleSide }),
     front: new THREE.MeshStandardMaterial({ map: frontTex.map, color: col, roughness: 0.9, emissive: '#ffffff', emissiveMap: frontTex.glow, emissiveIntensity: 0 }),
     plain: new THREE.MeshStandardMaterial({ map: plainTex.map, color: col, roughness: 0.9, emissive: '#ffffff', emissiveMap: plainTex.glow, emissiveIntensity: 0 }),
   }));
-  const roofMats = ['#9a4a2e', '#7f4630', '#5d5550'].map((col) =>
-    new THREE.MeshStandardMaterial({ color: col, roughness: 0.85, side: THREE.DoubleSide }));
+  const tiles = roofTexture();
+  const roofMats = ['#b8603e', '#9a5a40', '#77706a'].map((col) =>
+    new THREE.MeshStandardMaterial({ map: tiles, color: col, roughness: 0.85, side: THREE.DoubleSide }));
 
   const group = new THREE.Group();
   const HOUSE_STEP = Math.round(19 / track.spacing);

@@ -705,7 +705,19 @@ function setWeather(w) {
   syncMenu();
 }
 const setEvening = (on, quiet) => setTime(on ? 1 : 0, quiet);
-let quality = savedInt('ridgeline-run.quality', 0, 3, 2);
+let quality = savedInt('ridgeline-run.quality', 0, 3, window.matchMedia('(pointer: coarse)').matches ? 1 : 2);   // phones start on Medium
+// If the picture cannot keep up while driving, it is drawn a little less sharply, a step at a time.
+let slowFor = 0;
+function keepUp(dt) {
+  if (dt > 0.09) return;                        // a one-off pause, not a slow computer
+  slowFor = Math.max(0, slowFor + (dt > 0.027 ? dt : -dt * 2));
+  if (slowFor < 3) return;
+  slowFor = 0;
+  const now = renderer.getPixelRatio();
+  if (now <= 0.75) return;
+  renderer.setPixelRatio(Math.max(0.75, now * 0.85));
+  resize();
+}
 function setQuality(q) {
   quality = q;
   localStorage.setItem('ridgeline-run.quality', String(q));
@@ -717,7 +729,8 @@ function setQuality(q) {
     world.sun.shadow.map?.dispose();
     world.sun.shadow.map = null;
   }
-  world.grass.visible = q > 0;
+  world.setDetail(q);
+  slowFor = 0;
   if (q === 3 && !post) { try { post = createPost(renderer, scene, camera); post.setSize(window.innerWidth, window.innerHeight, renderer.getPixelRatio()); } catch (e) { console.warn('No picture effects on this device', e); post = null; } }
   resize();
   syncMenu();
@@ -1195,6 +1208,7 @@ function frame(now) {
   if (replay.playing) {
     replay.update(dt);
   } else if (!menuOpen && !resultsOpen && !photo.on) {
+    keepUp(dt);
     updateSky(dt);
     updateFlag(dt);
     runLater(dt);
