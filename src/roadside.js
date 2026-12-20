@@ -7,7 +7,7 @@ import { makeRng } from './scenery.js';
 import { metres } from './photo.js';
 import { buildFromTemplate } from './carModel.js';
 
-const GRID = [[10, -1.8], [17, 1.8], [24, -1.8], [31, 1.8]];   // the same places race.js starts the cars from
+const GRID = Array.from({ length: 8 }, (_, k) => [10 + 7 * k, k % 2 ? 1.8 : -1.8]);   // the same places race.js starts the cars from
 
 export function buildRoadside(track, info, colliders, centres, photo, knock) {
   const { N, px, py, pz } = track;

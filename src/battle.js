@@ -8,6 +8,9 @@ export const POWERS = {
   oil: { name: 'Oil slick', tip: 'Drops behind you', icon: '<path d="M12 2.5c4 5.2 6.5 8.400 6.500 11.600a6.500 6.500 0 0 1-13 0C5.500 10.900 8 7.700 12 2.500z"/>' },
   shield: { name: 'Shield', tip: 'Blocks the next attack', icon: '<path d="M12 2.500l8 3v6c0 5-3.400 8.300-8 10-4.600-1.700-8-5-8-10v-6z"/>' },
   leech: { name: 'Leech', tip: 'Steals the nitro of the car ahead', icon: '<path d="M13.500 2L5 13.500h6L9.500 22 19 10h-6.500z"/>' },
+  drone: { name: 'Seeker drone', tip: 'Hunts the car ahead', icon: '<circle cx="5.500" cy="6" r="3"/><circle cx="18.500" cy="6" r="3"/><path d="M5.500 9v2.500l4 2.500h5l4-2.500V9M12 14v6"/>' },
+  smoke: { name: 'Smoke screen', tip: 'Blinds whoever follows', icon: '<path d="M7 18a4 4 0 0 1-.5-8A5.500 5.500 0 0 1 17 8.500a4.800 4.800 0 0 1 .5 9.500z"/>' },
+  hop: { name: 'Hop', tip: 'Jumps over anything', icon: '<path d="M12 19V5M6 11l6-6 6 6M5 21h14"/>' },
 };
 const KINDS = Object.keys(POWERS);
 const LATS = [-2.5, 0, 2.5], ROW_EVERY = 380, FIRST_ROW = 230;     // metres
@@ -18,8 +21,10 @@ const RAM = 4.5;                          // m/s of shove that turns a car round
 const MAX_OIL = 24, MAX_RINGS = 6, MAX_SHIELDS = 6;
 const WAIT = [[3, 7], [1.6, 4.5], [0.8, 2.6]];      // how long a rival holds on to a power: easy, normal, hard
 // what is sent to the other players: [race, kind, ...numbers]
-const ACT = { crate: 1, shock: 2, oil: 3, leech: 4, hit: 5 };
-const WAYS = ['shock', 'oil', 'ram', 'leech'];
+const ACT = { crate: 1, shock: 2, oil: 3, leech: 4, hit: 5, drone: 6, smoke: 7, hop: 8 };
+const WAYS = ['shock', 'oil', 'ram', 'leech', 'drone'];
+const DRONE_REACH = 170, MAX_DRONES = 5, SMOKE_LASTS = 8, SMOKE_R = 6.5, MAX_SMOKE = 5, PUFFS = 9, HOP = 5.2, HIGH = 0.3;
+export const LIVES = 4;                   // hits a car can take when the last one running wins
 
 // game: { car, race, note, say(text), fx(kind, loud), emit, shake(k), send(a), myN(), inside(), changed() }
 export function createBattle(scene, track, info, game) {
@@ -57,19 +62,33 @@ export function createBattle(scene, track, info, game) {
   const ringGeo = new THREE.RingGeometry(0.86, 1, 56).rotateX(-Math.PI / 2);
   const rings = Array.from({ length: MAX_RINGS }, () => { const o = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#ffd9a0', transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })); o.frustumCulled = false; group.add(o); return { o, t: 9 }; });
 
+  // seeker drones: a little body with two turning rotors and a red lamp
+  const droneMat = new THREE.MeshStandardMaterial({ color: '#23272e', roughness: 0.5, metalness: 0.5 }), lampMat = new THREE.MeshBasicMaterial({ color: '#ff4a3a' }), rotorMat = new THREE.MeshBasicMaterial({ color: '#cfd8e0', transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide });
+  const bodyGeo = new THREE.BoxGeometry(0.5, 0.16, 0.62), lampGeo = new THREE.SphereGeometry(0.11, 12, 8), rotorGeo = new THREE.CircleGeometry(0.36, 18).rotateX(-Math.PI / 2);
+  const flyers = Array.from({ length: MAX_DRONES }, () => {
+    const g = new THREE.Group(), lamp = new THREE.Mesh(lampGeo, lampMat); lamp.position.z = 0.34; g.add(new THREE.Mesh(bodyGeo, droneMat), lamp);
+    for (const x of [-0.5, 0.5]) { const r = new THREE.Mesh(rotorGeo, rotorMat); r.position.set(x, 0.12, 0); g.add(r); }
+    for (const o of g.children) o.frustumCulled = false; g.scale.setScalar(0.001); group.add(g); return g;
+  });
+  // smoke: soft round puffs that always face you
+  const puffTex = (() => { const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = 64; const d = g.createRadialGradient(32, 32, 2, 32, 32, 31); d.addColorStop(0, 'rgba(255,255,255,0.95)'); d.addColorStop(0.55, 'rgba(255,255,255,0.55)'); d.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = d; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+  const puffs = Array.from({ length: MAX_SMOKE }, () => { const mat = new THREE.SpriteMaterial({ map: puffTex, color: '#8d939a', transparent: true, opacity: 0, depthWrite: false }); return { mat, list: Array.from({ length: PUFFS }, () => { const o = new THREE.Sprite(mat); o.scale.setScalar(0.001); o.renderOrder = 4; group.add(o); return o; }) }; });
+
+  let drones = [], clouds = [], lives = 0;
   let on = false, level = 1, clock = 0, oils = [], oilN = 0, ringAt = 0;
-  const fresh = () => ({ item: null, wait: 0, shield: 0, whirl: 0, side: 1, safe: 0, drain: 0, surge: 0, mad: 0, madIn: 6 + Math.random() * 8 });
+  const fresh = () => ({ item: null, wait: 0, shield: 0, whirl: 0, side: 1, safe: 0, drain: 0, surge: 0, hp: LIVES, rise: 0, mad: 0, madIn: 6 + Math.random() * 8 });
   const me = { you: true, name: 'You', b: fresh(), hits: 0, taken: 0 };
 
   // Everyone in the race looks the same from here: where they are, how they move, and their state b.
   function mine() { const s = car.state; me.x = s.x; me.z = s.z; me.y = s.y; me.vx = s.vx; me.vz = s.vz; me.lat = s.lat; me.prog = race.mine.prog; me.done = race.mine.done; return me; }
   function other(r) { r.b ??= fresh(); r.vx = (r.net && !r.stale) ? r.net.vx : r.fx * r.v; r.vz = (r.net && !r.stale) ? r.net.vz : r.fz * r.v; return r; }
   const all = () => [mine(), ...race.rivals.map(other)];
-  const free = (c) => !c.done && !c.out;
+  const free = (c) => !c.done && !c.out && !(c.ko > 0);
+  const high = (c) => (c.you ? car.state.air : c.hop || 0);      // how far off the road: above most things that can hit it
   const local = (c) => c.you || !c.remote;          // this computer decides what happens to it
 
   function start(lv = 1) {
-    stop(); on = true; level = lv; group.visible = true; clock = 0;
+    stop(); on = true; level = lv; group.visible = true; clock = 0; lives = race.rule === 'last' ? LIVES : 0;
     for (const c of crates) c.away = 0;
     for (const r of race.rivals) r.b = fresh();
     me.b = fresh(); me.hits = me.taken = 0; me.b.safe = 3;
@@ -77,7 +96,7 @@ export function createBattle(scene, track, info, game) {
     draw(0); game.changed();
   }
   function stop() {
-    on = false; group.visible = false; oils = []; car.whirl = 0; me.b = fresh(); race.guide = race.onTouch = null;
+    on = false; group.visible = false; oils = []; drones = []; clouds = []; game.blind(0); car.whirl = 0; me.b = fresh(); race.guide = race.onTouch = null;
     for (const r of rings) { r.t = 9; r.o.material.opacity = 0; }
     game.changed();
   }
@@ -86,7 +105,7 @@ export function createBattle(scene, track, info, game) {
   // the further back you are, the more you get to attack with; in front there is more to defend with
   function draws(c) {
     const order = all().filter((o) => !o.out).sort((a, b) => b.prog - a.prog), back = order.length > 1 ? order.indexOf(c) / (order.length - 1) : 0;
-    const w = { shock: 3, oil: 3 - 2 * back, shield: 3 - 1.5 * back, leech: back > 0 ? 1 + 3 * back : 0 };
+    const w = { shock: 3, oil: 3 - 2 * back, shield: 3 - 1.5 * back, leech: back > 0 ? 1 + 3 * back : 0, drone: back > 0 ? 1 + 2.5 * back : 0, smoke: 2.4 - 1.6 * back, hop: 1.4 };
     let x = Math.random() * KINDS.reduce((a, k) => a + w[k], 0);
     for (const k of KINDS) { x -= w[k]; if (x < 0) return k; }
     return 'shock';
@@ -100,8 +119,8 @@ export function createBattle(scene, track, info, game) {
     if (c.you) game.changed();
   }
   const loud = (c) => Math.max(0, 1 - Math.hypot(c.x - car.state.x, c.z - car.state.z) / 110);
-  function ahead(c) {
-    let best = null, gap = LEECH_REACH;
+  function ahead(c, reach = LEECH_REACH) {
+    let best = null, gap = reach;
     for (const o of all()) { if (o === c || !free(o)) continue; const d = (o.prog - c.prog) * ds; if (d > 0 && d < gap) { gap = d; best = o; } }
     return best;
   }
@@ -118,6 +137,18 @@ export function createBattle(scene, track, info, game) {
       if (!t) { if (c.you) game.note('Nobody close enough in front to steal from'); return false; }
       leech(c, t); if (c.you && t.remote) game.send([ACT.leech, t.n]);
     }
+    else if (kind === 'drone') {
+      const t = ahead(c, DRONE_REACH);
+      if (!t) { if (c.you) game.note('Nobody close enough in front for the drone'); return false; }
+      launch(c, t); if (c.you) game.send([ACT.drone, t.n ?? 0]);
+    } else if (kind === 'smoke') {
+      const f = c.you ? [Math.sin(car.state.yaw), Math.cos(car.state.yaw)] : [c.fx, c.fz], x = c.x - f[0] * 6, z = c.z - f[1] * 6;
+      puff(x, z, c); if (c.you) game.send([ACT.smoke, Math.round(x * 100), Math.round(z * 100)]);
+    } else if (kind === 'hop') {
+      if (high(c) > 0) return false;
+      if (c.you) { car.state.rise = HOP; car.state.air = 0.01; game.send([ACT.hop]); } else c.b.rise = HOP;
+      game.fx('hop', loud(c));
+    }
     c.b.item = null;
     if (c.you) game.changed();
     return true;
@@ -128,6 +159,30 @@ export function createBattle(scene, track, info, game) {
     game.fx('shock', loud(c));
     if (loud(c) > 0.6) game.shake(0.6);
     for (const o of all()) if (o !== c && local(o) && free(o) && Math.hypot(o.x - c.x, o.z - c.z) < SHOCK_REACH) strike(o, 'shock', c);
+  }
+  // a drone follows the road to its target. Every computer flies it, the target's own decides the hit
+  function launch(c, t) {
+    if (drones.length >= MAX_DRONES) drones.shift();
+    const d = { by: c, to: t, prog: c.prog + 2 / ds, lat: c.lat || 0, t: 0, path: [] }; drones.push(d);
+    game.mark(() => { shown.push({ path: d.path, t: 0 }); });
+    game.fx('drone', loud(c)); if (t.you) { game.note(`Drone behind you, from ${c.name}`); game.fx('warn', 1); }
+  }
+  function fly(d, dt) {
+    const t = d.to, gap = (t.prog - d.prog) * ds; d.t += dt;
+    d.prog += (Math.min(95, Math.max(24, Math.hypot(t.vx || 0, t.vz || 0) + 20)) * dt) / ds;
+    d.lat += Math.max(-7 * dt, Math.min(7 * dt, (gap < 60 ? t.lat || 0 : 0) - d.lat));
+    const u = ((d.prog % N) + N) % N, i = Math.floor(u), k = (i + 1) % N, f = u - i;
+    d.x = px[i] + (px[k] - px[i]) * f - info.fz[i] * d.lat; d.z = pz[i] + (pz[k] - pz[i]) * f + info.fx[i] * d.lat;
+    d.y = track.py[i] + (track.py[k] - track.py[i]) * f + 1.15 + 0.5 * Math.min(1, Math.max(0, gap) / 25); d.yaw = Math.atan2(info.fx[i], info.fz[i]);
+    d.path.push(d.x, d.y, d.z, d.yaw);
+    if (!free(t) || d.t > 9) return false;
+    if (gap < 1.5) { if (local(t)) strike(t, 'drone', d.by); game.fx('spark', loud(t)); return false; }
+    return true;
+  }
+  const shown = [];                        // drones in the replay
+  function puff(x, z, by) {
+    const c = { x, z, y: track.groundHeight(x, z), by, t: SMOKE_LASTS, age: 0 }, make = () => { if (clouds.length >= MAX_SMOKE) clouds.shift(); clouds.push({ ...c }); };
+    make(); game.mark(make); game.fx('smoke', loud(by));
   }
   function pour(x, z, by, id) {
     if (oils.length >= MAX_OIL) oils.shift();
@@ -147,10 +202,11 @@ export function createBattle(scene, track, info, game) {
   }
 
   // ----- being hit -----
-  const SAY = { shock: ['’s shockwave spun you', 'Your shockwave spun '], oil: ['’s oil spun you', 'Your oil spun '], ram: [' rammed you', 'You rammed '], leech: [' stole your nitro', 'You stole the nitro of '] };
+  const SAY = { shock: ['’s shockwave spun you', 'Your shockwave spun '], oil: ['’s oil spun you', 'Your oil spun '], ram: [' rammed you', 'You rammed '], leech: [' stole your nitro', 'You stole the nitro of '], drone: ['’s drone hit you', 'Your drone hit '] };
   // returns true if it got through. by: who did it
   function strike(c, way, by, oil = null) {
     if (!local(c) || !free(c) || race.state !== 'racing' || c.b.safe > 0) return false;
+    if (way !== 'leech' && high(c) > HIGH) return false;       // jumped over it
     const b = c.b;
     if (b.shield > 0) {
       b.shield = 0; game.mark(() => { b.shield = 0; }); b.safe = 0.8; game.fx('block', loud(c));
@@ -167,13 +223,14 @@ export function createBattle(scene, track, info, game) {
     }
     if (c.you) { me.taken++; game.note(by && !by.you ? by.name + SAY[way][0] : 'You hit the oil'); game.send([ACT.hit, by?.n ?? (by?.you ? game.myN() : 0), WAYS.indexOf(way), oil?.id ?? 0]); game.changed(); }
     else if (by?.you) scored(c, way);
+    if (lives && way !== 'leech' && --b.hp <= 0) { if (!c.you) game.note(`${c.name} is out`); race.eliminate(c); }
     return true;
   }
-  function scored(c, way) { me.hits++; game.note(SAY[way][1] + c.name); game.fx('score', 1); game.changed(); }
+  function scored(c, way) { me.hits++; if (c.d?.temper === 'grudge') c.sore = 14; game.note(SAY[way][1] + c.name); game.fx('score', 1); game.changed(); }
 
   // Two cars have touched at `hit` m/s. Whoever was driving into the other is the one ramming.
   function touched(r, hit) {
-    if (!on || hit < 1.2) return;
+    if (!on || hit < 1.2 || (r.ko ?? null) !== null) return;
     const a = mine(), b = other(r), d = Math.hypot(b.x - a.x, b.z - a.z) || 1, nx = (b.x - a.x) / d, nz = (b.z - a.z) / d;
     const into = game.before ? game.before.x * nx + game.before.z * nz : a.vx * nx + a.vz * nz, back = -(b.vx * nx + b.vz * nz);
     const boosting = b.remote ? !!(b.net?.flags & 2) : b.b.surge > 0 || b.b.mad > 0;
@@ -201,11 +258,14 @@ export function createBattle(scene, track, info, game) {
   }
   function think(r, dt) {
     const b = r.b;
-    b.madIn -= dt; if (b.madIn < 0) { b.mad = 1.6; b.madIn = [16, 11, 7][level] + Math.random() * 10; }
+    // rough drivers swerve at you more often, clean ones never do, and one you have hit comes for you
+    if (r.d.temper !== 'clean') b.madIn -= dt * (r.sore > 0 ? 3 : r.d.temper === 'hard' ? 1.4 : 0.8);
+    if (b.madIn < 0) { b.mad = 1.6; b.madIn = [16, 11, 7][level] + Math.random() * 10; }
     if (!b.item) return;
     b.wait -= dt; if (b.wait > 0) return;
     const near = (from, to) => all().some((o) => o !== r && free(o) && (o.prog - r.prog) * ds > from && (o.prog - r.prog) * ds < to);
-    const go = b.item === 'shock' ? near(-SHOCK_REACH + 6, SHOCK_REACH - 6) : b.item === 'oil' ? near(-70, -4) : b.item === 'shield' ? near(-60, 60) : near(2, LEECH_REACH - 40);
+    const go = b.item === 'shock' ? near(-SHOCK_REACH + 6, SHOCK_REACH - 6) : b.item === 'oil' ? near(-70, -4) : b.item === 'shield' ? near(-60, 60) : b.item === 'smoke' ? near(-45, -5) : b.item === 'drone' ? near(12, DRONE_REACH - 30)
+      : b.item === 'hop' ? oils.some((o) => { const d = ((o.u - r.u + N) % N) * ds; return d > 4 && d < 14 && Math.abs(o.lat - r.lat) < 1.8; }) || drones.some((d) => d.to === r && (r.prog - d.prog) * ds < 9) : near(2, LEECH_REACH - 40);
     if (go) use(r); else if (b.wait < -25) { b.item = null; }        // held on to for nothing: swaps it for another
   }
 
@@ -217,7 +277,16 @@ export function createBattle(scene, track, info, game) {
     for (const o of oils) { o.t -= dt; o.age += dt; }
     if (oils.length && oils.some((o) => o.t <= 0)) oils = oils.filter((o) => o.t > 0);
     const racers = all();
+    drones = drones.filter((d) => fly(d, dt));
+    for (const c of clouds) { c.t -= dt; c.age += dt; }
+    if (clouds.some((c) => c.t <= 0)) clouds = clouds.filter((c) => c.t > 0);
+    const thick = (c) => clouds.reduce((a, k) => Math.max(a, Math.min(1, k.t / 2, k.age * 2) * Math.min(1, Math.max(0, 1.5 - Math.hypot(k.x - c.x, k.z - c.z) / SMOKE_R))), 0);
+    game.blind(race.state === 'racing' && free(me) ? thick(me) : 0);
     for (const c of racers) {
+      if (!c.you) {
+        if (c.b.rise || c.hop) { c.hop = (c.hop || 0) + c.b.rise * dt; c.b.rise -= 9.81 * dt; if (c.hop <= 0) c.hop = c.b.rise = 0; }
+        if (clouds.length && !c.remote && thick(c) > 0.4) c.b.drain = Math.max(c.b.drain, 0.4);      // it cannot see: it lifts off
+      }
       const b = c.b, had = b.shield > 0;
       for (const k of ['safe', 'drain', 'surge', 'mad']) if (b[k] > 0) b[k] = Math.max(0, b[k] - dt);
       if (b.whirl > 0) b.whirl = Math.max(0, b.whirl - dt);
@@ -226,7 +295,7 @@ export function createBattle(scene, track, info, game) {
       if (c.you && had !== b.shield > 0) game.changed();
       if (race.state !== 'racing' || !free(c) || !local(c)) continue;
       for (const k of crates) if (k.away <= 0 && Math.abs(k.x - c.x) < 2 && Math.abs(k.z - c.z) < 2 && Math.hypot(k.x - c.x, k.z - c.z) < 1.95) take(c, k);
-      for (const o of oils) if ((o.by !== c || o.age > 2.5) && Math.abs(o.x - c.x) < 2 && Math.hypot(o.x - c.x, o.z - c.z) < 1.75) { if (strike(c, 'oil', o.by, o)) { const id = o.id, gone = () => { for (const k of oils) if (k.id === id) k.t = Math.min(k.t, 0.6); }; gone(); game.mark(gone); } }
+      for (const o of oils) if ((o.by !== c || o.age > 2.5) && Math.abs(o.x - c.x) < 2 && Math.hypot(o.x - c.x, o.z - c.z) < 1.75) if (high(c) < HIGH) { if (strike(c, 'oil', o.by, o)) { const id = o.id, gone = () => { for (const k of oils) if (k.id === id) k.t = Math.min(k.t, 0.6); }; gone(); game.mark(gone); } }
       if (!c.you) think(c, dt);
     }
     if (me.b.whirl > 0) {
@@ -256,6 +325,19 @@ export function createBattle(scene, track, info, game) {
     for (let i = 0; i < MAX_OIL; i++) { const o = oils[i]; for (const k of [slick, rim]) if (o) put(k, i, o.x, o.y + 0.07, o.z, Math.max(0, Math.min(1, 0.35 + o.age * 3, o.t * 1.6)), o.id); else put(k, i, 0, -50, 0, 0); }
     for (const o of [gem, halo, slick, rim]) o.instanceMatrix.needsUpdate = true;
     for (const r of rings) { r.t += dt; const k = r.t / 0.55; r.o.scale.setScalar(k < 1 ? 1 + k * SHOCK_REACH : 0.001); r.o.material.opacity = k < 1 ? 0.9 * (1 - k) : 0; }
+    for (let i = 0; i < MAX_DRONES; i++) {
+      const g = flyers[i]; let d = drones[i];
+      if (kept) { const s = shown[i]; d = null; if (s) { const k = Math.min(s.path.length / 4 - 1, Math.floor(s.t * 60)) * 4; d = { x: s.path[k], y: s.path[k + 1], z: s.path[k + 2], yaw: s.path[k + 3] }; } }
+      if (d && d.x !== undefined) { g.scale.setScalar(1); g.position.set(d.x, d.y + Math.sin(clock * 9) * 0.04, d.z); g.rotation.set(0.14, d.yaw, 0); } else g.scale.setScalar(0.001);
+    }
+    for (let i = 0; i < MAX_SMOKE; i++) {
+      const c = clouds[i], P = puffs[i]; P.mat.opacity = c ? 0.62 * Math.min(1, c.t / 2, c.age * 3) : 0;
+      P.list.forEach((o, k) => {
+        if (!c) { o.scale.setScalar(0.001); return; }
+        const a = k * 2.4 + c.x, r = SMOKE_R * 0.62 * Math.sqrt(k / PUFFS), grow = Math.min(1, 0.3 + c.age * 1.4);
+        o.position.set(c.x + Math.cos(a) * r * grow, c.y + 1 + (k % 3) * 0.75 + c.age * 0.12, c.z + Math.sin(a) * r * grow); o.scale.setScalar((4.2 + (k % 3)) * grow);
+      });
+    }
     let n = 0;
     for (const c of [me, ...race.rivals]) {
       if (!(c.b?.shield > 0) || n >= MAX_SHIELDS) continue;
@@ -271,8 +353,8 @@ export function createBattle(scene, track, info, game) {
   function replayStart() {
     if (!on) return;
     const list = [me, ...race.rivals].filter((c) => c.b);
-    kept = { oils, away: crates.map((c) => c.away), shields: list.map((c) => [c.b, c.b.shield]) };
-    oils = []; for (const c of crates) c.away = 0; for (const [b] of kept.shields) b.shield = 0; quiet();
+    shown.length = 0; kept = { clouds, oils, away: crates.map((c) => c.away), shields: list.map((c) => [c.b, c.b.shield]) };
+    oils = []; clouds = []; for (const c of crates) c.away = 0; for (const [b] of kept.shields) b.shield = 0; quiet();
   }
   function replayStep(dt) {
     if (!kept) return;
@@ -280,12 +362,15 @@ export function createBattle(scene, track, info, game) {
     for (const c of crates) if (c.away > 0) c.away -= dt;
     for (const o of oils) { o.t -= dt; o.age += dt; }
     oils = oils.filter((o) => o.t > 0);
+    for (const c of clouds) { c.t -= dt; c.age += dt; } clouds = clouds.filter((c) => c.t > 0);
+    for (const s of shown) s.t += dt;
+    for (let i = shown.length - 1; i >= 0; i--) if (shown[i].t * 60 > shown[i].path.length / 4) shown.splice(i, 1);
     for (const [b] of kept.shields) b.shield = Math.max(0, b.shield - dt);
     draw(dt);
   }
   function replayEnd() {
     if (!kept) return;
-    oils = kept.oils; crates.forEach((c, i) => { c.away = kept.away[i]; }); for (const [b, v] of kept.shields) b.shield = v;
+    oils = kept.oils; clouds = kept.clouds; crates.forEach((c, i) => { c.away = kept.away[i]; }); for (const [b, v] of kept.shields) b.shield = v;
     kept = null; quiet(); draw(0);
   }
 
@@ -299,6 +384,9 @@ export function createBattle(scene, track, info, game) {
     else if (kind === ACT.shock) { if (clock - (r.shockAt ?? -9) > 1.5) { r.shockAt = clock; shock(r); } }
     else if (kind === ACT.oil) { if (Math.hypot(x / 100 - r.x, y / 100 - r.z) < 70 && Math.floor(id / 10000) === n && clock - (r.oilAt ?? -9) > 1) { r.oilAt = clock; pour(x / 100, y / 100, r, id); } }
     else if (kind === ACT.leech) { const t = x === game.myN() ? mine() : race.rivals.find((o) => o.n === x); if (t && clock - (r.leechAt ?? -9) > 1.5 && (t.prog - r.prog) * ds < LEECH_REACH + 80) { r.leechAt = clock; leech(r, other2(t)); } }
+    else if (kind === ACT.drone) { const t = x === game.myN() ? mine() : race.rivals.find((o) => o.n === x); if (t && t !== r && clock - (r.droneAt ?? -9) > 1 && (t.prog - r.prog) * ds < DRONE_REACH + 80) { r.droneAt = clock; launch(r, other2(t)); } }
+    else if (kind === ACT.smoke) { if (Math.hypot(x / 100 - r.x, y / 100 - r.z) < 70 && clock - (r.smokeAt ?? -9) > 1) { r.smokeAt = clock; puff(x / 100, y / 100, r); } }
+    else if (kind === ACT.hop) { if (!(r.hop > 0)) { r.b.rise = HOP; game.fx('hop', loud(r)); } }
     else if (kind === ACT.hit) {
       const way = WAYS[y] ?? 'shock', o = oils.find((k) => k.id === id); if (o) o.t = Math.min(o.t, 0.6);
       if (way !== 'leech') { r.b.whirl = WHIRL; r.b.side = 1; game.fx('spin', loud(r)); }
@@ -309,9 +397,9 @@ export function createBattle(scene, track, info, game) {
 
   return {
     start, stop, update, draw, input, act, replayStart, replayStep, replayEnd, use: () => use(),
-    get on() { return on; }, get item() { return me.b.item; }, get shield() { return me.b.shield; }, get hits() { return me.hits; }, get taken() { return me.taken; },
+    get on() { return on; }, get item() { return me.b.item; }, get shield() { return me.b.shield; }, get hits() { return me.hits; }, get taken() { return me.taken; }, get lives() { return lives ? me.b.hp : 0; },
     get flags() { return on && me.b.shield > 0 ? 4 : 0; },
     give(kind) { me.b.item = kind; game.changed(); },           // for tests only
-    debug: { get me() { return me; }, crates, rows, get oils() { return oils; }, strike, all },
+    debug: { get me() { return me; }, crates, rows, get oils() { return oils; }, get drones() { return drones; }, get clouds() { return clouds; }, get shown() { return shown; }, strike, all },
   };
 }

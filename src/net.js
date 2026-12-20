@@ -4,7 +4,7 @@
 // ones PeerJS comes with have been switched off), so two networks that both refuse direct connections cannot meet.
 // Nothing that arrives from another player is trusted: it is all checked and trimmed before use.
 
-const VERSION = 2, PREFIX = 'ridgeline-run-v1-', STORE = 'ridgeline-run.room';
+const VERSION = 3, PREFIX = 'ridgeline-run-v1-', STORE = 'ridgeline-run.room';
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 export const MAX_PLAYERS = 6;
 const POINTS = [10, 7, 5, 3, 2, 1];

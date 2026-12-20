@@ -7,16 +7,21 @@ import { ROAD_LIFT, powertrain } from './car.js';
 import { buildDriver } from './people.js';
 
 const DRIVERS = [
-  { name: 'Marlow', skill: 1.0, home: -1.5 },
-  { name: 'Okafor', skill: 0.95, home: 1.4 },
-  { name: 'Lindqvist', skill: 0.9, home: -0.6 },
+  // temper: 'hard' leans on you and shuts the door, 'clean' leaves room, 'grudge' comes after whoever hit it
+  { name: 'Marlow', skill: 1.0, home: -1.5, temper: 'hard' },
+  { name: 'Okafor', skill: 0.95, home: 1.4, temper: 'grudge' },
+  { name: 'Lindqvist', skill: 0.9, home: -0.6, temper: 'clean' },
+  { name: 'Sorrel', skill: 0.97, home: 0.8, temper: 'hard' },
+  { name: 'Takeda', skill: 0.93, home: -1.1, temper: 'clean' },
+  { name: 'Brandt', skill: 0.91, home: 1.7, temper: 'grudge' },
+  { name: 'Iyer', skill: 0.96, home: 0.2, temper: 'clean' },
 ];
+export const MAX_RIVALS = DRIVERS.length;
 // Rivals are given the same performance as the car you chose, so a faster car does not make the
 // race a walkover. The level is how much of the car's cornering grip the best rival dares to use.
 const LEVELS = [0.5, 0.62, 0.78];        // easy, normal, hard
-const GRID = [[10, -1.8], [17, 1.8], [24, -1.8], [31, 1.8]]; // [samples before the line, metres to the right]; the last slot is yours
 const BRAKE = 9;                          // m/s^2 the rivals brake at
-const slotOf = (k) => [10 + 7 * k, k % 2 ? 1.8 : -1.8];      // online there can be six on the grid
+const slotOf = (k) => [10 + 7 * k, k % 2 ? 1.8 : -1.8];      // [samples before the line, metres to the right]; against the computer the last slot is yours
 const LEN = 1.15, RADIUS = 1.0;           // each car is two circles, this far ahead of / behind its centre
 
 // Keeps your car and another car (r: x, z, fx, fz, v, lat) from driving through each other.
@@ -76,6 +81,8 @@ export function createRace(scene, track, info, envMap) {
   const DNF_AFTER = 45;                    // seconds you get to finish after the last rival
   const me = { pen: 0, lap: -1, lastIdx: 0, prog: 0, time: 0, done: false };
   let results = null;
+  let rule = null, ruleT = 0;              // 'knockout': the last car goes out every so often. 'last': the last car running wins
+  const EVERY = 30;
 
   // How fast each bit of road can be taken: limited by the bend, and by having to brake for the next one.
   function speedProfile(aLat, top) {
@@ -103,7 +110,7 @@ export function createRace(scene, track, info, envMap) {
   }
   function clear() {
     for (const r of rivals) scrap(r);
-    rivals.length = 0; lost.length = 0; online = null;
+    rivals.length = 0; lost.length = 0; online = null; rule = null;
   }
 
   // ----- online: the other cars are driven by real people -----
@@ -185,7 +192,7 @@ export function createRace(scene, track, info, envMap) {
     const pitch = -Math.atan((h(1.3, 0) - h(-1.3, 0)) / 2.6), slopeL = Math.atan((h(0, 0.8) - h(0, -0.8)) / 1.6);
     const lean = Math.max(-0.05, Math.min(0.05, -p.v * p.yr * 0.0032)); r.lean += (lean - r.lean) * 0.12;
     r.y = h(0, 0);
-    setPose(r, r.x, r.y + ROAD_LIFT, r.z, pitch, r.yaw + (r.turn || 0), !!r.jump, slopeL + r.lean); r.jump = false;
+    setPose(r, r.x, r.y + ROAD_LIFT + (r.hop || 0), r.z, pitch, r.yaw + (r.turn || 0), !!r.jump, slopeL + r.lean); r.jump = false;
     const moved = (r.x - x0) * r.fx + (r.z - z0) * r.fz;
     if (Math.abs(moved) < 4) for (const w of r.built.wheels) w.rotation.x += moved / r.wheelR;
     r.steer += (p.steer - r.steer) * 0.2; for (const q of r.built.pivots || []) q.rotation.y = -r.steer;
@@ -259,20 +266,25 @@ export function createRace(scene, track, info, envMap) {
     r.lean = (r.lean || 0) + (lean - (r.lean || 0)) * 0.12;
     // a car that has turned round on a hill leans sideways with the slope instead of pitching
     const hill = -Math.atan(slope(a) + (slope(b) - slope(a)) * t), turn = r.turn || 0;
-    setPose(r, r.x, r.y + ROAD_LIFT, r.z, hill * Math.cos(turn), r.yaw, snap, -r.lean + hill * Math.sin(turn));
+    setPose(r, r.x, r.y + ROAD_LIFT + (r.hop || 0), r.z, hill * Math.cos(turn), r.yaw, snap, -r.lean + hill * Math.sin(turn));
     if (snap) presentPose(r, 1);
   }
 
   // level: 0 easy, 1 normal, 2 hard. playerCar: which car you drive (rivals take the others).
-  function start({ laps: n = 1, level = 1, playerCar = 0 } = {}) {
+  // count: how many rivals. boss: { name, skill, car, paint }, who starts at the front
+  function start({ laps: n = 1, level = 1, playerCar = 0, count: many = 3, rule: how = null, boss = null } = {}) {
     clear();
-    laps = n;
-    const stopLap = n >= 7 ? Math.floor(n / 2) : 0;      // rivals stop once, on different laps
+    rule = how; ruleT = EVERY + 12; ended = false;
+    laps = rule ? 99 : n;
+    const stopLap = !rule && n >= 7 ? Math.floor(n / 2) : 0;      // rivals stop once, on different laps
     const k = LEVELS[level] ?? LEVELS[1];
     const H = CARS[playerCar].handling;
-    DRIVERS.forEach((d, i) => {
-      const spec = CARS[(playerCar + 1 + (i % 2)) % CARS.length];
-      const built = buildCarModel(envMap, spec);
+    const field = [...(boss ? [{ home: 0, temper: 'hard', boss: true, ...boss }] : []), ...DRIVERS].slice(0, Math.max(1, Math.min(MAX_RIVALS, many)));
+    const mySlot = slotOf(field.length);
+    field.forEach((d, i) => {
+      const GRID = { [i]: slotOf(i) };
+      const spec = CARS[(d.boss ? d.car : playerCar + 1 + (i % 2)) % CARS.length];
+      const built = buildCarModel(envMap, spec, d.paint ?? (i < 3 ? 0 : [4, 7, 3, 6][i - 3]));
       const mesh = new THREE.Group();
       mesh.rotation.order = 'YXZ';
       mesh.add(built.car);
@@ -282,7 +294,7 @@ export function createRace(scene, track, info, envMap) {
         name: d.name, car: spec.name, d, mesh, built, spec, hasDriver,
         profile: speedProfile(H.grip * k * d.skill * gripK, H.vmax * (0.9 + 0.08 * d.skill)),
         pull: powertrain(H), power: 0.84 + 0.1 * d.skill, grip: H.grip * gripK, vmax: H.vmax,
-        turn: 0, trouble: null, out: false, upsets: 0,
+        turn: 0, trouble: null, out: false, upsets: d.boss ? 9 : 0, hop: 0, sore: 0, ko: null,
         stopAt: stopLap ? (stopLap + (i % 3) - 1) * N + 26 + [Math.round(11 / ds), Math.round(22 / ds), -Math.round(11 / ds)][i % 3] : null, waitT: 0, fresh: 0,
         u: N - GRID[i][0], lat: GRID[i][1], latRate: 0, passing: null, passSide: 1, slipIn: 20 + Math.random() * 40 * d.skill, wide: 0, braking: false, v: 0, lap: -1, prog: -GRID[i][0], time: 0, done: false, wheelR: spec.wheelR,
       };
@@ -290,11 +302,11 @@ export function createRace(scene, track, info, envMap) {
       pose(r, true);
     });
     setLights(lit, envLevel);
-    meCar.prog = -GRID[3][0]; meCar.lat = GRID[3][1]; meCar.v = 0;
+    meCar.prog = -mySlot[0]; meCar.lat = mySlot[1]; meCar.v = 0; me.ko = null;
     me.pen = 0; cutT = 0; startK = gripK; live = 1; waitT = 0;
-    me.lap = -1; me.done = false; me.time = 0; me.prog = -GRID[3][0];
+    me.lap = -1; me.done = false; me.time = 0; me.prog = -mySlot[0];
     state = 'countdown'; clock = 0; count = 3; results = null;
-    return { index: N - GRID[3][0], side: GRID[3][1] };   // where your car starts
+    return { index: N - mySlot[0], side: mySlot[1] };   // where your car starts
   }
 
   // Puts a driver in a rival's seat, if the people models have loaded.
@@ -304,6 +316,21 @@ export function createRace(scene, track, info, envMap) {
     built.car.add(buildDriver(api.people, spec.seat, spec.wheelDef ?? { c: [sx, sy - 0.36, sz + 0.5], up: [0, 0.94, 0.34], r: 0.17 }, 1 + (i % 3)));
     return true;
   }
+  // ----- races that end car by car -----
+  const running = () => rivals.filter((r) => !r.out && r.ko === null);
+  // who: a rival, or me. Returns true if that ended the race
+  function eliminate(who, out) {
+    if (state !== 'racing' || (who === me ? me.done : who.ko !== null)) return false;
+    who.ko = clock;
+    if (who === me) { me.done = true; me.time = clock; } else {
+      who.turn = 0; who.trouble = { kind: 'crash', retire: true, t: 0, side: who.lat < 0 ? -1 : 1, hit: false, held: 0, from: 0 }; who.wide = 0; who.passing = null;
+      if (running().length) return false;
+      me.done = true; me.time = clock;                         // nobody else is left
+    }
+    state = 'finished'; finish(); if (out) out.finished = true; else ended = true;
+    return true;
+  }
+  let ended = false;                       // the race was ended from outside update(): reported at the next step
   function stop() { clear(); state = 'off'; results = null; }
 
   // called before the start, and again whenever the road gets wetter or drier during a race
@@ -320,6 +347,7 @@ export function createRace(scene, track, info, envMap) {
   function update(dt, car) {
     const out = { locked: false, beep: 0, impact: 0, finished: false };
     if (state === 'off') return out;
+    if (ended) { ended = false; out.finished = true; }
     const s = car.state;
     if (online && state === 'countdown') {
       clock = online.time();
@@ -367,6 +395,16 @@ export function createRace(scene, track, info, envMap) {
       if (waitT > DNF_AFTER) { me.done = true; me.time = clock; out.finished = true; out.dnf = true; state = 'finished'; finish(); }
     }
 
+    if (rule === 'knockout' && state === 'racing') {
+      const was = ruleT; ruleT -= dt;
+      for (const k of [5, 3, 2, 1]) if (was > k && ruleT <= k) out.beep = 520;
+      if (ruleT <= 0) {
+        ruleT = EVERY;
+        const last = [me, ...running()].reduce((a, b) => (b.prog < a.prog ? b : a));
+        out.ko = last === me ? { you: true } : last; eliminate(last, out);
+        if (state !== 'racing') return out;
+      }
+    }
     meCar.prog = me.prog; meCar.lat = s.lat; meCar.v = Math.abs(s.speed);
     const everyone = [meCar, ...rivals];
     for (const r of rivals) {
@@ -388,7 +426,7 @@ export function createRace(scene, track, info, envMap) {
       r.turn += (0 - r.turn) * Math.min(1, dt * 3);           // straightens up as it drives away
       // a little help for whoever is far behind, so the race stays close
       const gapToMe = (r.prog - me.prog) * ds;
-      const band = gapToMe > 120 ? 0.94 : gapToMe < -120 ? 1.05 : 1;
+      const band = rule === 'last' ? (gapToMe > 45 ? 0.8 : gapToMe < -45 ? 1.12 : 1) : gapToMe > 120 ? 0.94 : gapToMe < -120 ? 1.05 : 1;      // the last car running: everyone stays together
       // tyres lose a little with every lap since the last stop
       let target = r.profile[Math.floor(r.u) % N] * band * live * (1 - 0.03 * Math.min(1, Math.max(0, r.prog - r.fresh) / (6 * N)));
       if (r.b) target *= r.b.drain > 0 ? 0.7 : r.b.surge > 0 ? 1.12 : 1;      // battle: nitro stolen, or a bottle to burn
@@ -414,7 +452,12 @@ export function createRace(scene, track, info, envMap) {
       }
       // Defend: with you close behind and alongside-ish, cover the side you are going for.
       const back = (r.prog - meCar.prog) * ds;
-      if (back > 2 && back < 13 && !r.passing && r.wide <= 0 && Math.abs(meCar.lat - r.lat) > 1.2 && meCar.v > r.v - 2) want += (meCar.lat - want) * 0.5;
+      if (r.sore > 0) r.sore -= dt;
+      const temper = r.d.temper;
+      // a driver you have hit, or one who is rough by nature, leans on you when alongside
+      if (!r.done && !me.done && Math.abs(back) < 4.5 && Math.abs(meCar.lat - r.lat) < 3.8 && Math.abs(info.curv[Math.floor(r.u) % N]) < 1 / 140 && (r.sore > 0 || (temper === 'hard' && Math.sin(clock * 0.7 + r.d.home * 3) > 0.45))) want += (meCar.lat - want) * 0.75;
+      else if (temper === 'clean') { if (Math.abs(back) < 8 && Math.abs(meCar.lat - r.lat) < 2.6) want += (r.lat > meCar.lat ? 0.9 : -0.9); }
+      else if (back > 2 && back < 13 && !r.passing && r.wide <= 0 && Math.abs(meCar.lat - r.lat) > 1.2 && meCar.v > r.v - 2) want += (meCar.lat - want) * 0.5;
       else if (back > 2 && back < 26 && !r.passing && r.wide <= 0 && !r.done && Math.abs(info.curv[Math.floor(r.u) % N]) < 1 / 300) {
         // with a bend coming up and you close behind, it takes the inside early and makes you go the long way round
         const bend = info.curv[(Math.floor(r.u) + Math.round(45 / ds)) % N];
@@ -462,6 +505,7 @@ export function createRace(scene, track, info, envMap) {
       pose(r);
       for (const w of r.built.wheels) w.rotation.x += (r.v / r.wheelR) * dt;
       const knocked = touch(car, r);
+      if (knocked > 2.5 && !me.done && r.sore <= 0 && r.d.temper === 'grudge') { r.sore = 14; out.sore = r; }
       out.impact = Math.max(out.impact, knocked);
       if (knocked && api.onTouch) api.onTouch(r, knocked);
       else if (knocked > 5 && r.v > 10 && Math.random() < 0.5) upset(r, 'spin');      // a hard shove can turn it round
@@ -477,6 +521,11 @@ export function createRace(scene, track, info, envMap) {
     return all;
   }
   function finish() {
+    if (rule) {                            // the longer you lasted, the better your place
+      results = [{ name: 'You', you: true, ko: me.ko, prog: me.prog }, ...rivals.map((r) => ({ name: r.name, car: r.car, ko: r.ko ?? (r.out ? 0 : null), prog: r.prog }))]
+        .sort((a, b) => (b.ko ?? Infinity) - (a.ko ?? Infinity) || b.prog - a.prog).map((e, i) => ({ ...e, time: e.ko ?? clock, place: i + 1 }));
+      return;
+    }
     // rivals still on the road get a predicted time from the distance they have left;
     // the order is by time, so a penalty can cost you a place
     results = standings()
@@ -489,7 +538,8 @@ export function createRace(scene, track, info, envMap) {
     people: null, guide: null, onTouch: null,      // set by a battle race
     // the people models arrive a moment after the page: cars already on the grid get their drivers then
     setPeople(p) { api.people = p; rivals.forEach((r, i) => { if (!r.hasDriver) r.hasDriver = seatDriver(r.built, r.spec, i); }); },
-    start, startOnline, place, sync, stop, update,
+    start, startOnline, place, sync, stop, update, eliminate: (r) => eliminate(r.you ? me : r, null),
+    get rule() { return rule; }, get next() { return Math.max(0, ruleT); }, get left() { return running().length + (me.done && me.ko !== null ? 0 : 1); },
     get online() { return !!online; }, get mine() { return me; }, standings, upset, setLights, setGrip,
     repose() { for (const r of rivals) pose(r, true); },
     present(a) { for (const r of rivals) presentPose(r, a); },
@@ -498,7 +548,7 @@ export function createRace(scene, track, info, envMap) {
     get count() { return state === 'countdown' ? Math.min(3, count) : 0; },
     get laps() { return laps; },
     get lap() { return Math.min(laps, Math.max(1, me.lap + 1)); },
-    get position() { return standings().findIndex((e) => e.you) + 1; },
+    get position() { return rule ? (state === 'finished' && results ? results.find((e) => e.you).place : 1 + running().filter((r) => r.prog > me.prog).length) : standings().findIndex((e) => e.you) + 1; },
     get total() { return rivals.length + lost.length + 1; },
     get results() { return results; },
     get penalty() { return me.pen; },

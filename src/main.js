@@ -8,7 +8,7 @@ import { createPads } from './pads.js';
 import { createOfficers } from './officers.js';
 import { makeRng } from './scenery.js';
 import { createOnline } from './online.js';
-import { createBattle, POWERS } from './battle.js';
+import { createBattle, POWERS, LIVES } from './battle.js';
 import { createCareer, UPGRADES, GOALS, EVENTS, TOP } from './career.js';
 import { createStyle } from './style.js';
 import { buildTrack } from './track.js';
@@ -606,8 +606,8 @@ function updateHud() {
   if (race.active) {
     const p = race.position;
     el('posText').textContent = `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
-    el('posOf').textContent = `of ${race.total}`;
-    el('raceLap').textContent = `Lap ${race.lap} / ${race.laps} · ${fmt(race.time)}`;
+    el('posOf').textContent = `of ${race.rule && race.state === 'racing' ? race.left : race.total}`;
+    el('raceLap').textContent = race.rule === 'last' ? `${'♥'.repeat(battle.lives)}${'♡'.repeat(Math.max(0, LIVES - battle.lives))} · ${race.left} car${race.left === 1 ? '' : 's'} left` : race.rule ? (race.state === 'finished' ? 'Knockout over' : `Last place out in ${Math.ceil(race.next)} s`) : `Lap ${race.lap} / ${race.laps} · ${fmt(race.time)}`;
   }
   const c = race.count, countEl = el('count');
   el('onWait').style.display = online.waiting && !menuOpen ? '' : 'none';
@@ -904,11 +904,14 @@ let started = false;
 let dirty = false; // an event setting changed, so the next press starts afresh
 let mode = savedInt('ridgeline-run.mode2', 0, 5, 0);    // 0 race, 1 championship, 2 time trial, 3 free drive, 4 police chase, 5 online
 let battleOn = localStorage.getItem('ridgeline-run.battle') === '1';      // a race in which you may attack the others
+let rule = { 8: 'knockout', 9: 'last' }[localStorage.getItem('ridgeline-run.rule')] ?? null;     // a race that ends car by car
+let rivalCount = [3, 5, 7].includes(savedInt('ridgeline-run.rivals', 3, 7, 3)) ? savedInt('ridgeline-run.rivals', 3, 7, 3) : 3;
 let careerOn = localStorage.getItem('ridgeline-run.career') === '1';     // the next event of the career
 let raceLaps = savedInt('ridgeline-run.laps', 1, 8, 1);
 let level = savedInt('ridgeline-run.level', 0, 2, 1);   // 0 easy, 1 normal, 2 hard
 // the event as it will be driven: your own choices, or what the career asks for
-const fights = () => (careerOn ? !!career.event.battle : battleOn), rivalLevel = () => (careerOn ? career.event.level ?? 1 : level);
+const ruleNow = () => (careerOn ? career.event.rule ?? null : mode === 0 ? rule : null), rivalsNow = () => (careerOn ? career.event.rivals ?? 3 : mode === 0 ? rivalCount : 3);
+const fights = () => (ruleNow() ? true : careerOn ? !!career.event.battle : battleOn), rivalLevel = () => (careerOn ? career.event.level ?? 1 : level);
 function aimCareer() { if (careerOn) mode = career.event.chase ? 4 : 0; }
 aimCareer();
 const upRow = el('upRow');
@@ -940,8 +943,9 @@ wire('springRow', (v) => setSetup({ springs: v }));
 wire('balanceRow', (v) => setSetup({ balance: v }));
 wire('weatherRow', (v) => setWeather(v));
 wire('qualityRow', (v) => setQuality(v));
-wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; careerOn = v === 7; localStorage.setItem('ridgeline-run.career', careerOn ? '1' : '0'); if (careerOn) { aimCareer(); dirty = true; syncMenu(); return; } battleOn = v === 6; localStorage.setItem('ridgeline-run.battle', battleOn ? '1' : '0'); if (battleOn) v = 0; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
+wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; careerOn = v === 7; localStorage.setItem('ridgeline-run.career', careerOn ? '1' : '0'); if (careerOn) { aimCareer(); dirty = true; syncMenu(); return; } rule = { 8: 'knockout', 9: 'last' }[v] ?? null; localStorage.setItem('ridgeline-run.rule', rule ? String(v) : ''); battleOn = v === 6; localStorage.setItem('ridgeline-run.battle', battleOn ? '1' : '0'); if (battleOn || rule) v = 0; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
 wire('lapsRow', (v) => { raceLaps = v; localStorage.setItem('ridgeline-run.laps', String(v)); dirty = true; syncMenu(); });
+wire('rivalRow', (v) => { rivalCount = v; localStorage.setItem('ridgeline-run.rivals', String(v)); dirty = true; syncMenu(); });
 wire('levelRow', (v) => { level = v; localStorage.setItem('ridgeline-run.level', String(v)); dirty = true; syncMenu(); });
 wire('routeRow', (v) => {
   if (online.live) return;
@@ -1011,7 +1015,7 @@ function startSession(on = null) {
     const slot = race.startOnline({ laps, cars: on.cars, myN: on.myN, time: online.time, from: online.where(track.N) });
     car.placeOnRoad(slot.index, slot.side); if (on.battle) battle.start(1);
   } else if (mode < 2) {
-    const slot = race.start({ laps, level: rivalLevel(), playerCar: car.index });
+    const slot = race.start({ laps, level: rivalLevel(), playerCar: car.index, count: rivalsNow(), rule: ruleNow(), boss: careerOn ? career.event.boss ?? null : null });
     car.placeOnRoad(slot.index, slot.side); if (mode === 0 && fights()) battle.start(rivalLevel());
   } else {
     race.stop();
@@ -1063,7 +1067,7 @@ const style = createStyle({
 // ---------- battle races ----------
 const battle = createBattle(scene, track, world.info, {
   car, race, note, fx: (kind, loud) => audio.fx(kind, loud), emit: (...a) => effects.emit(...a), shake: (k) => { shake = Math.min(1.5, shake + k); },
-  send: (a) => { if (online.live) online.act(a); }, myN: () => (online.live ? online.net.n : 0), inside: () => cameraMode !== 0 && !menuOpen && !replay.playing, mark: (f) => replay.mark(f),
+  blind: (k) => { el('blind').style.opacity = String(Math.round(k * 92) / 100); }, send: (a) => { if (online.live) online.act(a); }, myN: () => (online.live ? online.net.n : 0), inside: () => cameraMode !== 0 && !menuOpen && !replay.playing, mark: (f) => replay.mark(f),
   changed() {
     const k = battle?.item ?? null, p = POWERS[k], on = !!battle?.on, guard = battle?.shield > 0, box = el('power');
     document.body.classList.toggle('battle', on); if (!on) return;
@@ -1111,7 +1115,7 @@ function showOnlineResults() {
 function settleRace() {
   shownLevel = rivalLevel();        // the career may have moved on by the time the results are shown
   const res = race.results, mine = res.find((r) => r.you);
-  const prize = Math.round(([1000, 600, 350, 150][mine.place - 1] || 100) * race.laps * [0.7, 1, 1.4][rivalLevel()] / 10) * 10;
+  const prize = Math.round(([1000, 600, 350, 150][mine.place - 1] || 100) * (race.rule ? 1.5 : race.laps) * (1 + (race.total - 4) * 0.08) * [0.7, 1, 1.4][rivalLevel()] / 10) * 10;
   profile.credits += prize + battlePay() + style.pay;
   let extra = (battlePay() ? ` · +${battlePay()} for hits` : '') + (style.pay ? ` · +${style.pay} for style` : '');
   if (mode === 1 && champ) {
@@ -1122,7 +1126,7 @@ function settleRace() {
   }
   saveProfile();
   settled = `+${prize} credits${extra}`;
-  rewards({ kind: 'race', place: mine.place, dnf: !!mine.dnf, level: rivalLevel(), laps: race.laps, ...skyNow(), battle: battle.on, hits: battle.hits, taken: battle.taken, damage: worst });
+  rewards({ kind: 'race', place: mine.place, dnf: !!mine.dnf, level: rivalLevel(), laps: race.rule ? 0 : race.laps, rule: race.rule, rivals: race.total - 1, boss: careerOn && !!career.event.boss, ...skyNow(), battle: battle.on, hits: battle.hits, taken: battle.taken, damage: worst });
 }
 // time and weather of the event being driven
 const skyNow = () => ({ time: (cond ?? { time }).time, weather: (cond ?? { weather }).weather });
@@ -1213,8 +1217,8 @@ function showResults(open) {
   if (!open || !race.results) return;
   const res = race.results, mine = res.find((r) => r.you);
   el('resTitle').textContent = mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
-  el('resSub').textContent = `${race.laps} lap${race.laps > 1 ? 's' : ''} · ${['Easy', 'Normal', 'Hard'][shownLevel]} rivals · ${car.spec.name} · ${settled}${battleLine()}`;
-  let html = res.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.place}</td><td>${r.name}${r.car ? ` <small style="opacity:.6">${r.car}</small>` : ''}</td><td>${r.dnf ? 'Did not finish' : fmt(r.time)}${r.penalty ? ` <small style="opacity:.6">incl. +${r.penalty} s</small>` : ''}</td></tr>`).join('');
+  el('resSub').textContent = `${race.rule === 'last' ? 'Last car running' : race.rule ? 'Knockout' : `${race.laps} lap${race.laps > 1 ? 's' : ''}`} · ${['Easy', 'Normal', 'Hard'][shownLevel]} rivals · ${car.spec.name} · ${settled}${battleLine()}`;
+  let html = res.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.place}</td><td>${r.name}${r.car ? ` <small style="opacity:.6">${r.car}</small>` : ''}</td><td>${race.rule ? (r.ko === null ? 'Still running' : `Out at ${fmt(r.ko)}`) : r.dnf ? 'Did not finish' : fmt(r.time)}${r.penalty ? ` <small style="opacity:.6">incl. +${r.penalty} s</small>` : ''}</td></tr>`).join('');
   let again = 'Race again';
   if (mode === 1 && champ) {
     const over = champ.round >= ROUNDS.length;
@@ -1241,7 +1245,7 @@ function syncMenu() {
   });
   mark('paintRow', car.paint); mark('carRow', car.index); mark('timeRow', time); mark('weatherRow', weather); mark('qualityRow', quality);
   mark('gearboxRow', car.manual ? 1 : 0); mark('tyreRow', setup.tyres); mark('gearingRow', setup.gearing); mark('springRow', setup.springs); mark('balanceRow', setup.balance);
-  mark('modeRow', careerOn ? 7 : mode === 0 && battleOn ? 6 : mode); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
+  mark('modeRow', careerOn ? 7 : mode === 0 && rule ? (rule === 'last' ? 9 : 8) : mode === 0 && battleOn ? 6 : mode); mark('rivalRow', rivalCount); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
   document.body.classList.toggle('online', mode === 5); document.body.classList.toggle('onrace', online.live);
   const E = career.event;
   el('careerLine').textContent = career.done ? 'Completed. Drive the last event again' : `Event ${career.step + 1} of ${EVENTS.length}: ${E.name}`;
@@ -1254,20 +1258,20 @@ function syncMenu() {
   el('goalList').innerHTML = GOALS.map((g) => `<div class="${career.has(g.id) ? 'got' : ''}"><span>${g.text}</span><b>${career.has(g.id) ? 'Done' : `${g.pay} credits`}</b></div>`).join('');
   document.body.classList.toggle('career', careerOn);
   el('raceOpts').style.display = !careerOn && (mode < 2 || mode === 5) ? '' : 'none'; el('levelRow').style.display = mode === 5 ? 'none' : ''; el('raceOptsName').textContent = mode === 5 ? 'Laps' : 'Rivals';
-  el('lapsRow').style.display = mode === 0 || mode === 5 ? '' : 'none';
+  el('lapsRow').style.display = (mode === 0 && !rule) || mode === 5 ? '' : 'none'; el('rivalRow').style.display = mode === 0 ? '' : 'none';
   online.push();
   el('credits').textContent = `${profile.credits} credits`;
   const fresh = !started || dirty;
   const round = champ && champ.round < ROUNDS.length ? champ.round : 0;
-  el('go').textContent = fresh ? careerOn ? `Start: ${E.name}` : [battleOn ? 'Start the battle' : 'Start race', round ? `Start round ${round + 1}` : 'Start championship', 'Start time trial', 'Start free drive', 'Start the chase', ''][mode] : 'Resume';
+  el('go').textContent = fresh ? careerOn ? `Start: ${E.name}` : [rule ? (rule === 'last' ? 'Start the fight' : 'Start the knockout') : battleOn ? 'Start the battle' : 'Start race', round ? `Start round ${round + 1}` : 'Start championship', 'Start time trial', 'Start free drive', 'Start the chase', ''][mode] : 'Resume';
   const ob = mode === 5 ? online.button() : null;
   if (ob) el('go').textContent = ob.text || '';
   el('go').style.display = ob?.hidden ? 'none' : ''; el('go').disabled = !!ob?.off;
   if (ob) { el('onGo').textContent = ob.text || ''; el('onGo').disabled = !!ob.off; }
   el('go2').style.display = fresh || mode === 5 ? 'none' : 'block';
   const km = (track.length / 1000).toFixed(1);
-  el('menuSub').textContent = mode === 5 ? 'Race real people, live. Create a room and send the link, or join with a code.' : fresh ? careerOn ? `${E.name}: ${ROUTES[E.route].name}, ${['day', 'evening', 'night', 'dusk'][E.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow'][E.weather]}. ${E.chase ? 'Get away from the police.' : `${E.battle ? 'A battle race, ' : ''}${E.laps} lap${E.laps > 1 ? 's' : ''}. ${E.place === 1 ? 'Win' : `Finish ${nth(E.place)} or better`} to move on.`} Pays ${E.pay} credits.` : [
-    battleOn ? `${ROUTES[route].name}, ${km} km. Drive through the glowing crates for a power, then use it on your rivals. Ram with the nitro on to spin them.` : `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
+  el('menuSub').textContent = mode === 5 ? 'Race real people, live. Create a room and send the link, or join with a code.' : fresh ? careerOn ? `${E.name}: ${ROUTES[E.route].name}, ${['day', 'evening', 'night', 'dusk'][E.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow'][E.weather]}. ${E.chase ? 'Get away from the police.' : `${E.rule === 'knockout' ? 'Knockout: last place goes out every 30 seconds' : E.rule === 'last' ? 'Four hits and you are out' : `${E.boss ? `Race ${E.boss.name}, who has never been beaten, ` : E.battle ? 'A battle race, ' : ''}${E.laps} lap${E.laps > 1 ? 's' : ''}`}. ${E.place === 1 ? 'Win' : `Finish ${nth(E.place)} or better`} to move on.`} Pays ${E.pay} credits.` : [
+    rule === 'knockout' ? `${ROUTES[route].name}. Every 30 seconds the car in last place goes out. Powers are allowed. Be the one who is left.` : rule === 'last' ? `${ROUTES[route].name}. Every car can take four hits. Collect powers, ram, and be the last car running.` : battleOn ? `${ROUTES[route].name}, ${km} km. Drive through the glowing crates for a power, then use it on your rivals. Ram with the nitro on to spin them.` : `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
     `Four rounds on all three routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
     `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
     `${ROUTES[route].name}, ${km} km. No clock, just the road and some traffic.`,
@@ -1300,7 +1304,7 @@ const replay = (() => {
     record() {
       if (skip++ % 2) return;
       const s = car.state, f = [s.x, s.y, s.z, s.yaw + car.whirl, s.pitch, s.roll];
-      for (const r of race.rivals) f.push(r.x, r.y, r.z, r.yaw);
+      for (const r of race.rivals) f.push(r.x, r.y + (r.hop || 0), r.z, r.yaw);
       f.push(s.rpm, s.thr, s.steer, s.slip, s.boost ? 1 : 0, car.damage, car.dirt);   // for the sound and the wheels
       frames.push(f);
     },
@@ -1400,6 +1404,8 @@ function tick(dt, inp) {
   car.step(dt, inp);
   const r = race.update(dt, car);
   battle.update(dt);
+  if (r.ko) { note(r.ko.you ? 'You were last: you are out' : `${r.ko.name} is out`); audio.beep(r.ko.you ? 220 : 700, 0.5); }
+  if (r.sore && !r.ko) note(`${r.sore.name} will not forget that`);
   if (r.beep) audio.beep(r.beep, r.beep > 500 ? 0.5 : 0.18);
   knock(r.impact);
   if (r.penalty) note(`Corner cut: +${r.penalty} s penalty`);
@@ -1702,7 +1708,7 @@ document.getElementById('noStart').style.display = 'none';
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
-  battle, career, style, set careerOn(v) { careerOn = v; aimCareer(); dirty = true; }, set battleOn(v) { battleOn = v; careerOn = false; dirty = true; }, police, heli, wreck, crew, PIT, pads, storm, applyLook, officers, online, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  battle, career, style, set rule(v) { rule = v; careerOn = false; dirty = true; }, set rivalCount(v) { rivalCount = v; dirty = true; }, set careerOn(v) { careerOn = v; aimCareer(); dirty = true; }, set battleOn(v) { battleOn = v; careerOn = false; dirty = true; }, police, heli, wreck, crew, PIT, pads, storm, applyLook, officers, online, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
     for (let k = 0; k < n; k++) tick(STEP, i);

@@ -349,6 +349,11 @@ export function createAudio() {
       else if (kind === 'block') { tone('triangle', 1500, 700, 0.3, 0.3); hiss('highpass', 3000, 0.2, 0.2); }
       else if (kind === 'leech') tone('sawtooth', 1100, 180, 0.45, 0.16);
       else if (kind === 'spin') { shot('squeal', 0.5 * loud, 1.05) || hiss('bandpass', 1900, 0.8, 0.3); tone('square', 300, 110, 0.35, 0.12); }
+      else if (kind === 'drone') { tone('sawtooth', 240, 620, 0.5, 0.1); tone('square', 480, 1240, 0.5, 0.05); }
+      else if (kind === 'warn') for (const at of [0, 0.16, 0.32]) tone('square', 1300, 1300, 0.08, 0.12, at);
+      else if (kind === 'spark') { hiss('highpass', 2200, 0.3, 0.35); tone('sine', 420, 60, 0.3, 0.4); }
+      else if (kind === 'smoke') hiss('lowpass', 1400, 0.9, 0.35);
+      else if (kind === 'hop') { tone('sine', 160, 520, 0.22, 0.35); hiss('bandpass', 900, 0.2, 0.2); }
       else if (kind === 'score') { tone('triangle', 780, 780, 0.09, 0.2); tone('triangle', 1170, 1170, 0.16, 0.2, 0.1); }
     },
     // a crackle from the exhaust on a gear change or when lifting off

@@ -105,11 +105,12 @@
     #chase .meter i { flex: 1; height: 7px; border-radius: 4px; background: rgba(255,255,255,0.16); overflow: hidden; }
     #chase .meter u { display: block; height: 100%; width: 0; background: #ff4a3d; }
     body.chase #chase { display: block; }
+    #blind { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(circle at 50% 60%, rgba(150,156,163,0.8), rgba(120,126,133,0.97) 70%); } body.menu #blind, body.replay #blind, body.results #blind { display: none; }
     #power { display: none; left: 50%; bottom: 20px; transform: translateX(-50%); align-items: center; gap: 12px; min-width: 210px; }
     body.battle #power { display: flex; }
     #power svg, #useTouch svg { width: 34px; height: 34px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
     #power b { font-size: 16px; } #powerTip { font-size: 12px; opacity: 0.75; } #power kbd { margin-left: auto; }
-    #power.empty { opacity: 0.6; } #power.empty kbd { display: none; } #power.shock { color: #ffc46b; } #power.leech { color: #c9a2ff; } #power.shield, #power.guarded { color: #8fd0ff; }
+    #power.empty { opacity: 0.6; } #power.empty kbd { display: none; } #power.shock { color: #ffc46b; } #power.leech { color: #c9a2ff; } #power.drone { color: #ff9d8c; } #power.smoke { color: #d5dae0; } #power.hop { color: #9ff0b4; } #power.shield, #power.guarded { color: #8fd0ff; }
     #power.guarded { border-color: #58b8ff; }
     .battleHelp { display: none; } body.battle .battleHelp { display: block; }
     #touch .power { display: none; padding: 0; } body.battle #touch .power { display: grid; place-items: center; } #useTouch svg { width: 26px; height: 26px; } #useTouch.full { background: rgba(255,179,71,0.5); border-color: #ffb347; }
@@ -308,7 +309,7 @@
       <h2>Event</h2>
       <div class="row" id="modeRow" style="grid-auto-flow:row;grid-template-columns:1fr 1fr">
         <button data-v="7" style="grid-column:1 / -1">Career<small id="careerLine">One event after another</small></button>
-        <button data-v="0">Race<small>Against three rivals</small></button><button data-v="6">Battle race<small>Attack the others as you race</small></button><button data-v="1">Championship<small>Four rounds, points</small></button>
+        <button data-v="0">Race<small>Against three rivals</small></button><button data-v="6">Battle race<small>Attack the others as you race</small></button><button data-v="8">Knockout<small>Last place goes out every 30 seconds</small></button><button data-v="9">Last car running<small>Four hits and you are out</small></button><button data-v="1">Championship<small>Four rounds, points</small></button>
         <button data-v="2">Time trial<small>Chase your best lap</small></button><button data-v="3">Free drive<small>Open road with traffic</small></button>
         <button data-v="4">Police chase<small>Lose the patrol cars before they box you in</small></button>
         <button data-v="5" style="grid-column:1 / -1">Race friends online<small>Up to six players, live. Send them a link</small></button>
@@ -339,6 +340,7 @@
         <div class="row" id="levelRow">
           <button data-v="0">Easy</button><button data-v="1">Normal</button><button data-v="2">Hard</button>
         </div>
+        <div class="row" id="rivalRow" style="margin-top:8px"><button data-v="3">3 rivals</button><button data-v="5">5 rivals</button><button data-v="7">7 rivals<small>Full grid</small></button></div>
         <div class="row" id="lapsRow" style="margin-top:8px">
           <button data-v="1">1 lap</button><button data-v="2">2 laps</button><button data-v="3">3 laps</button><button data-v="5">5 laps</button><button data-v="8">8 laps<small>Needs a pit stop</small></button>
         </div>
@@ -432,6 +434,7 @@
     </div>
   </div>
 
+  <div id="blind"></div>
   <div id="power" class="panel hud"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><div><b id="powerName"></b><div id="powerTip"></div></div><kbd>Z</kbd></div>
   <div id="style" class="panel hud"></div>
   <div id="note" class="panel hud"></div>
