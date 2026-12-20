@@ -260,7 +260,7 @@ export function createRace(scene, track, info, envMap) {
           target = Math.min(target, Math.sqrt(Math.max(0, d) * 2 * BRAKE * 0.55));
           if (d < 75) { want = 3.1; r.passing = null; }
           if (d < 0.8) { target = 0; r.v = Math.min(r.v, 0.4); r.latRate = 0; }
-          if (d < 1.2 && r.v < 0.6) { r.v = 0; r.waitT += dt; if (r.waitT > 4.6 + r.d.home * 0.3) { r.stopAt = null; r.fresh = r.prog; } }
+          if (d < 1.2 && r.v < 0.6) { r.v = 0; r.waitT += dt; if (r.waitT > 5.4 + r.d.home * 0.3) { r.stopAt = null; r.fresh = r.prog; } }
         }
       }
       want = Math.max(-3.1, Math.min(3.1, want));

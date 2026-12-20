@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { createPost } from './post.js';
 import { loadPeople, buildCrowd } from './people.js';
 import { createWreck } from './wreck.js';
+import { createCrew } from './crew.js';
 import { buildTrack } from './track.js';
 import { buildWorld } from './world.js';
 import { createCar } from './car.js';
@@ -117,7 +118,7 @@ function updatePit(dt) {
   if (PIT.done) return;
   // whole seconds left, counted down on screen
   // how long it takes depends on what there is to do
-  if (PIT.t === 0) PIT.need = 2.6 + (1 - car.fuel) * 2.4 + car.damage * 2;
+  if (PIT.t === 0) PIT.need = 4.1 + (1 - car.fuel) * 1.7 + car.damage * 1.5;
   const left = Math.ceil(PIT.need - PIT.t);
   if (PIT.t === 0 || left !== PIT.left) { PIT.left = left; note(`Pit stop — hold still… ${left}`); }
   PIT.t += dt;
@@ -128,6 +129,7 @@ function updatePit(dt) {
     note('New tyres, full tank, repaired — go!');
   }
 }
+const crew = createCrew(scene, track, world.info, PIT, (name, vol, rate) => audio.shot(name, vol, rate));
 // ---------- flags shown at the top of the screen ----------
 let flagHold = 0, flagKind = '';
 function showFlag(kind, text, seconds) { flagKind = kind; flagHold = seconds; const f = el('flag'); f.className = `hud show ${kind}`; f.textContent = text; }
@@ -911,7 +913,7 @@ function startSession() {
   showResults(false);
   replay.clear();
   lap.running = false; lap.time = 0;
-  car.nitro = 1; car.damage = 0; car.dirt = 0; car.repairBody(); wreck.reset(); car.fuel = 1; car.freshTyres(mode === 2 ? 78 : 48); warned = 0;
+  car.nitro = 1; car.damage = 0; car.dirt = 0; car.repairBody(); wreck.reset(); crew.reset(car); car.fuel = 1; car.freshTyres(mode === 2 ? 78 : 48); warned = 0;
   car.tyres.rate = mode === 2 || mode === 4 ? 0 : 1;            // time trials and chases are run on the same tyres and tank throughout
   // repaired and washed before every start
   let L = { time, weather }, laps = raceLaps;
@@ -1227,7 +1229,7 @@ function tick(dt, inp) {
 // smoke, dust and skid marks from the rear wheels
 let wasShifting = false, lastThr = 0;
 function updateEffects(dt, inp) {
-  wreck.update(dt);
+  wreck.update(dt); crew.update(Math.min(dt, 0.05), car);
   const drag = dt > 0 ? car.shakeParts() : null;
   if (drag && Math.random() < dt * 45) {                        // a hanging bumper scrapes along the road
     const c = car.state, f0 = Math.sin(c.yaw), f1 = Math.cos(c.yaw), l = drag.side * 0.8;
@@ -1409,7 +1411,7 @@ requestAnimationFrame(frame);
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
-  police, heli, wreck, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  police, heli, wreck, crew, PIT, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
     for (let k = 0; k < n; k++) tick(STEP, i);
