@@ -29,7 +29,10 @@ export function createEffects(scene) {
         float a = smoothstep(0.5, 0.08, d) * vAlpha;
         if (a < 0.004) discard;
         vec3 col = mix(vec3(0.82, 0.83, 0.85), vec3(0.50, 0.42, 0.31), min(vTint, 1.0)) * uLight;
-        if (vTint > 2.5) col = mix(vec3(0.2, 0.7, 4.0), vec3(2.5, 3.2, 4.0), smoothstep(0.3, 0.0, d)); // nitro flame
+        if (vTint > 2.5) { // nitro flame, in the colour its driver chose
+          vec3 n = vTint < 3.5 ? vec3(0.2, 0.7, 4.0) : vTint < 4.5 ? vec3(0.2, 3.4, 0.7) : vTint < 5.5 ? vec3(2.2, 0.4, 4.0) : vTint < 6.5 ? vec3(4.0, 0.35, 0.15) : vec3(4.0, 2.1, 0.2);
+          col = mix(n, n * 0.4 + 2.4, smoothstep(0.3, 0.0, d));
+        }
         else if (vTint > 1.5) col = mix(vec3(3.0, 0.9, 0.15), vec3(4.0, 3.0, 1.6), smoothstep(0.3, 0.0, d)); // exhaust flame
         gl_FragColor = vec4(col, a);
       }`,

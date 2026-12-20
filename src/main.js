@@ -14,6 +14,7 @@ import { createStyle } from './style.js';
 import { buildTrack } from './track.js';
 import { buildWorld } from './world.js';
 import { createCar } from './car.js';
+import { STRIPES, TINTS, RIMS, FLAMES, cleanLooks } from './looks.js';
 import { CARS, PAINTS, buildCarModel, disposeCar } from './carModel.js';
 import { loadCarAssets, loadTraffic } from './carAssets.js';
 import { createRace } from './race.js';
@@ -935,6 +936,19 @@ PAINTS.forEach((p, i) => {
   paintRow.append(b);
 });
 wire('paintRow', (v) => { if (online.live) return; car.setPaint(v); localStorage.setItem('ridgeline-run.paint', String(v)); syncMenu(); });
+// stripes, number, wheels and nitro flame
+let looks = null; try { looks = JSON.parse(localStorage.getItem('ridgeline-run.looks')); } catch { /* none yet */ }
+looks = cleanLooks(looks);
+const swatch = (name, css) => (css ? `<i style="display:block;width:100%;height:14px;border-radius:4px;background:${css}"></i>` : name);
+for (const [id, list] of [['stripeRow', STRIPES.map((n) => [n])], ['tintRow', TINTS], ['rimRow', RIMS], ['flameRow', FLAMES]])
+  list.forEach(([name, css], i) => { const b = document.createElement('button'); b.dataset.v = String(i); b.title = name; b.setAttribute('aria-label', name); b.innerHTML = swatch(name, css); el(id).append(b); });
+function setLooks(i, v) {
+  if (online.live) return;
+  looks = cleanLooks(looks.map((o, k) => (k === i ? v : o))); localStorage.setItem('ridgeline-run.looks', JSON.stringify(looks));
+  car.setLooks(looks); syncMenu();
+}
+wire('stripeRow', (v) => setLooks(0, v)); wire('tintRow', (v) => setLooks(1, v)); wire('rimRow', (v) => setLooks(3, v)); wire('flameRow', (v) => setLooks(4, v));
+el('numBox').addEventListener('change', () => { const n = Math.max(0, Math.min(99, Math.round(Number(el('numBox').value)) || 0)); setLooks(2, n); });
 wire('timeRow', (v) => setTime(v, true));
 wire('gearboxRow', (v) => { setGearbox(!!v); syncMenu(); });
 wire('tyreRow', (v) => setSetup({ tyres: v }));
@@ -1038,7 +1052,7 @@ const ORD = ['Day', 'Evening', 'Night', 'Dusk falls'], WEA = ['Clear', 'Rain', '
 const online = createOnline({
   route, limits: { routes: ROUTES.length, cars: CARS.length, paints: PAINTS.length, minLap: track.length / 95 },
   names: { routes: ROUTES.map((q) => q.name), cars: CARS.map((q) => q.name), paints: PAINTS, times: ORD, weathers: WEA },
-  look: () => ({ car: savedInt(CAR_KEY, 0, CARS.length - 1, 0), paint: ownPaint ?? car.paint }),
+  look: () => ({ car: savedInt(CAR_KEY, 0, CARS.length - 1, 0), paint: ownPaint ?? car.paint, looks }),
   settings: () => ({ route, time, weather, laps: raceLaps }),
   begin(R, myN) {
     mode = 5; careerOn = false;
@@ -1243,6 +1257,7 @@ function syncMenu() {
     b.innerHTML = `${ROUTES[i].name}<small>${profile.routes[i] ? ROUTES[i].blurb : `Locked · ${ROUTE_PRICE[i]} credits`}</small>`;
     b.style.opacity = profile.routes[i] ? '' : '0.6';
   });
+  mark('stripeRow', looks[0]); mark('tintRow', looks[1]); mark('rimRow', looks[3]); mark('flameRow', looks[4]); if (document.activeElement !== el('numBox')) el('numBox').value = looks[2] || ''; el('tintRow').style.display = looks[0] ? '' : 'none';
   mark('paintRow', car.paint); mark('carRow', car.index); mark('timeRow', time); mark('weatherRow', weather); mark('qualityRow', quality);
   mark('gearboxRow', car.manual ? 1 : 0); mark('tyreRow', setup.tyres); mark('gearingRow', setup.gearing); mark('springRow', setup.springs); mark('balanceRow', setup.balance);
   mark('modeRow', careerOn ? 7 : mode === 0 && rule ? (rule === 'last' ? 9 : 8) : mode === 0 && battleOn ? 6 : mode); mark('rivalRow', rivalCount); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
@@ -1555,7 +1570,12 @@ function updateEffects(dt, inp) {
   // nitro burns blue from the exhausts
   if (live && s.boost) for (const side of [-0.32, 0.32]) {
     const bz = car.tailZ - 0.1;
-    effects.emit(s.x + fx * bz + rx * side, s.y + 0.3, s.z + fz * bz + rz * side, s.vx - fx * 6, 0.1, s.vz - fz * 6, 0.2, 0.09 + Math.random() * 0.05, 3, 0.9);
+    effects.emit(s.x + fx * bz + rx * side, s.y + 0.3, s.z + fz * bz + rz * side, s.vx - fx * 6, 0.1, s.vz - fz * 6, 0.2, 0.09 + Math.random() * 0.05, 3 + looks[4], 0.9);
+  }
+  // and from the others'
+  if (live) for (const r of race.rivals) if (!r.out && Math.hypot(r.x - s.x, r.z - s.z) < 90 && (r.remote ? r.net?.flags & 2 : r.b?.surge > 0 || r.b?.mad > 0)) for (const side of [-0.32, 0.32]) {
+    const bz = -2.2, v = Math.max(0, r.v - 6);
+    effects.emit(r.x + r.fx * bz - r.fz * side, r.y + 0.3, r.z + r.fz * bz + r.fx * side, r.fx * v, 0.1, r.fz * v, 0.2, 0.09 + Math.random() * 0.05, 3 + (r.looks?.[4] ?? 0), 0.9);
   }
   if (live && s.kerb > 0.3) shake = Math.min(1.5, shake + s.kerb * dt * 1.2);
   car.wet = look.weather === 1;
@@ -1684,7 +1704,7 @@ function frame(now) {
   updateHud();
   draw();
 }
-car.setPaint(savedInt('ridgeline-run.paint', 0, PAINTS.length - 1, 0));
+car.looks = looks; car.setPaint(savedInt('ridgeline-run.paint', 0, PAINTS.length - 1, 0));
 car.manual = localStorage.getItem(GEARBOX_KEY) === '1';
 document.body.classList.toggle('manual', car.manual);
 car.setSetup(setup);

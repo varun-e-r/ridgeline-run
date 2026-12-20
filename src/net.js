@@ -4,7 +4,8 @@
 // ones PeerJS comes with have been switched off), so two networks that both refuse direct connections cannot meet.
 // Nothing that arrives from another player is trusted: it is all checked and trimmed before use.
 
-const VERSION = 3, PREFIX = 'ridgeline-run-v1-', STORE = 'ridgeline-run.room';
+import { cleanLooks } from './looks.js';
+const VERSION = 4, PREFIX = 'ridgeline-run-v1-', STORE = 'ridgeline-run.room';
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 export const MAX_PLAYERS = 6;
 const POINTS = [10, 7, 5, 3, 2, 1];
@@ -34,7 +35,7 @@ export function createNet(limits, on) {
 
   const now = () => performance.now() + (host ? 0 : offset);
   const cleanSettings = (s = {}) => ({ route: int(s.route, 0, limits.routes - 1), time: int(s.time, 0, 3), weather: int(s.weather, 0, 4), laps: int(s.laps, 1, 8), same: s.same !== false, battle: s.battle === true });
-  const look = (p = {}) => ({ name: cleanName(p.name) || 'Driver', car: int(p.car, 0, limits.cars - 1), paint: int(p.paint, 0, limits.paints - 1) });
+  const look = (p = {}) => ({ name: cleanName(p.name) || 'Driver', car: int(p.car, 0, limits.cars - 1), paint: int(p.paint, 0, limits.paints - 1), looks: cleanLooks(p.looks) });
 
   async function load() { if (!Peer) ({ Peer } = await import('peerjs')); }
   function shut() {
@@ -310,7 +311,7 @@ export function createNet(limits, on) {
       const old = peer; peer = null; shut(); setTimeout(() => { try { old?.destroy(); } catch { /* gone */ } }, 400); forget();
     },
     setMe(who) {
-      const w = look(who); if (w.name === me.name && w.car === me.car && w.paint === me.paint) return;
+      const w = look(who); if (w.name === me.name && w.car === me.car && w.paint === me.paint && String(w.looks) === String(me.looks)) return;
       me = w; if (!room) { saveMe(); return; }
       if (host) { const p = room.players[0]; Object.assign(p, me, { name: unique(me.name, p.n) }); tell(); } else { saveMe(); post(ctl, { t: 'me', me }); }
     },
@@ -322,7 +323,7 @@ export function createNet(limits, on) {
       firstHome = 0; away.clear(); set = new Set(); calledAt = performance.now();
       const order = [...room.players].sort(() => Math.random() - 0.5);            // the grid is drawn by lot
       const car = room.players[0].car;
-      room.race = { id: 1 + Math.floor(Math.random() * 999999998), at: 0, seed: Math.floor(Math.random() * 2 ** 30), ...room.settings, cars: colours(order).map((p) => ({ n: p.n, name: p.name, car: room.settings.same ? car : p.car, paint: p.paint })), done: {}, out: [], final: false, wait: 0 };
+      room.race = { id: 1 + Math.floor(Math.random() * 999999998), at: 0, seed: Math.floor(Math.random() * 2 ** 30), ...room.settings, cars: colours(order).map((p) => ({ n: p.n, name: p.name, car: room.settings.same ? car : p.car, paint: p.paint, looks: p.looks })), done: {}, out: [], final: false, wait: 0 };
       for (const p of room.players) p.ready = !!p.host;
       tell(); return true;
     },

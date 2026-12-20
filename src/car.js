@@ -73,7 +73,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
       mesh.remove(model);
       disposeCar(model);
     }
-    const built = buildCarModel(envMap, spec, api?.paint ?? 0, true);
+    const built = buildCarModel(envMap, spec, api?.paint ?? 0, true, api?.looks);
     shownDirt = -1;                             // the new paint is clean: put the dirt back on it
     model = built.car;
     model.rotation.set(0, 0, 0);
@@ -687,7 +687,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
 
   const api = { hurtBy, tune: { engine: 1, tyres: 1, brakes: 1, nitro: 1, armour: 1 },      // upgrades
     whirl: 0,        // how far round a hit in a battle race has turned the car, for the eye only
-    waterAt: null, lineDry: 0, lineLat: null, lift: 0, get wheels() { return wheels; }, tyres: { temp: 45, wear: 0, flat: 0, kind: 0, rate: 1 }, fuel: 1, wetRoad: 0, freshTyres, puncture, tyreGrip, keepInRail, shakeParts, onBreak: null, onDent: null, dent, showHurt, get parts() { return parts; }, get windows() { return windows; }, people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+    waterAt: null, lineDry: 0, lineLat: null, lift: 0, get wheels() { return wheels; }, tyres: { temp: 45, wear: 0, flat: 0, kind: 0, rate: 1 }, fuel: 1, wetRoad: 0, freshTyres, puncture, tyreGrip, keepInRail, shakeParts, onBreak: null, onDent: null, dent, showHurt, get parts() { return parts; }, get windows() { return windows; }, people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, looks: [0, 0, 0, 0, 0], setLooks(a) { api.looks = a; setCar(api.index); }, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;

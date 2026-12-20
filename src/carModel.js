@@ -5,6 +5,7 @@
 // swollen wheel arches, real cut-out wheel wells, air intakes and dark trim panels.
 import * as THREE from 'three';
 import { carTemplates } from './carAssets.js';
+import { PLAIN, LIVERY_HEAD, LIVERY_BODY, dress, rimPaint } from './looks.js';
 
 const BASE_WHEEL_R = 0.34; // the wheel is modelled at this size and scaled per car
 
@@ -287,29 +288,35 @@ export const PAINTS = [
 ];
 const paintCache = new Map();
 // A copy of a paint material that recolours only the painted part of its picture.
-function repainted(mat, baseHue, p) {
+// With wear = { looks, dims, toCar, spots } it also draws the stripes and number; such a copy belongs to one car.
+function repainted(mat, baseHue, p, wear = null) {
   const key = `${mat.uuid}:${p.name}`;
-  if (paintCache.has(key)) return paintCache.get(key);
+  if (!wear && paintCache.has(key)) return paintCache.get(key);
   const m = mat.clone();
   m.userData.clean = { color: m.color.clone(), roughness: m.roughness };   // remembered once, before any dirt
   m.envMap = mat.envMap;
-  const uPaint = { value: new THREE.Vector4(baseHue, p.hue, p.sat, p.val) };
+  const uPaint = { value: new THREE.Vector4(baseHue, p.hue ?? baseHue, p.sat ?? 1, p.val ?? 1) };
+  if (wear) m.userData.own = true;
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uPaint = uPaint;
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', `uniform vec4 uPaint;
 vec3 rrHsv(vec3 c){ vec4 K=vec4(0.,-1./3.,2./3.,-1.); vec4 p=mix(vec4(c.bg,K.wz),vec4(c.gb,K.xy),step(c.b,c.g)); vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r)); float d=q.x-min(q.w,q.y); return vec3(abs(q.z+(q.w-q.y)/(6.*d+1e-10)),d/(q.x+1e-10),q.x); }
 vec3 rrRgb(vec3 c){ vec4 K=vec4(1.,2./3.,1./3.,3.); vec3 p=abs(fract(c.xxx+K.xyz)*6.-K.www); return c.z*mix(K.xxx,clamp(p-K.xxx,0.,1.),c.y); }
+${wear ? LIVERY_HEAD : ''}
 void main() {`)
       .replace('#include <map_fragment>', `#include <map_fragment>
+float on = 0.;
 { vec3 h = rrHsv(diffuseColor.rgb);
   float dh = abs(fract(h.x - uPaint.x + 0.5) - 0.5);
   float w = (1.0 - smoothstep(0.09, 0.17, dh)) * smoothstep(0.1, 0.3, h.y);
   vec3 to = rrRgb(vec3(fract(h.x - uPaint.x + uPaint.y), clamp(h.y * uPaint.z, 0., 1.), clamp(h.z * uPaint.w, 0., 1.)));
-  diffuseColor.rgb = mix(diffuseColor.rgb, to, w); }`);
+  on = w; diffuseColor.rgb = mix(diffuseColor.rgb, to, w); }
+${wear ? LIVERY_BODY : ''}`);
+    if (wear) dress(shader, wear.looks, wear.dims, wear.toCar, wear.spots);
   };
-  m.customProgramCacheKey = () => 'rr-paint';
-  paintCache.set(key, m);
+  m.customProgramCacheKey = () => (wear ? 'rr-livery' : 'rr-paint');
+  if (!wear) paintCache.set(key, m);
   return m;
 }
 
@@ -323,7 +330,7 @@ export function disposeCar(root) {
   });
 }
 // beam: only your own car throws real light on the road; every extra light slows the whole picture
-export function buildFromTemplate(t, paint = 0, withBeam = false) {
+export function buildFromTemplate(t, paint = 0, withBeam = false, looks = PLAIN) {
   const car = new THREE.Group();
   const dims = t.dims;
   // lamp positions: given for the three main cars, worked out from the size for the rest
@@ -334,11 +341,22 @@ export function buildFromTemplate(t, paint = 0, withBeam = false) {
   const tails = [];   // this car's own lamp materials, so one car braking does not light another's lamps
   {
     // every car gets its own copy of the paint, so one car can be recoloured, dirtied or scuffed alone
-    const made = new Map();
+    const made = new Map(), dressed = looks[0] > 0 || looks[2] > 0;
+    const spots = t.def.spots ?? [-0.25, dims.top * 0.47, -0.45, 0.25];      // the number: door [forward, up], roof [forward], half its size
+    if (dressed) body.updateMatrixWorld(true);
     body.traverse((o) => {
       if (!o.isMesh) return;
       const src = o.material;
-      if (t.paint?.includes(src)) {
+      if (dressed && t.paint?.includes(src)) {
+        // parts that sit differently in the model need their own copy, to know where on the car they are
+        const key = `${src.uuid}:${o.matrixWorld.elements.map((v) => v.toFixed(3))}`;
+        if (!made.has(key)) {
+          const m = repainted(src, t.def.paintHue ?? 0, p, { looks, dims, spots, toCar: o.matrixWorld.clone() });
+          made.set(key, m); own.push(m);
+          if (src.userData.tail) tails.push(m);
+        }
+        o.material = made.get(key);
+      } else if (t.paint?.includes(src)) {
         if (!made.has(src)) {
           let m;
           if (p?.hue !== undefined) m = repainted(src, t.def.paintHue ?? 0, p);
@@ -356,12 +374,16 @@ export function buildFromTemplate(t, paint = 0, withBeam = false) {
   }
   car.add(body);
   car.add(groundShadow(dims.halfW, dims.noseZ, dims.tailZ));
-  const wheels = [], pivots = [];
+  const wheels = [], pivots = [], rims = [];
   for (const w of t.wheels) {
     const pivot = new THREE.Group();
     pivot.position.copy(w.pos);
     const spin = w.spin.clone(true);
     spin.position.set(0, 0, 0);
+    if (looks[3]) {
+      spin.updateMatrixWorld(true);
+      spin.traverse((o) => { if (o.isMesh) { o.material = rimPaint(o.material, looks, w.radius, o.matrixWorld.clone()); rims.push(o.material); } });
+    }
     pivot.add(spin);
     if (w.brake) { const b = w.brake.clone(true); b.position.set(0, 0, 0); pivot.add(b); }
     car.add(pivot);
@@ -403,6 +425,7 @@ export function buildFromTemplate(t, paint = 0, withBeam = false) {
     set({ head = false, power = 300, brake = false, env = 1 }) {
       for (const m of t.envMats) m.envMapIntensity = env;
       for (const m of own) m.envMapIntensity = env;
+      for (const m of rims) m.envMapIntensity = env;
       for (const m of tails) { m.envMapIntensity = env; m.emissiveIntensity = brake ? 7 : head ? 1.8 : 0.5; }
       for (const m of t.headMats) m.emissiveIntensity = head ? 6 : 0.6;
       for (const m of lensMats) m.emissiveIntensity = head ? 7 : 0.5;
@@ -416,9 +439,9 @@ export function buildFromTemplate(t, paint = 0, withBeam = false) {
   return { car, wheels, pivots, lights, noseZ: dims.noseZ, tailZ: dims.tailZ, paintMats: own };
 }
 
-export function buildCarModel(envMap, spec = CARS[0], colour = 0, withBeam = false) {
+export function buildCarModel(envMap, spec = CARS[0], colour = 0, withBeam = false, looks = PLAIN) {
   const template = carTemplates[CARS.indexOf(spec)];
-  if (template) return buildFromTemplate(template, colour, withBeam);
+  if (template) return buildFromTemplate(template, colour, withBeam, looks);
   const car = new THREE.Group();
   const R = spec.wheelR, K = R / BASE_WHEEL_R;
   const env = { envMap, envMapIntensity: 1.15 };

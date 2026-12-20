@@ -8,13 +8,13 @@ import { buildDriver } from './people.js';
 
 const DRIVERS = [
   // temper: 'hard' leans on you and shuts the door, 'clean' leaves room, 'grudge' comes after whoever hit it
-  { name: 'Marlow', skill: 1.0, home: -1.5, temper: 'hard' },
-  { name: 'Okafor', skill: 0.95, home: 1.4, temper: 'grudge' },
-  { name: 'Lindqvist', skill: 0.9, home: -0.6, temper: 'clean' },
-  { name: 'Sorrel', skill: 0.97, home: 0.8, temper: 'hard' },
-  { name: 'Takeda', skill: 0.93, home: -1.1, temper: 'clean' },
-  { name: 'Brandt', skill: 0.91, home: 1.7, temper: 'grudge' },
-  { name: 'Iyer', skill: 0.96, home: 0.2, temper: 'clean' },
+  { looks: [2, 0, 11, 2, 3], name: 'Marlow', skill: 1.0, home: -1.5, temper: 'hard' },
+  { looks: [1, 1, 27, 3, 4], name: 'Okafor', skill: 0.95, home: 1.4, temper: 'grudge' },
+  { looks: [3, 0, 5, 0, 0], name: 'Lindqvist', skill: 0.9, home: -0.6, temper: 'clean' },
+  { looks: [5, 3, 64, 2, 1], name: 'Sorrel', skill: 0.97, home: 0.8, temper: 'hard' },
+  { looks: [4, 1, 8, 4, 0], name: 'Takeda', skill: 0.93, home: -1.1, temper: 'clean' },
+  { looks: [1, 2, 33, 1, 3], name: 'Brandt', skill: 0.91, home: 1.7, temper: 'grudge' },
+  { looks: [3, 1, 19, 3, 2], name: 'Iyer', skill: 0.96, home: 0.2, temper: 'clean' },
 ];
 export const MAX_RIVALS = DRIVERS.length;
 // Rivals are given the same performance as the car you chose, so a faster car does not make the
@@ -132,12 +132,12 @@ export function createRace(scene, track, info, envMap) {
     laps = n; let mine = cars.length - 1;
     cars.forEach((c, k) => {
       if (c.n === myN) { mine = k; return; }
-      const spec = CARS[c.car], built = buildCarModel(envMap, spec, c.paint), mesh = new THREE.Group(), [back, lat] = slotOf(k);
+      const spec = CARS[c.car], built = buildCarModel(envMap, spec, c.paint, false, c.looks), mesh = new THREE.Group(), [back, lat] = slotOf(k);
       mesh.rotation.order = 'YXZ'; mesh.add(built.car);
       const tag = nameTag(c.name); tag.position.y = (built.dims?.top ?? 1.25) + 0.75; mesh.add(tag);
       const hasDriver = seatDriver(built, spec, k);
       scene.add(mesh);
-      const r = { remote: true, paint: c.paint, n: c.n, name: c.name, car: spec.name, mesh, built, spec, tag, hasDriver, turn: 0, trouble: null, out: false, wide: 0, braking: false, u: N - back, lat, latRate: 0, v: 0, lap: -1, prog: -back, time: 0, done: false, wheelR: spec.wheelR, net: null, ex: 0, ez: 0, ey: 0, steer: 0, d: { home: 0, skill: 1 } };
+      const r = { remote: true, looks: c.looks, paint: c.paint, n: c.n, name: c.name, car: spec.name, mesh, built, spec, tag, hasDriver, turn: 0, trouble: null, out: false, wide: 0, braking: false, u: N - back, lat, latRate: 0, v: 0, lap: -1, prog: -back, time: 0, done: false, wheelR: spec.wheelR, net: null, ex: 0, ez: 0, ey: 0, steer: 0, d: { home: 0, skill: 1 } };
       rivals.push(r); pose(r, true);
     });
     online = { time }; setLights(lit, envLevel);
@@ -284,13 +284,13 @@ export function createRace(scene, track, info, envMap) {
     field.forEach((d, i) => {
       const GRID = { [i]: slotOf(i) };
       const spec = CARS[(d.boss ? d.car : playerCar + 1 + (i % 2)) % CARS.length];
-      const built = buildCarModel(envMap, spec, d.paint ?? (i < 3 ? 0 : [4, 7, 3, 6][i - 3]));
+      const built = buildCarModel(envMap, spec, d.paint ?? (i < 3 ? 0 : [4, 7, 3, 6][i - 3]), false, d.looks);
       const mesh = new THREE.Group();
       mesh.rotation.order = 'YXZ';
       mesh.add(built.car);
       const hasDriver = seatDriver(built, spec, i);
       scene.add(mesh);
-      const r = {
+      const r = { looks: d.looks,
         name: d.name, car: spec.name, d, mesh, built, spec, hasDriver,
         profile: speedProfile(H.grip * k * d.skill * gripK, H.vmax * (0.9 + 0.08 * d.skill)),
         pull: powertrain(H), power: 0.84 + 0.1 * d.skill, grip: H.grip * gripK, vmax: H.vmax,
