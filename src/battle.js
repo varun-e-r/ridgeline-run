@@ -162,7 +162,7 @@ export function createBattle(scene, track, info, game) {
       if (c.you) { car.nitro = 0; game.shake(0.3); }
     } else {
       b.whirl = WHIRL; b.side = Math.random() < 0.5 ? 1 : -1; b.safe = SAFE; b.drain = 0;
-      if (c.you) { car.damage = Math.min(1, car.damage + 0.04); game.shake(1); } else { race.upset(c, 'whirl'); c.power = Math.max(0.7, c.power * 0.985); }
+      if (c.you) { car.hurtBy(0.04); game.shake(1); } else { race.upset(c, 'whirl'); c.power = Math.max(0.7, c.power * 0.985); }
       game.fx('spin', loud(c));
     }
     if (c.you) { me.taken++; game.note(by && !by.you ? by.name + SAY[way][0] : 'You hit the oil'); game.send([ACT.hit, by?.n ?? (by?.you ? game.myN() : 0), WAYS.indexOf(way), oil?.id ?? 0]); game.changed(); }

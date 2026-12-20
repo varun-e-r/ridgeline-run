@@ -173,6 +173,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     heat: 0,          // how hot the brakes are (0..1)
     kerb: 0,          // wheels on a kerb (0..1)
     shifting: false, limiter: false, aLong: 0, aLat: 0,
+    air: 0, rise: 0, landed: 0,      // a jump: height above the road, upward speed, and how hard it came down
     lat: 0,      // metres to the right of the road centre line
     impact: 0,   // how hard the car hit something this step (m/s), 0 if nothing
   };
@@ -185,7 +186,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     s.yaw = Math.atan2(px[b] - px[i], pz[b] - pz[i]);
     s.x = px[i] - Math.cos(s.yaw) * side; s.z = pz[i] + Math.sin(s.yaw) * side;
     s.vx = s.vz = 0; s.speed = 0; s.steer = 0; s.idx = i;
-    s.pitch = s.roll = 0; s.lat = 0; s.impact = 0;
+    s.pitch = s.roll = 0; s.lat = 0; s.impact = 0; s.air = s.rise = s.landed = 0;
     s.thr = s.brk = s.spin = s.kerb = 0; gear = 1; shiftT = 0; s.gear = 1; s.rpm = IDLE;
     B.roll = B.pitch = B.heave = B.vr = B.vp = B.vh = 0; Object.assign(B0, B);
     s.y = track.groundHeight(s.x, s.z);
@@ -229,6 +230,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
   // spikes: the air is out of the tyres in about a second. tracks: one or both sides of the car
   function puncture(tracks) { const T = api.tyres; T.goal = Math.min(1, (T.goal || 0) + 0.5 * tracks); }
 
+  function hurtBy(k) { api.damage = Math.min(1, api.damage + k * api.tune.armour); }
   let flatT = 0;
   // One physics step.
   // inp = { throttle 0..1, brake 0..1, steer -1..1 (right is +), handbrake, shiftUp, shiftDown, hold }
@@ -259,7 +261,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     if (float) s.yaw -= (wr - wl) * float * 0.22 * dt * Math.sign(vf);
     // the racing line dries before the rest of the road
     const onLine = api.lineDry > 0 ? Math.max(0, 1 - Math.abs(n.lat - api.lineLat[n.i]) / 1.6) * api.lineDry : 0, loss = api.mods.wetLoss || 0;
-    const hurt = api.damage, grip = H.grip * api.mods.grip * tyreGrip() * (1 - 0.3 * float * (wl + wr) * 0.5) * (onLine ? (1 - loss * (1 - onLine)) / (1 - loss) : 1);
+    const hurt = api.damage, grip = (s.air > 0.05 ? 0.02 : 1) * H.grip * api.mods.grip * api.tune.tyres * tyreGrip() * (1 - 0.3 * float * (wl + wr) * 0.5) * (onLine ? (1 - loss * (1 - onLine)) / (1 - loss) : 1);
     if (api.fuel <= 0) s.thr = Math.min(s.thr, 0.22);       // running on the last drops: just enough to crawl to the pits
     const sp = Math.abs(vf);
     const reversing = vf < -0.5 || (vf <= 0.5 && s.brk > 0 && s.thr < 0.05);
@@ -294,18 +296,19 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
 
     // Nitro: about four seconds of extra shove from a full bottle, which then refills slowly.
     s.boost = !!inp.boost && api.nitro > 0 && s.thr > 0.5 && !inp.hold && vf > 3 && shiftT <= 0;
-    api.nitro = clamp(api.nitro + (s.boost ? -dt / 4.2 : dt / 24), 0, 1);
+    api.nitro = clamp(api.nitro + (s.boost ? -dt / (4.2 * api.tune.nitro) : dt / 24), 0, 1);
 
     // Forward forces.
     let a = 0, drive = 0, spin = 0;
-    const traction = grip * (s.boost ? 0.95 : 0.82) * (off ? 0.55 : 1);  // the most the rear tyres can put down
+    const traction = grip * (s.boost ? 0.95 : 0.82) * (off ? 0.55 : 1) * (1 + (api.tune.engine - 1) * 0.9);   // a tuned engine comes with the gearing to use it
+     // the most the rear tyres can put down
     s.limiter = false;
     if (s.thr > 0 && !inp.hold) {
       if (vf < -0.5) a += s.thr * 6;                  // rolling backwards: the throttle stops the car first
       else if (shiftT <= 0) {
         if (rev >= 1) s.limiter = true;               // on the rev limiter: no more pull in this gear
         else {
-          let d = s.thr * PT.thrust(gear, sp) * api.mods.power * (1 - 0.4 * hurt); // damage costs power
+          let d = s.thr * PT.thrust(gear, sp) * api.mods.power * api.tune.engine * (1 - 0.4 * hurt); // damage costs power
           if (s.boost) d = d * 1.45 + 1.2;            // nitro: a big shove while the bottle lasts
           if (d > traction) { spin = Math.min(1, ((d - traction) / traction) * 1.5); d = traction * (1 - 0.1 * spin); }
           drive = d;
@@ -315,7 +318,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     a += drive;
     s.spin += (spin - s.spin) * (1 - Math.exp(-14 * dt));
     if (s.brk > 0) {
-      if (vf > 0.5) a -= s.brk * H.brake * Math.min(1.1, grip / H.grip) * (off ? 0.6 : 1);   // braking: only as hard as the tyres can hold
+      if (vf > 0.5) a -= s.brk * H.brake * api.tune.brakes * Math.min(1.1 * api.tune.tyres, grip / H.grip) * (off ? 0.6 : 1);   // braking: only as hard as the tyres can hold
       else if (s.thr < 0.05) a -= s.brk * 5 * (1 - Math.min(1, -vf / 9)); // reversing
     }
     if (s.thr < 0.05 && vf > 1) a -= (0.4 + 1.2 * Math.min(1, rev)) * Math.min(2, GEAR_SHARE[3] / GEAR_SHARE[gear]); // engine braking
@@ -360,7 +363,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     s.x += s.vx * dt;
     s.z += s.vz * dt;
     collide(n.lat);
-    if (s.impact > 3) { api.damage = Math.min(1, api.damage + (s.impact - 3) * 0.012); dentFrom(hitNx, hitNz, s.impact); } // hard knocks hurt the car
+    if (s.impact > 3) { hurtBy((s.impact - 3) * 0.012); dentFrom(hitNx, hitNz, s.impact); } // hard knocks hurt the car
     s.speed = s.vx * fx + s.vz * fz;
     wearTyres(dt, vf, vl, yawRate, off);
 
@@ -369,7 +372,9 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     // even off-road inside a hairpin where two arms of the road are close.
     const g = (dx, dz) => track.groundHeight(s.x + dx, s.z + dz);
     const hw = H.wheelbase / 2, ht = TRACK_W / 2;
-    s.y = g(0, 0);
+    // in the air after a jump: nothing to steer or drive with until the wheels are down again
+    if (s.air > 0 || s.rise > 0) { s.air += s.rise * dt; s.rise -= 9.81 * dt; if (s.air <= 0) { s.landed = -s.rise; s.air = s.rise = 0; B.vh -= 0.5; } }
+    s.y = g(0, 0) + s.air;
     const pitch = Math.atan2(g(fx * hw, fz * hw) - g(-fx * hw, -fz * hw), H.wheelbase);
     const roll = Math.atan2(g(rx * ht, rz * ht) - g(-rx * ht, -rz * ht), TRACK_W);
     const k = 1 - Math.exp(-12 * dt);
@@ -680,7 +685,8 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     });
   }
 
-  const api = { whirl: 0,        // how far round a hit in a battle race has turned the car, for the eye only
+  const api = { hurtBy, tune: { engine: 1, tyres: 1, brakes: 1, nitro: 1, armour: 1 },      // upgrades
+    whirl: 0,        // how far round a hit in a battle race has turned the car, for the eye only
     waterAt: null, lineDry: 0, lineLat: null, lift: 0, get wheels() { return wheels; }, tyres: { temp: 45, wear: 0, flat: 0, kind: 0, rate: 1 }, fuel: 1, wetRoad: 0, freshTyres, puncture, tyreGrip, keepInRail, shakeParts, onBreak: null, onDent: null, dent, showHurt, get parts() { return parts; }, get windows() { return windows; }, people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line

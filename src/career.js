@@ -1,0 +1,94 @@
+// What you work towards: upgrades bought for each car, goals that pay once, and a career of events in order.
+export const UPGRADES = [
+  { id: 'engine', name: 'Engine', tip: 'More pull', k: 0.05 },
+  { id: 'tyres', name: 'Grip', tip: 'Faster corners', k: 0.035 },
+  { id: 'brakes', name: 'Brakes', tip: 'Stops sooner', k: 0.07 },
+  { id: 'nitro', name: 'Nitro', tip: 'Lasts longer', k: 0.22 },
+  { id: 'armour', name: 'Armour', tip: 'Less damage', k: 0.18 },
+];
+export const PRICE = [700, 1600, 3200], TOP = PRICE.length;
+
+// route: 0 Ridgeline, 1 Lakeside, 2 Skerry Coast. time: 0 day, 1 evening, 2 night, 3 dusk falls. weather: 0 clear, 1 rain, 2 fog, 4 snow
+// place: the worst finishing place that still counts as passing
+export const EVENTS = [
+  { name: 'First start', route: 0, time: 0, weather: 0, laps: 1, level: 0, place: 3, pay: 600 },
+  { name: 'Evening at the lake', route: 1, time: 1, weather: 0, laps: 1, level: 0, place: 2, pay: 800 },
+  { name: 'Gloves off', route: 0, time: 0, weather: 0, laps: 1, level: 0, place: 2, battle: true, pay: 1000 },
+  { name: 'Sea spray', route: 2, time: 0, weather: 1, laps: 1, level: 1, place: 2, pay: 1200 },
+  { name: 'On the run', route: 0, time: 1, weather: 0, chase: true, pay: 1500 },
+  { name: 'Night battle', route: 1, time: 2, weather: 0, laps: 2, level: 1, place: 2, battle: true, pay: 1800 },
+  { name: 'White ridge', route: 0, time: 0, weather: 4, laps: 1, level: 1, place: 1, pay: 2200 },
+  { name: 'Lighthouse run', route: 2, time: 3, weather: 0, laps: 1, level: 2, place: 2, pay: 2600 },
+];
+
+// e: { kind: 'race' | 'chase', place, dnf, level, laps, weather, time, battle, hits, taken, damage, drift, near, away, secs, pursuit, online }
+export const GOALS = [
+  { id: 'win', text: 'Win a race', pay: 300, ok: (e) => e.place === 1 },
+  { id: 'winhard', text: 'Win against hard rivals', pay: 800, ok: (e) => e.place === 1 && e.level === 2 && !e.online },
+  { id: 'rain', text: 'Win in the rain', pay: 500, ok: (e) => e.place === 1 && e.weather === 1 },
+  { id: 'snow', text: 'Win in the snow', pay: 600, ok: (e) => e.place === 1 && e.weather === 4 },
+  { id: 'night', text: 'Win at night', pay: 500, ok: (e) => e.place === 1 && e.time === 2 },
+  { id: 'clean', text: 'Win without a scratch', pay: 700, ok: (e) => e.place === 1 && e.damage < 0.005 && !e.battle },
+  { id: 'hits5', text: 'Land 5 hits in one battle', pay: 500, ok: (e) => e.battle && e.hits >= 5 },
+  { id: 'untouched', text: 'Win a battle without being hit', pay: 900, ok: (e) => e.battle && e.place === 1 && e.taken === 0 },
+  { id: 'drift', text: 'Score 1,500 in a single drift', pay: 400, ok: (e) => e.drift >= 1500 },
+  { id: 'near', text: 'Pass 10 cars closely in one run', pay: 400, ok: (e) => e.near >= 10 },
+  { id: 'long', text: 'Win a race of 5 laps or more', pay: 1200, ok: (e) => e.place === 1 && e.laps >= 5 },
+  { id: 'away', text: 'Get away from the police', pay: 600, ok: (e) => e.away },
+  { id: 'away4', text: 'Get away from pursuit level 4', pay: 1500, ok: (e) => e.away && e.pursuit >= 4 },
+  { id: 'friend', text: 'Finish an online race', pay: 400, ok: (e) => e.online && e.place > 0 && !e.dnf },
+];
+
+const whole = (v, max) => (Number.isInteger(v) && v >= 0 ? Math.min(v, max) : 0);
+// profile: the saved progress, shared with the garage
+export function createCareer(profile, save) {
+  // anything missing or damaged in what was saved is put right here
+  if (!profile.up || typeof profile.up !== 'object' || Array.isArray(profile.up)) profile.up = {};
+  if (!profile.goals || typeof profile.goals !== 'object' || Array.isArray(profile.goals)) profile.goals = {};
+  profile.step = whole(profile.step, EVENTS.length);
+  const of = (car) => {
+    let u = Object.prototype.hasOwnProperty.call(profile.up, car) ? profile.up[car] : null;
+    if (!u || typeof u !== 'object') u = profile.up[car] = {};
+    for (const { id } of UPGRADES) u[id] = whole(u[id], TOP);
+    return u;
+  };
+  return {
+    of,
+    // how much better than standard the car is
+    tune(car) {
+      const u = of(car), t = {};
+      for (const { id, k } of UPGRADES) t[id] = id === 'armour' ? 1 - u[id] * k : 1 + u[id] * k;
+      return t;
+    },
+    cost: (car, id) => (of(car)[id] >= TOP ? null : PRICE[of(car)[id]]),
+    // returns what to tell the player
+    buy(car, id) {
+      const what = UPGRADES.find((q) => q.id === id); if (!what) return '';
+      const u = of(car), price = PRICE[u[id]];
+      if (u[id] >= TOP) return `${what.name} is already at its best`;
+      if (profile.credits < price) return `${what.name} costs ${price} credits. You have ${profile.credits}`;
+      profile.credits -= price; u[id]++; save();
+      return `${what.name} is now level ${u[id]} of ${TOP}`;
+    },
+    get step() { return profile.step; },
+    get done() { return profile.step >= EVENTS.length; },
+    // once it has been completed, the career can be driven again from any point for fun: it stays on the last event
+    get event() { return EVENTS[Math.min(profile.step, EVENTS.length - 1)]; },
+    // the career event has been driven. Returns { passed, pay }
+    settle(e) {
+      const E = this.event, passed = E.chase ? !!e.away : !e.dnf && e.place <= E.place;
+      if (!passed) return { passed, pay: 0 };
+      const pay = this.done ? Math.round(E.pay / 4) : E.pay;
+      profile.credits += pay; if (!this.done) profile.step++; save();
+      return { passed, pay };
+    },
+    // pays every goal reached for the first time. Returns them
+    check(e) {
+      const won = GOALS.filter((g) => profile.goals[g.id] !== true && g.ok(e));
+      for (const g of won) { profile.goals[g.id] = true; profile.credits += g.pay; }
+      if (won.length) save();
+      return won;
+    },
+    has: (id) => profile.goals[id] === true,
+  };
+}

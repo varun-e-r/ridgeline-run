@@ -9,6 +9,8 @@ import { createOfficers } from './officers.js';
 import { makeRng } from './scenery.js';
 import { createOnline } from './online.js';
 import { createBattle, POWERS } from './battle.js';
+import { createCareer, UPGRADES, GOALS, EVENTS, TOP } from './career.js';
+import { createStyle } from './style.js';
 import { buildTrack } from './track.js';
 import { buildWorld } from './world.js';
 import { createCar } from './car.js';
@@ -860,25 +862,24 @@ function setQuality(q) {
 }
 
 // ---------- your progress: credits, and the cars and routes you own ----------
-const UNLOCK_ALL = true;   // for now every car and route is open without credits; set to false to bring the prices back
 const CAR_PRICE = [0, 6000, 2000];
 const ROUTE_PRICE = [0, 1500, 3000];
 const PROFILE_KEY = 'ridgeline-run.profile';
-let bought = null;   // what has really been paid for, kept apart from the everything-open switch
 const profile = (() => {
   let p = savedJson(PROFILE_KEY);
-  if (!p || typeof p !== 'object' || !Array.isArray(p.cars)) p = { credits: 500, cars: [true, false, false], routes: [true, false] };
+  if (!p || typeof p !== 'object' || !Array.isArray(p.cars)) p = { credits: 500, cars: [true, false, false], routes: [true, false], v: 2 };
+  // Everything was free while the game was being made: whoever played then keeps what they had.
+  if (p.v !== 2) { p.cars = [true, true, true]; p.routes = [true, true, true]; p.v = 2; }
   if (!Number.isFinite(p.credits) || p.credits < 0) p.credits = 500;
   p.credits = Math.round(p.credits);
   if (!Array.isArray(p.routes)) p.routes = [true, false];
   p.cars = CAR_PRICE.map((_, i) => p.cars[i] === true);
   p.routes = ROUTE_PRICE.map((_, i) => p.routes[i] === true);
   p.cars[0] = true; p.routes[0] = true;
-  bought = { cars: [...p.cars], routes: [...p.routes] };
-  if (UNLOCK_ALL) { p.cars = CAR_PRICE.map(() => true); p.routes = ROUTE_PRICE.map(() => true); }
   return p;
 })();
-function saveProfile() { localStorage.setItem(PROFILE_KEY, JSON.stringify(UNLOCK_ALL ? { ...profile, ...bought } : profile)); }
+const career = createCareer(profile, () => saveProfile());
+function saveProfile() { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); }
 if (!profile.cars[car.index]) { car.setCar(0); localStorage.setItem(CAR_KEY, '0'); lap.best = Number(localStorage.getItem(bestKey())) || 0; }
 
 // ---------- championship: four rounds, points for each finishing place ----------
@@ -903,8 +904,17 @@ let started = false;
 let dirty = false; // an event setting changed, so the next press starts afresh
 let mode = savedInt('ridgeline-run.mode2', 0, 5, 0);    // 0 race, 1 championship, 2 time trial, 3 free drive, 4 police chase, 5 online
 let battleOn = localStorage.getItem('ridgeline-run.battle') === '1';      // a race in which you may attack the others
+let careerOn = localStorage.getItem('ridgeline-run.career') === '1';     // the next event of the career
 let raceLaps = savedInt('ridgeline-run.laps', 1, 8, 1);
 let level = savedInt('ridgeline-run.level', 0, 2, 1);   // 0 easy, 1 normal, 2 hard
+// the event as it will be driven: your own choices, or what the career asks for
+const fights = () => (careerOn ? !!career.event.battle : battleOn), rivalLevel = () => (careerOn ? career.event.level ?? 1 : level);
+function aimCareer() { if (careerOn) mode = career.event.chase ? 4 : 0; }
+aimCareer();
+const upRow = el('upRow');
+for (const u of UPGRADES) { const b = document.createElement('button'); b.dataset.id = u.id; upRow.append(b); }
+upRow.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; audio.start(); note(career.buy(car.spec.name, b.dataset.id)); tuneCar(); syncMenu(); });
+function tuneCar() { Object.assign(car.tune, online.live ? { engine: 1, tyres: 1, brakes: 1, nitro: 1, armour: 1 } : career.tune(car.spec.name)); }
 const carRow = el('carRow');
 CARS.forEach((spec, i) => { const b = document.createElement('button'); b.dataset.v = String(i); carRow.append(b); });
 const routeRow = el('routeRow');
@@ -930,7 +940,7 @@ wire('springRow', (v) => setSetup({ springs: v }));
 wire('balanceRow', (v) => setSetup({ balance: v }));
 wire('weatherRow', (v) => setWeather(v));
 wire('qualityRow', (v) => setQuality(v));
-wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; battleOn = v === 6; localStorage.setItem('ridgeline-run.battle', battleOn ? '1' : '0'); if (battleOn) v = 0; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
+wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; careerOn = v === 7; localStorage.setItem('ridgeline-run.career', careerOn ? '1' : '0'); if (careerOn) { aimCareer(); dirty = true; syncMenu(); return; } battleOn = v === 6; localStorage.setItem('ridgeline-run.battle', battleOn ? '1' : '0'); if (battleOn) v = 0; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
 wire('lapsRow', (v) => { raceLaps = v; localStorage.setItem('ridgeline-run.laps', String(v)); dirty = true; syncMenu(); });
 wire('levelRow', (v) => { level = v; localStorage.setItem('ridgeline-run.level', String(v)); dirty = true; syncMenu(); });
 wire('routeRow', (v) => {
@@ -976,6 +986,11 @@ function startSession(on = null) {
   car.tyres.rate = mode === 2 || mode === 4 ? 0 : 1;            // time trials and chases are run on the same tyres and tank throughout
   // repaired and washed before every start
   let L = { time, weather }, laps = raceLaps;
+  if (careerOn && !on) {
+    const E = career.event; aimCareer();
+    if (E.route !== route) { changeRoute(E.route, true); return; }
+    L = cond = { time: E.time, weather: E.weather }; laps = E.laps ?? 1;
+  }
   if (mode === 1) {
     if (!champ || champ.round >= ROUNDS.length) champ = { round: 0, points: {} };
     const R = ROUNDS[champ.round];
@@ -984,7 +999,7 @@ function startSession(on = null) {
     L = R; laps = R.laps;
   }
   if (on) { L = on; laps = on.laps; }
-  dirty = false;
+  dirty = false; style.reset(); tuneCar(); worst = 0; won = []; careerSaid = '';
   resetSky();
   applyLook(L.time, L.weather);
   pace.halve = false; pace.uneven = 0; pace.settle = 30;      // each event gets a fresh chance at the screen's full speed
@@ -996,8 +1011,8 @@ function startSession(on = null) {
     const slot = race.startOnline({ laps, cars: on.cars, myN: on.myN, time: online.time, from: online.where(track.N) });
     car.placeOnRoad(slot.index, slot.side); if (on.battle) battle.start(1);
   } else if (mode < 2) {
-    const slot = race.start({ laps, level, playerCar: car.index });
-    car.placeOnRoad(slot.index, slot.side); if (mode === 0 && battleOn) battle.start(level);
+    const slot = race.start({ laps, level: rivalLevel(), playerCar: car.index });
+    car.placeOnRoad(slot.index, slot.side); if (mode === 0 && fights()) battle.start(rivalLevel());
   } else {
     race.stop();
     car.placeOnRoad(track.N - 14);
@@ -1007,9 +1022,10 @@ function startSession(on = null) {
   }
   lap.lastIdx = car.state.idx;
   setMenu(!!on && upright());
-  if (mode === 1) note(`Round ${champ.round + 1} of ${ROUNDS.length}: ${ROUNDS[champ.round].name}`);
+  if (careerOn && !on) note(`Career: ${career.event.name}. ${career.event.chase ? 'Get away from the police' : career.event.place === 1 ? 'Win it' : `Finish ${nth(career.event.place)} or better`}`);
+  else if (mode === 1) note(`Round ${champ.round + 1} of ${ROUNDS.length}: ${ROUNDS[champ.round].name}`);
   if (mode === 3) note('Free drive — watch for traffic');
-  if (mode === 4) note('Police behind you — lose them!');
+  if (mode === 4 && !careerOn) note('Police behind you — lose them!');
 }
 const nth = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
 let resultsOpen = false;
@@ -1021,7 +1037,7 @@ const online = createOnline({
   look: () => ({ car: savedInt(CAR_KEY, 0, CARS.length - 1, 0), paint: ownPaint ?? car.paint }),
   settings: () => ({ route, time, weather, laps: raceLaps }),
   begin(R, myN) {
-    mode = 5;
+    mode = 5; careerOn = false;
     const mine = R.cars.find((c) => c.n === myN);
     onlinePaid = false;
     startSession({ ...R, myN, car: mine.car, paint: mine.paint });
@@ -1033,6 +1049,16 @@ const online = createOnline({
   results: () => { if (resultsOpen) showOnlineResults(); },
   refresh: () => { if (menuOpen) syncMenu(); },
   touch: () => isTouch(), note, beep: (hz, t) => audio.beep(hz, t), changeRoute,
+});
+// ---------- points for driving with flair ----------
+let styleT = 0;
+const style = createStyle({
+  onLive: (text) => { if (text) { el('style').textContent = text; el('style').classList.add('show'); clearTimeout(styleT); } else if (!styleT) el('style').classList.remove('show'); },
+  onScore: (points, name) => {
+    car.nitro = Math.min(1, car.nitro + points / 2500);
+    el('style').textContent = `${name} +${points}`; el('style').classList.add('show');
+    clearTimeout(styleT); styleT = setTimeout(() => { styleT = 0; el('style').classList.remove('show'); }, 1300);
+  },
 });
 // ---------- battle races ----------
 const battle = createBattle(scene, track, world.info, {
@@ -1052,6 +1078,7 @@ let onlinePaid = false, ownPaint = null;      // in an online race your car can 
 // the race is over, or the room is: the car goes back to the start line behind the menu
 function offRoad() {
   cond = null; skyRnd = Math.random; later = null; battle.stop(); race.stop();
+  tuneCar();
   const own = savedInt(CAR_KEY, 0, CARS.length - 1, 0); if (car.index !== own || ownPaint !== null) { car.paint = ownPaint ?? car.paint; ownPaint = null; car.setCar(own); }
   lap.best = Number(localStorage.getItem(bestKey())) || 0; ghost.load(); lap.running = false;
   car.damage = 0; car.repairBody(); wreck.reset(); car.fuel = 1; car.freshTyres(48); crew.reset(car);
@@ -1067,7 +1094,7 @@ function showOnlineResults() {
   if (!resultsOpen) { resultsOpen = true; document.body.classList.add('results'); audio.setPaused(true); el('results').classList.add('show'); keys.clear(); }
   if (R.final && !onlinePaid) {
     onlinePaid = true;
-    if (mine?.state === 0) { const prize = [1000, 700, 450, 300, 200, 150][mine.place - 1] * R.laps + battlePay(); profile.credits += prize; saveProfile(); settled = ` · +${prize} credits`; } else settled = '';
+    if (mine?.state === 0) { const prize = [1000, 700, 450, 300, 200, 150][mine.place - 1] * R.laps + battlePay() + style.pay; profile.credits += prize; saveProfile(); const R0 = online.room.race; won = career.check({ online: true, kind: 'race', place: mine.place, level: 1, laps: R0.laps, time: R0.time, weather: R0.weather, battle: battle.on, hits: battle.hits, taken: battle.taken, damage: worst, drift: style.best, near: style.near }); settled = ` · +${prize} credits`; } else settled = '';
   }
   el('resReplay').style.display = 'none'; el('resMenu').style.display = 'none';
   el('resTitle').textContent = !mine || mine.state === 2 ? 'Race over' : mine.state === 1 ? 'Race' : mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
@@ -1082,10 +1109,11 @@ function showOnlineResults() {
 }
 // Called once when you cross the line: prize money, championship points.
 function settleRace() {
+  shownLevel = rivalLevel();        // the career may have moved on by the time the results are shown
   const res = race.results, mine = res.find((r) => r.you);
-  const prize = Math.round(([1000, 600, 350, 150][mine.place - 1] || 100) * race.laps * [0.7, 1, 1.4][level] / 10) * 10;
-  profile.credits += prize + battlePay();
-  let extra = battlePay() ? ` · +${battlePay()} for hits` : '';
+  const prize = Math.round(([1000, 600, 350, 150][mine.place - 1] || 100) * race.laps * [0.7, 1, 1.4][rivalLevel()] / 10) * 10;
+  profile.credits += prize + battlePay() + style.pay;
+  let extra = (battlePay() ? ` · +${battlePay()} for hits` : '') + (style.pay ? ` · +${style.pay} for style` : '');
   if (mode === 1 && champ) {
     for (const r of res) champ.points[r.name] = (champ.points[r.name] || 0) + (r.dnf ? 0 : POINTS[r.place - 1] || 0);
     champ.round++;
@@ -1094,7 +1122,20 @@ function settleRace() {
   }
   saveProfile();
   settled = `+${prize} credits${extra}`;
+  rewards({ kind: 'race', place: mine.place, dnf: !!mine.dnf, level: rivalLevel(), laps: race.laps, ...skyNow(), battle: battle.on, hits: battle.hits, taken: battle.taken, damage: worst });
 }
+// time and weather of the event being driven
+const skyNow = () => ({ time: (cond ?? { time }).time, weather: (cond ?? { weather }).weather });
+// goals reached and the career event, shown under the results
+let won = [], careerSaid = '', worst = 0, shownLevel = 1;
+function rewards(e) {
+  won = career.check({ drift: style.best, near: style.near, ...e }); careerSaid = '';
+  if (careerOn && !e.online) {
+    const E = career.event, was = career.done, r = career.settle(e);
+    careerSaid = r.passed ? `${E.name} passed: +${r.pay} credits${!was && career.done ? '. You have completed the career!' : ''}` : `Career: ${E.chase ? 'get away' : E.place === 1 ? 'win' : `finish ${nth(E.place)} or better`} to move on`;
+  }
+}
+const rewardRows = () => [careerSaid, ...won.map((g) => `Goal reached: ${g.text}, +${g.pay} credits`)].filter(Boolean).map((t) => `<tr><td colspan="3" style="text-align:left;color:#ffd27a">${t}</td></tr>`).join('');
 let settled = '';
 // Something to do a little later in game time: it waits while the game is paused, and is
 // dropped if a new run starts first.
@@ -1129,7 +1170,8 @@ function endChase(away) {
   const run = chaseRun;
   const secs = police.time, bounty = police.bounty, cars = police.cars.length, level = police.level;
   const prize = away ? bounty : 0;
-  profile.credits += prize; saveProfile();
+  profile.credits += prize + (away ? style.pay : 0); saveProfile();
+  rewards({ kind: 'chase', away, secs, pursuit: level, ...skyNow() });
   const key = `ridgeline-run.chase.best.r${route}`, best = Number(localStorage.getItem(key)) || 0;
   if (away && bounty > best) localStorage.setItem(key, String(bounty));
   audio.beep(away ? 990 : 220, 0.7);
@@ -1156,8 +1198,8 @@ function endChase(away) {
       ['Knocks with patrol cars', String(police.hits)],
       ['Bounty', `${bounty}`],
       ['Best getaway on this route', `${Math.max(best, away ? bounty : 0)}`],
-    ].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
-    el('resAgain').textContent = 'Run again';
+    ].map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('') + rewardRows();
+    el('resAgain').textContent = careerSaid ? (away ? 'Next event' : 'Try again') : 'Run again';
     el('resReplay').style.display = 'none';
     keys.clear();
   });
@@ -1171,7 +1213,7 @@ function showResults(open) {
   if (!open || !race.results) return;
   const res = race.results, mine = res.find((r) => r.you);
   el('resTitle').textContent = mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
-  el('resSub').textContent = `${race.laps} lap${race.laps > 1 ? 's' : ''} · ${['Easy', 'Normal', 'Hard'][level]} rivals · ${car.spec.name} · ${settled}${battleLine()}`;
+  el('resSub').textContent = `${race.laps} lap${race.laps > 1 ? 's' : ''} · ${['Easy', 'Normal', 'Hard'][shownLevel]} rivals · ${car.spec.name} · ${settled}${battleLine()}`;
   let html = res.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.place}</td><td>${r.name}${r.car ? ` <small style="opacity:.6">${r.car}</small>` : ''}</td><td>${r.dnf ? 'Did not finish' : fmt(r.time)}${r.penalty ? ` <small style="opacity:.6">incl. +${r.penalty} s</small>` : ''}</td></tr>`).join('');
   let again = 'Race again';
   if (mode === 1 && champ) {
@@ -1181,7 +1223,8 @@ function showResults(open) {
     again = over ? 'New championship' : 'Next round';
     if (over) el('resTitle').textContent = champTable()[0][0] === 'You' ? 'Champion!' : `Championship: ${nth(champTable().findIndex((e) => e[0] === 'You') + 1)}`;
   }
-  el('resTable').innerHTML = html;
+  el('resTable').innerHTML = html + rewardRows();
+  if (careerSaid) again = careerSaid.includes('passed') ? 'Next event' : 'Try again';
   el('resAgain').textContent = again;
   keys.clear();
 }
@@ -1198,22 +1241,32 @@ function syncMenu() {
   });
   mark('paintRow', car.paint); mark('carRow', car.index); mark('timeRow', time); mark('weatherRow', weather); mark('qualityRow', quality);
   mark('gearboxRow', car.manual ? 1 : 0); mark('tyreRow', setup.tyres); mark('gearingRow', setup.gearing); mark('springRow', setup.springs); mark('balanceRow', setup.balance);
-  mark('modeRow', mode === 0 && battleOn ? 6 : mode); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
+  mark('modeRow', careerOn ? 7 : mode === 0 && battleOn ? 6 : mode); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
   document.body.classList.toggle('online', mode === 5); document.body.classList.toggle('onrace', online.live);
-  el('raceOpts').style.display = mode < 2 || mode === 5 ? '' : 'none'; el('levelRow').style.display = mode === 5 ? 'none' : ''; el('raceOptsName').textContent = mode === 5 ? 'Laps' : 'Rivals';
+  const E = career.event;
+  el('careerLine').textContent = career.done ? 'Completed. Drive the last event again' : `Event ${career.step + 1} of ${EVENTS.length}: ${E.name}`;
+  for (const b of upRow.children) {
+    const u = UPGRADES.find((q) => q.id === b.dataset.id), n = career.of(car.spec.name)[u.id], cost = career.cost(car.spec.name, u.id);
+    b.innerHTML = `${u.name}<small>${u.tip} · ${cost === null ? 'at its best' : `${cost} credits`}</small>${Array.from({ length: TOP }, (_, i) => `<i class="${i < n ? 'in' : ''}"></i>`).join('')}`;
+    b.style.opacity = cost !== null && cost > profile.credits ? '0.6' : '';
+  }
+  el('goalLine').textContent = `${GOALS.filter((g) => career.has(g.id)).length} of ${GOALS.length} reached`;
+  el('goalList').innerHTML = GOALS.map((g) => `<div class="${career.has(g.id) ? 'got' : ''}"><span>${g.text}</span><b>${career.has(g.id) ? 'Done' : `${g.pay} credits`}</b></div>`).join('');
+  document.body.classList.toggle('career', careerOn);
+  el('raceOpts').style.display = !careerOn && (mode < 2 || mode === 5) ? '' : 'none'; el('levelRow').style.display = mode === 5 ? 'none' : ''; el('raceOptsName').textContent = mode === 5 ? 'Laps' : 'Rivals';
   el('lapsRow').style.display = mode === 0 || mode === 5 ? '' : 'none';
   online.push();
   el('credits').textContent = `${profile.credits} credits`;
   const fresh = !started || dirty;
   const round = champ && champ.round < ROUNDS.length ? champ.round : 0;
-  el('go').textContent = fresh ? [battleOn ? 'Start the battle' : 'Start race', round ? `Start round ${round + 1}` : 'Start championship', 'Start time trial', 'Start free drive', 'Start the chase', ''][mode] : 'Resume';
+  el('go').textContent = fresh ? careerOn ? `Start: ${E.name}` : [battleOn ? 'Start the battle' : 'Start race', round ? `Start round ${round + 1}` : 'Start championship', 'Start time trial', 'Start free drive', 'Start the chase', ''][mode] : 'Resume';
   const ob = mode === 5 ? online.button() : null;
   if (ob) el('go').textContent = ob.text || '';
   el('go').style.display = ob?.hidden ? 'none' : ''; el('go').disabled = !!ob?.off;
   if (ob) { el('onGo').textContent = ob.text || ''; el('onGo').disabled = !!ob.off; }
   el('go2').style.display = fresh || mode === 5 ? 'none' : 'block';
   const km = (track.length / 1000).toFixed(1);
-  el('menuSub').textContent = mode === 5 ? 'Race real people, live. Create a room and send the link, or join with a code.' : fresh ? [
+  el('menuSub').textContent = mode === 5 ? 'Race real people, live. Create a room and send the link, or join with a code.' : fresh ? careerOn ? `${E.name}: ${ROUTES[E.route].name}, ${['day', 'evening', 'night', 'dusk'][E.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow'][E.weather]}. ${E.chase ? 'Get away from the police.' : `${E.battle ? 'A battle race, ' : ''}${E.laps} lap${E.laps > 1 ? 's' : ''}. ${E.place === 1 ? 'Win' : `Finish ${nth(E.place)} or better`} to move on.`} Pays ${E.pay} credits.` : [
     battleOn ? `${ROUTES[route].name}, ${km} km. Drive through the glowing crates for a power, then use it on your rivals. Ram with the nitro on to spin them.` : `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
     `Four rounds on all three routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
     `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
@@ -1326,7 +1379,8 @@ function knock(impact) {
   if (impact <= 1) return;
   shake = Math.min(1.5, shake + impact * 0.1);
   audio.impact(impact);
-  if (impact > 3) { car.damage = Math.min(1, car.damage + (impact - 3) * 0.01); if (car.touchN) car.dentFrom(car.touchN[0], car.touchN[1], impact); }
+  if (impact > 2) style.knock();
+  if (impact > 3) { car.hurtBy((impact - 3) * 0.01); if (car.touchN) car.dentFrom(car.touchN[0], car.touchN[1], impact); }
   if (impact > 2.5 && car.touchN) sparkAt(car.touchN, Math.min(40, 6 + impact * 2.5));
 }
 // Sparks where the side or end of the car touches something. n: from that thing towards the car.
@@ -1399,6 +1453,11 @@ function tick(dt, inp) {
   if (r.finished && !online.live) { replay.record(); settleRace(); audio.beep(990, 0.6); audio.shot('cheer', 0.8); after(1.2, () => { if (race.state === 'finished') showResults(true); }); }
   updateLap(dt);
   const s = car.state;
+  worst = Math.max(worst, car.damage);
+  if (s.impact > 1.5) style.knock();
+  if (s.landed > 2) { shake = Math.min(1.5, shake + s.landed * 0.08); audio.impact(s.landed * 0.7); }
+  s.landed = 0;
+  if ((!race.active || race.state === 'racing') && !ending) style.update(dt, s, [...race.rivals, ...traffic.cars, ...police.cars]);
   if (s.impact > 1.5) { shake = Math.min(1.5, shake + s.impact * 0.12); audio.impact(s.impact); }
   if (s.rub) {
     const v = Math.hypot(s.vx, s.vz);
@@ -1643,7 +1702,7 @@ document.getElementById('noStart').style.display = 'none';
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
-  battle, set battleOn(v) { battleOn = v; dirty = true; }, police, heli, wreck, crew, PIT, pads, storm, applyLook, officers, online, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  battle, career, style, set careerOn(v) { careerOn = v; aimCareer(); dirty = true; }, set battleOn(v) { battleOn = v; careerOn = false; dirty = true; }, police, heli, wreck, crew, PIT, pads, storm, applyLook, officers, online, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
     for (let k = 0; k < n; k++) tick(STEP, i);

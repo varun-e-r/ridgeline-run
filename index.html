@@ -178,8 +178,12 @@
   #wheelText { font-size: 19px; line-height: 1.4; margin: 8px 0 12px; } #wheelExtra { color: #ffd27a; min-height: 1.4em; margin: 0 0 12px; }
   #wheelSetup button { font: inherit; color: #fff; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); border-radius: 10px; padding: 10px; cursor: pointer; }
   #weatherRow { grid-auto-flow: row; grid-template-columns: repeat(3, 1fr); }
-  #padBox summary, #setupBox summary { cursor: pointer; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.75; padding: 6px 0; }
-  #padBox summary small, #setupBox summary small { text-transform: none; letter-spacing: 0; opacity: 0.7; margin-left: 6px; }
+  #goalList div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; font-size: 13px; border-top: 1px solid rgba(255,255,255,0.08); } #goalList .got { opacity: 0.55; } #goalList b { font-weight: 600; white-space: nowrap; }
+  #upRow i { display: inline-block; width: 16px; height: 5px; border-radius: 2px; margin: 5px 3px 1px 0; background: rgba(255,255,255,0.2); } #upRow i.in { background: #ffb347; }
+  #style { left: 50%; bottom: 92px; transform: translateX(-50%); font-weight: 700; font-size: 17px; color: #ffd27a; opacity: 0; transition: opacity 0.2s; pointer-events: none; white-space: nowrap; } #style.show { opacity: 1; }
+  body.menu #style, body.replay #style, body.results #style { opacity: 0 !important; } body.touch #style { bottom: 26px; font-size: 14px; }
+  #upBox summary, #goalBox summary, #padBox summary, #setupBox summary { cursor: pointer; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.75; padding: 6px 0; }
+  #upBox summary small, #goalBox summary small, #padBox summary small, #setupBox summary small { text-transform: none; letter-spacing: 0; opacity: 0.7; margin-left: 6px; }
   #setupBox .row:first-of-type { margin-top: 6px; }
   #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 55%, rgba(0,0,0,0.32) 100%); }
   #crack { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity 0.3s; filter: drop-shadow(0 0 1px rgba(0,0,0,0.6)); }
@@ -303,6 +307,7 @@
       <div class="row" id="paintRow" style="margin-top:8px;grid-auto-flow:row;grid-template-columns:1.6fr repeat(8,1fr)"></div>
       <h2>Event</h2>
       <div class="row" id="modeRow" style="grid-auto-flow:row;grid-template-columns:1fr 1fr">
+        <button data-v="7" style="grid-column:1 / -1">Career<small id="careerLine">One event after another</small></button>
         <button data-v="0">Race<small>Against three rivals</small></button><button data-v="6">Battle race<small>Attack the others as you race</small></button><button data-v="1">Championship<small>Four rounds, points</small></button>
         <button data-v="2">Time trial<small>Chase your best lap</small></button><button data-v="3">Free drive<small>Open road with traffic</small></button>
         <button data-v="4">Police chase<small>Lose the patrol cars before they box you in</small></button>
@@ -338,6 +343,11 @@
           <button data-v="1">1 lap</button><button data-v="2">2 laps</button><button data-v="3">3 laps</button><button data-v="5">5 laps</button><button data-v="8">8 laps<small>Needs a pit stop</small></button>
         </div>
       </div>
+      <details id="upBox"><summary>Upgrades <small id="upLine">engine, grip, brakes, nitro, armour</small></summary>
+      <div class="row" id="upRow" style="grid-auto-flow:row;grid-template-columns:1fr 1fr"></div>
+      <p class="fine">Upgrades belong to the car you have chosen. Online everyone drives standard cars, so it stays fair.</p>
+      </details>
+      <details id="goalBox"><summary>Goals <small id="goalLine"></small></summary><div id="goalList"></div></details>
       <details id="setupBox"><summary>Car setup <small>gears, tyres, springs, brakes</small></summary>
       <div class="row" id="gearboxRow">
         <button data-v="0">Automatic<small>Changes gear for you</small></button><button data-v="1">Manual<small>E up, Q down</small></button>
@@ -423,6 +433,7 @@
   </div>
 
   <div id="power" class="panel hud"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><div><b id="powerName"></b><div id="powerTip"></div></div><kbd>Z</kbd></div>
+  <div id="style" class="panel hud"></div>
   <div id="note" class="panel hud"></div>
 
   <canvas id="map" class="panel hud" width="360" height="360" aria-label="Route map"></canvas>
