@@ -8,6 +8,7 @@ import { createPads } from './pads.js';
 import { createOfficers } from './officers.js';
 import { makeRng } from './scenery.js';
 import { createOnline } from './online.js';
+import { createBattle, POWERS } from './battle.js';
 import { buildTrack } from './track.js';
 import { buildWorld } from './world.js';
 import { createCar } from './car.js';
@@ -143,7 +144,7 @@ function updateFlag(dt) {
   // yellow while a rival is in trouble on the road just ahead
   let yellow = false;
   if (race.state === 'racing') for (const r of race.rivals) {
-    if (r.wide > 0 || r.trouble || r.out) { const ahead = ((r.u - car.state.idx + track.N) % track.N) * track.spacing; if (ahead > 5 && ahead < 220) yellow = true; }
+    if (r.wide > 0 || (r.trouble && r.trouble.kind !== 'whirl') || r.out) { const ahead = ((r.u - car.state.idx + track.N) % track.N) * track.spacing; if (ahead > 5 && ahead < 220) yellow = true; }
   }
   if (race.state === 'finished') { if (flagKind !== 'chequered') showFlag('chequered', 'Chequered flag', 6); }
   else if (yellow && flagKind !== 'yellow') showFlag('yellow', 'Yellow flag — incident ahead', 1);
@@ -171,7 +172,7 @@ resize();
 const el = (id) => document.getElementById(id);
 // ---------- input ----------
 const keys = new Set();
-const GAME_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft']);
+const GAME_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'KeyZ']);
 let cameraMode = 0; // 0 chase, 1 bonnet
 window.addEventListener('keydown', (e) => {
   if (e.target?.tagName === 'INPUT') return;       // typing a name or a room code
@@ -196,6 +197,7 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') shiftQueue = 1;
   if (e.code === 'KeyQ' || e.code === 'ControlLeft') shiftQueue = -1;
+  if (e.code === 'KeyZ') battle.use();
   if (e.code === 'KeyT') setGearbox(!car.manual);
   if (e.code === 'KeyF') { if (online.live) note('No photos during an online race'); else photo.set(true); return; }
   if (e.code === 'KeyR' && race.state !== 'countdown') { car.reset(); lap.running = false; note('Back on the road'); }
@@ -361,7 +363,7 @@ function readInput() {
   // a controller or steering wheel, if there is one
   const where = menuOpen || resultsOpen ? 'menu' : replay.playing || photo.on ? 'other' : 'drive';
   const g = pads.read(input, where);
-  if (g) shiftQueue = g;
+  if (g) { if (g > 0 && battle.on && !car.manual) battle.use(); else shiftQueue = g; }      // with an automatic, the gear-up paddle is free for this
   if (where === 'drive') {
     const cs = car.state, v = Math.min(1, Math.abs(cs.speed) / 12);
     pads.buzz(Math.min(1, (cs.kerb * 0.75 + cs.slip * 0.45) * v + cs.spin * 0.4 + (cs.limiter ? 0.12 : 0)), Math.min(1, (cs.offRoad ? 0.35 * v : 0) + cs.kerb * 0.25 * v + shake * 0.9));
@@ -895,6 +897,7 @@ let menuOpen = true;
 let started = false;
 let dirty = false; // an event setting changed, so the next press starts afresh
 let mode = savedInt('ridgeline-run.mode2', 0, 5, 0);    // 0 race, 1 championship, 2 time trial, 3 free drive, 4 police chase, 5 online
+let battleOn = localStorage.getItem('ridgeline-run.battle') === '1';      // a race in which you may attack the others
 let raceLaps = savedInt('ridgeline-run.laps', 1, 8, 1);
 let level = savedInt('ridgeline-run.level', 0, 2, 1);   // 0 easy, 1 normal, 2 hard
 const carRow = el('carRow');
@@ -922,7 +925,7 @@ wire('springRow', (v) => setSetup({ springs: v }));
 wire('balanceRow', (v) => setSetup({ balance: v }));
 wire('weatherRow', (v) => setWeather(v));
 wire('qualityRow', (v) => setQuality(v));
-wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
+wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; battleOn = v === 6; localStorage.setItem('ridgeline-run.battle', battleOn ? '1' : '0'); if (battleOn) v = 0; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
 wire('lapsRow', (v) => { raceLaps = v; localStorage.setItem('ridgeline-run.laps', String(v)); dirty = true; syncMenu(); });
 wire('levelRow', (v) => { level = v; localStorage.setItem('ridgeline-run.level', String(v)); dirty = true; syncMenu(); });
 wire('routeRow', (v) => {
@@ -981,15 +984,15 @@ function startSession(on = null) {
   applyLook(L.time, L.weather);
   pace.halve = false; pace.uneven = 0; pace.settle = 30;      // each event gets a fresh chance at the screen's full speed
   loadTraffic(world.envMap).then((t) => world.roadside.userData.park(t));   // in case they did not arrive the first time
-  traffic.stop(); police.stop(); chaseOver = false; chaseRun++; audio.siren(0); later = null;
+  battle.stop(); traffic.stop(); police.stop(); chaseOver = false; chaseRun++; audio.siren(0); later = null;
   officers.reset(); ending = null; heli.stop(); audio.chopper(0); el('bustFx').className = ''; document.body.classList.remove('ending');
   flagKind = ''; flagHold = 0; el('flag').className = 'hud';   // no flag left over from the last run
   if (on) {
     const slot = race.startOnline({ laps, cars: on.cars, myN: on.myN, time: online.time, from: online.where(track.N) });
-    car.placeOnRoad(slot.index, slot.side);
+    car.placeOnRoad(slot.index, slot.side); if (on.battle) battle.start(1);
   } else if (mode < 2) {
     const slot = race.start({ laps, level, playerCar: car.index });
-    car.placeOnRoad(slot.index, slot.side);
+    car.placeOnRoad(slot.index, slot.side); if (mode === 0 && battleOn) battle.start(level);
   } else {
     race.stop();
     car.placeOnRoad(track.N - 14);
@@ -1017,19 +1020,33 @@ const online = createOnline({
     const mine = R.cars.find((c) => c.n === myN);
     onlinePaid = false;
     startSession({ ...R, myN, car: mine.car, paint: mine.paint });
-    note(`${ROUTES[route].name} — ${R.laps} lap${R.laps > 1 ? 's' : ''}, ${R.cars.length} drivers`);
+    note(`${R.battle ? 'Battle race on ' : ''}${ROUTES[route].name} — ${R.laps} lap${R.laps > 1 ? 's' : ''}, ${R.cars.length} drivers`);
   },
   stop: () => offRoad(),
   sync: (R, n) => { race.sync(R, n); if (R.final && !resultsOpen && !later) after(0.8, () => { if (online.live) showOnlineResults(); }); },
-  place: (n, p) => race.place(n, p, online.room.race.at),
+  place: (n, p) => race.place(n, p, online.room.race.at), act: (n, a) => battle.act(n, a),
   results: () => { if (resultsOpen) showOnlineResults(); },
   refresh: () => { if (menuOpen) syncMenu(); },
   touch: () => isTouch(), note, beep: (hz, t) => audio.beep(hz, t), changeRoute,
 });
+// ---------- battle races ----------
+const battle = createBattle(scene, track, world.info, {
+  car, race, note, fx: (kind, loud) => audio.fx(kind, loud), emit: (...a) => effects.emit(...a), shake: (k) => { shake = Math.min(1.5, shake + k); },
+  send: (a) => { if (online.live) online.act(a); }, myN: () => (online.live ? online.net.n : 0), inside: () => cameraMode !== 0 && !menuOpen,
+  changed() {
+    const k = battle?.item ?? null, p = POWERS[k], on = !!battle?.on, guard = battle?.shield > 0, box = el('power');
+    document.body.classList.toggle('battle', on); if (!on) return;
+    box.className = `panel hud ${k || 'empty'}${guard ? ' guarded' : ''}`;
+    el('powerName').textContent = p ? p.name : guard ? 'Shield on' : 'No power'; el('powerTip').textContent = p ? p.tip : 'Drive through a crate';
+    for (const s of document.querySelectorAll('#power svg, #useTouch svg')) s.innerHTML = p ? p.icon : POWERS.shield.icon.replace('/>', ' opacity=".3"/>');
+    el('useTouch').classList.toggle('full', !!p);
+  },
+});
+const battlePay = () => (battle.on ? Math.min(500, battle.hits * 50) : 0), battleLine = () => (battle.on ? ` · ${battle.hits} hit${battle.hits === 1 ? '' : 's'} landed, ${battle.taken} taken` : '');
 let onlinePaid = false, ownPaint = null;      // in an online race your car can be given another colour, so no two look alike
 // the race is over, or the room is: the car goes back to the start line behind the menu
 function offRoad() {
-  cond = null; skyRnd = Math.random; later = null; race.stop();
+  cond = null; skyRnd = Math.random; later = null; battle.stop(); race.stop();
   const own = savedInt(CAR_KEY, 0, CARS.length - 1, 0); if (car.index !== own || ownPaint !== null) { car.paint = ownPaint ?? car.paint; ownPaint = null; car.setCar(own); }
   lap.best = Number(localStorage.getItem(bestKey())) || 0; ghost.load(); lap.running = false;
   car.damage = 0; car.repairBody(); wreck.reset(); car.fuel = 1; car.freshTyres(48); crew.reset(car);
@@ -1045,11 +1062,11 @@ function showOnlineResults() {
   if (!resultsOpen) { resultsOpen = true; document.body.classList.add('results'); audio.setPaused(true); el('results').classList.add('show'); keys.clear(); }
   if (R.final && !onlinePaid) {
     onlinePaid = true;
-    if (mine?.state === 0) { const prize = [1000, 700, 450, 300, 200, 150][mine.place - 1] * R.laps; profile.credits += prize; saveProfile(); settled = ` · +${prize} credits`; } else settled = '';
+    if (mine?.state === 0) { const prize = [1000, 700, 450, 300, 200, 150][mine.place - 1] * R.laps + battlePay(); profile.credits += prize; saveProfile(); settled = ` · +${prize} credits`; } else settled = '';
   }
   el('resReplay').style.display = 'none'; el('resMenu').style.display = 'none';
   el('resTitle').textContent = !mine || mine.state === 2 ? 'Race over' : mine.state === 1 ? 'Race' : mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
-  el('resSub').textContent = R.final ? `${ROUTES[route].name} · ${R.laps} lap${R.laps > 1 ? 's' : ''}${settled}` : 'Waiting for the others to finish…';
+  el('resSub').textContent = R.final ? `${ROUTES[route].name} · ${R.laps} lap${R.laps > 1 ? 's' : ''}${settled}${battleLine()}` : 'Waiting for the others to finish…';
   box.textContent = '';
   for (const e of t) {                           // names come from other people: they are only ever put in as plain text
     const tr = document.createElement('tr'); if (e.you) tr.className = 'you';
@@ -1062,8 +1079,8 @@ function showOnlineResults() {
 function settleRace() {
   const res = race.results, mine = res.find((r) => r.you);
   const prize = Math.round(([1000, 600, 350, 150][mine.place - 1] || 100) * race.laps * [0.7, 1, 1.4][level] / 10) * 10;
-  profile.credits += prize;
-  let extra = '';
+  profile.credits += prize + battlePay();
+  let extra = battlePay() ? ` · +${battlePay()} for hits` : '';
   if (mode === 1 && champ) {
     for (const r of res) champ.points[r.name] = (champ.points[r.name] || 0) + (r.dnf ? 0 : POINTS[r.place - 1] || 0);
     champ.round++;
@@ -1149,7 +1166,7 @@ function showResults(open) {
   if (!open || !race.results) return;
   const res = race.results, mine = res.find((r) => r.you);
   el('resTitle').textContent = mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
-  el('resSub').textContent = `${race.laps} lap${race.laps > 1 ? 's' : ''} · ${['Easy', 'Normal', 'Hard'][level]} rivals · ${car.spec.name} · ${settled}`;
+  el('resSub').textContent = `${race.laps} lap${race.laps > 1 ? 's' : ''} · ${['Easy', 'Normal', 'Hard'][level]} rivals · ${car.spec.name} · ${settled}${battleLine()}`;
   let html = res.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.place}</td><td>${r.name}${r.car ? ` <small style="opacity:.6">${r.car}</small>` : ''}</td><td>${r.dnf ? 'Did not finish' : fmt(r.time)}${r.penalty ? ` <small style="opacity:.6">incl. +${r.penalty} s</small>` : ''}</td></tr>`).join('');
   let again = 'Race again';
   if (mode === 1 && champ) {
@@ -1176,7 +1193,7 @@ function syncMenu() {
   });
   mark('paintRow', car.paint); mark('carRow', car.index); mark('timeRow', time); mark('weatherRow', weather); mark('qualityRow', quality);
   mark('gearboxRow', car.manual ? 1 : 0); mark('tyreRow', setup.tyres); mark('gearingRow', setup.gearing); mark('springRow', setup.springs); mark('balanceRow', setup.balance);
-  mark('modeRow', mode); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
+  mark('modeRow', mode === 0 && battleOn ? 6 : mode); mark('lapsRow', raceLaps); mark('levelRow', level); mark('routeRow', route);
   document.body.classList.toggle('online', mode === 5); document.body.classList.toggle('onrace', online.live);
   el('raceOpts').style.display = mode < 2 || mode === 5 ? '' : 'none'; el('levelRow').style.display = mode === 5 ? 'none' : ''; el('raceOptsName').textContent = mode === 5 ? 'Laps' : 'Rivals';
   el('lapsRow').style.display = mode === 0 || mode === 5 ? '' : 'none';
@@ -1184,7 +1201,7 @@ function syncMenu() {
   el('credits').textContent = `${profile.credits} credits`;
   const fresh = !started || dirty;
   const round = champ && champ.round < ROUNDS.length ? champ.round : 0;
-  el('go').textContent = fresh ? ['Start race', round ? `Start round ${round + 1}` : 'Start championship', 'Start time trial', 'Start free drive', 'Start the chase', ''][mode] : 'Resume';
+  el('go').textContent = fresh ? [battleOn ? 'Start the battle' : 'Start race', round ? `Start round ${round + 1}` : 'Start championship', 'Start time trial', 'Start free drive', 'Start the chase', ''][mode] : 'Resume';
   const ob = mode === 5 ? online.button() : null;
   if (ob) el('go').textContent = ob.text || '';
   el('go').style.display = ob?.hidden ? 'none' : ''; el('go').disabled = !!ob?.off;
@@ -1192,7 +1209,7 @@ function syncMenu() {
   el('go2').style.display = fresh || mode === 5 ? 'none' : 'block';
   const km = (track.length / 1000).toFixed(1);
   el('menuSub').textContent = mode === 5 ? 'Race real people, live. Create a room and send the link, or join with a code.' : fresh ? [
-    `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
+    battleOn ? `${ROUTES[route].name}, ${km} km. Drive through the glowing crates for a power, then use it on your rivals. Ram with the nitro on to spin them.` : `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
     `Four rounds on all three routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
     `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
     `${ROUTES[route].name}, ${km} km. No clock, just the road and some traffic.`,
@@ -1220,7 +1237,7 @@ const replay = (() => {
     // called every physics step of a race; keeps 30 snapshots a second
     record() {
       if (skip++ % 2) return;
-      const s = car.state, f = [s.x, s.y, s.z, s.yaw, s.pitch, s.roll];
+      const s = car.state, f = [s.x, s.y, s.z, s.yaw + car.whirl, s.pitch, s.roll];
       for (const r of race.rivals) f.push(r.x, r.y, r.z, r.yaw);
       f.push(s.rpm, s.thr, s.steer, s.slip, s.boost ? 1 : 0);   // for the sound and the wheels
       frames.push(f);
@@ -1306,8 +1323,10 @@ function tick(dt, inp) {
   inp.hold = race.count > 0 || pitHold(inp);
   if (online.live && (race.mine.done || menuOpen || resultsOpen)) inp = race.mine.done ? { ...inp, ...autopilot(0.4, 22), handbrake: false, boost: false, hold: false } : { ...inp, throttle: 0, brake: 0, steer: 0, handbrake: false, boost: false };
                    // held on the grid until the lights go out; the engine still revs
+  inp = battle.input(inp);
   car.step(dt, inp);
   const r = race.update(dt, car);
+  battle.update(dt);
   if (r.beep) audio.beep(r.beep, r.beep > 500 ? 0.5 : 0.18);
   knock(r.impact);
   if (r.penalty) note(`Corner cut: +${r.penalty} s penalty`);
@@ -1355,7 +1374,7 @@ function tick(dt, inp) {
     if (p.event === 'busted' || p.event === 'escaped') endChase(p.event === 'escaped');
   }
   if (online.live) {
-    if (tellSkip++ % 3 === 0) online.tell(car.state, race.mine.prog, (inp.brake > 0.1 ? 1 : 0) | (car.state.boost ? 2 : 0), race.mine.pen);
+    if (tellSkip++ % 3 === 0) online.tell(car.state, race.mine.prog, (inp.brake > 0.1 ? 1 : 0) | (car.state.boost ? 2 : 0) | battle.flags, race.mine.pen);
     if (r.finished) { online.finished(race.mine.time + race.mine.pen); audio.beep(990, 0.6); audio.shot('cheer', 0.8); after(1.6, () => { if (online.live) showOnlineResults(); }); }
   } else if (race.state === 'racing') replay.record();
   if (r.finished && !online.live) { replay.record(); settleRace(); audio.beep(990, 0.6); audio.shot('cheer', 0.8); after(1.2, () => { if (race.state === 'finished') showResults(true); }); }
@@ -1551,6 +1570,7 @@ function frame(now) {
     runLater(dt);
     acc += dt;
     while (acc >= STEP) { tick(STEP, inp); acc -= STEP; }
+    battle.draw(dt);
     car.present(acc / STEP);
     race.present(acc / STEP); traffic.present(acc / STEP); police.present(acc / STEP);
     const cs = car.state;
@@ -1604,7 +1624,7 @@ document.getElementById('noStart').style.display = 'none';
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
-  police, heli, wreck, crew, PIT, pads, storm, applyLook, officers, online, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  battle, set battleOn(v) { battleOn = v; dirty = true; }, police, heli, wreck, crew, PIT, pads, storm, applyLook, officers, online, updateHeli, pace, warmUp, audio, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
     for (let k = 0; k < n; k++) tick(STEP, i);

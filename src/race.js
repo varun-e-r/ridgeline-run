@@ -185,7 +185,7 @@ export function createRace(scene, track, info, envMap) {
     const pitch = -Math.atan((h(1.3, 0) - h(-1.3, 0)) / 2.6), slopeL = Math.atan((h(0, 0.8) - h(0, -0.8)) / 1.6);
     const lean = Math.max(-0.05, Math.min(0.05, -p.v * p.yr * 0.0032)); r.lean += (lean - r.lean) * 0.12;
     r.y = h(0, 0);
-    setPose(r, r.x, r.y + ROAD_LIFT, r.z, pitch, r.yaw, !!r.jump, slopeL + r.lean); r.jump = false;
+    setPose(r, r.x, r.y + ROAD_LIFT, r.z, pitch, r.yaw + (r.turn || 0), !!r.jump, slopeL + r.lean); r.jump = false;
     const moved = (r.x - x0) * r.fx + (r.z - z0) * r.fz;
     if (Math.abs(moved) < 4) for (const w of r.built.wheels) w.rotation.x += moved / r.wheelR;
     r.steer += (p.steer - r.steer) * 0.2; for (const q of r.built.pivots || []) q.rotation.y = -r.steer;
@@ -215,7 +215,10 @@ export function createRace(scene, track, info, envMap) {
   const ease = (k) => 1 - (1 - k) ** 2;
   function suffer(r, dt, out) {
     const T = r.trouble; T.t += dt;
-    if (T.kind === 'spin') {
+    if (T.kind === 'whirl') {                                // hit in a battle race: once round, and on again
+      r.v = Math.max(Math.min(r.v, 8), r.v - 13 * dt); r.turn = T.side * Math.PI * 2 * ease(Math.min(1, T.t / 1.25));
+      if (T.t > 1.3) { r.turn = 0; r.trouble = null; }
+    } else if (T.kind === 'spin') {
       r.v = Math.max(0, r.v - 8.5 * dt);
       r.turn = T.side * Math.PI * 2 * ease(Math.min(1, T.t / 2.3));
       r.lat = Math.max(-4.2, Math.min(4.2, r.lat + T.side * Math.min(1.1, r.v * 0.06) * dt));
@@ -237,7 +240,7 @@ export function createRace(scene, track, info, envMap) {
       }
     }
     r.latRate = 0;
-    const slowing = r.v > 0.5 || T.held > 0;
+    const slowing = T.kind !== 'whirl' && (r.v > 0.5 || T.held > 0);
     if (slowing !== r.braking) { r.braking = slowing; r.built.lights.set({ head: lit, power: 0, env: envLevel, brake: slowing }); }
   }
 
@@ -354,7 +357,7 @@ export function createRace(scene, track, info, envMap) {
     if (online) {
       for (const r of rivals) {
         follow(r, dt);
-        if (r.net && !r.stale && !r.done && !me.done) out.impact = Math.max(out.impact, touch(car, r));    // cars that are home, or not answering, are not solid
+        if (r.net && !r.stale && !r.done && !me.done) { const hit = touch(car, r); out.impact = Math.max(out.impact, hit); if (hit) api.onTouch?.(r, hit); }    // cars that are home, or not answering, are not solid
       }
       return out;
     }
@@ -388,6 +391,7 @@ export function createRace(scene, track, info, envMap) {
       const band = gapToMe > 120 ? 0.94 : gapToMe < -120 ? 1.05 : 1;
       // tyres lose a little with every lap since the last stop
       let target = r.profile[Math.floor(r.u) % N] * band * live * (1 - 0.03 * Math.min(1, Math.max(0, r.prog - r.fresh) / (6 * N)));
+      if (r.b) target *= r.b.drain > 0 ? 0.7 : r.b.surge > 0 ? 1.12 : 1;      // battle: nitro stolen, or a bottle to burn
       if (r.done) target = Math.min(target, 20);               // cruise after the flag
       let want = line[Math.floor(r.u) % N] + r.d.home * 0.35;
       // Now and then a driver brakes too late, runs wide and loses time. Better drivers do it less.
@@ -433,6 +437,7 @@ export function createRace(scene, track, info, envMap) {
         }
       }
       if (r.passing) want = r.passing.lat + r.passSide * 2.5;
+      if (api.guide && r.wide <= 0) want = api.guide(r) ?? want;      // battle: after a crate, round the oil, or at you
       // A long race needs a stop for fuel and tyres: brake for its own box beside the pits, wait, rejoin.
       if (r.stopAt !== null && !r.done) {
         const d = (r.stopAt - r.prog) * ds;
@@ -446,7 +451,7 @@ export function createRace(scene, track, info, envMap) {
       want = Math.max(-3.1, Math.min(3.1, want));
       const slowing = target < r.v - 0.6;
       if (slowing !== r.braking) { r.braking = slowing; r.built.lights.set({ head: lit, power: 0, env: envLevel, brake: slowing }); }
-      r.v += Math.max(-BRAKE * dt, Math.min(Math.max(0.3, r.pull.best(r.v, r.grip) * r.power - 0.0011 * r.v * r.v) * dt, target - r.v));
+      r.v += Math.max(-BRAKE * dt, Math.min(Math.max(0.3, r.pull.best(r.v, r.grip) * r.power * (r.b?.surge > 0 ? 1.4 : 1) - 0.0011 * r.v * r.v) * dt, target - r.v));
       const rate = Math.max(-1.7, Math.min(1.7, (want - r.lat) * 1.5));
       r.latRate += Math.max(-3 * dt, Math.min(3 * dt, rate - r.latRate));   // steer gently, no snatching
       r.lat += r.latRate * dt;
@@ -458,7 +463,8 @@ export function createRace(scene, track, info, envMap) {
       for (const w of r.built.wheels) w.rotation.x += (r.v / r.wheelR) * dt;
       const knocked = touch(car, r);
       out.impact = Math.max(out.impact, knocked);
-      if (knocked > 5 && r.v > 10 && Math.random() < 0.5) upset(r, 'spin');      // a hard shove can turn it round
+      if (knocked && api.onTouch) api.onTouch(r, knocked);
+      else if (knocked > 5 && r.v > 10 && Math.random() < 0.5) upset(r, 'spin');      // a hard shove can turn it round
     }
     return out;
   }
@@ -480,7 +486,7 @@ export function createRace(scene, track, info, envMap) {
   }
 
   const api = {
-    people: null,
+    people: null, guide: null, onTouch: null,      // set by a battle race
     // the people models arrive a moment after the page: cars already on the grid get their drivers then
     setPeople(p) { api.people = p; rivals.forEach((r, i) => { if (!r.hasDriver) r.hasDriver = seatDriver(r.built, r.spec, i); }); },
     start, startOnline, place, sync, stop, update,

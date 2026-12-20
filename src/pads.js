@@ -85,6 +85,7 @@ export function createPads({ key, onFound, onLost, onWizard, menuRoot }) {
         if (hit[1]) key('KeyR');                    // right face button: back on the road
         if (hit[8] || hit[12]) key('KeyL');         // headlights
         if (hit[9]) key('Escape');                  // pause
+        if (hit[13] || hit[10] || hit[11]) key('KeyZ');   // battle races: use the power you hold
       } else if (where === 'menu') {
         const now = performance.now(), dir = B(12) || y < -0.6 ? 'up' : B(13) || y > 0.6 ? 'down' : B(14) || x < -0.6 ? 'left' : B(15) || x > 0.6 ? 'right' : '';
         if (dir && (dir !== navDir || now > navAt)) { move(dir); navAt = now + (dir !== navDir ? 380 : 130); }

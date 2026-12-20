@@ -105,6 +105,16 @@
     #chase .meter i { flex: 1; height: 7px; border-radius: 4px; background: rgba(255,255,255,0.16); overflow: hidden; }
     #chase .meter u { display: block; height: 100%; width: 0; background: #ff4a3d; }
     body.chase #chase { display: block; }
+    #power { display: none; left: 50%; bottom: 20px; transform: translateX(-50%); align-items: center; gap: 12px; min-width: 210px; }
+    body.battle #power { display: flex; }
+    #power svg, #useTouch svg { width: 34px; height: 34px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+    #power b { font-size: 16px; } #powerTip { font-size: 12px; opacity: 0.75; } #power kbd { margin-left: auto; }
+    #power.empty { opacity: 0.6; } #power.empty kbd { display: none; } #power.shock { color: #ffc46b; } #power.leech { color: #c9a2ff; } #power.shield, #power.guarded { color: #8fd0ff; }
+    #power.guarded { border-color: #58b8ff; }
+    .battleHelp { display: none; } body.battle .battleHelp { display: block; }
+    #touch .power { display: none; padding: 0; } body.battle #touch .power { display: grid; place-items: center; } #useTouch svg { width: 26px; height: 26px; } #useTouch.full { background: rgba(255,179,71,0.5); border-color: #ffb347; }
+    body.touch #power { bottom: auto; top: 68px; min-width: 0; padding: 5px 12px; gap: 8px; } body.touch #power svg { width: 22px; height: 22px; } body.touch #power b { font-size: 13px; } body.touch #powerTip, body.touch #power kbd, body.touch #power.empty { display: none; }
+    body.menu #power, body.replay #power, body.results #power { display: none; }
     #count { position: fixed; left: 50%; top: 30%; transform: translate(-50%, -50%); font-size: 140px; font-weight: 800; text-shadow: 0 6px 30px rgba(0,0,0,0.6); pointer-events: none; opacity: 0; transition: opacity 0.15s; }
     #count.show { opacity: 1; }
     #results { position: fixed; inset: 0; display: none; place-items: center; z-index: 3; background: rgba(8,12,16,0.45); }
@@ -251,6 +261,7 @@
     <button data-k="KeyC" data-tap="1" class="small" style="left:31px;bottom:112px" aria-label="Camera">Cam</button>
     <button data-k="KeyR" data-tap="1" class="small" style="left:92px;bottom:112px" aria-label="Reset">Rst</button>
     <button data-k="KeyX" class="small" style="right:92px;bottom:172px" aria-label="Nitro">N₂O</button>
+    <button data-k="KeyZ" data-tap="1" class="small power" id="useTouch" style="right:31px;bottom:172px" aria-label="Use power"><svg viewBox="0 0 24 24" aria-hidden="true"></svg></button>
     <button data-k="KeyE" data-tap="1" class="small gear" style="right:92px;bottom:112px" aria-label="Gear up">+</button>
     <button data-k="KeyQ" data-tap="1" class="small gear" style="right:153px;bottom:112px" aria-label="Gear down">−</button>
     <button data-k="Escape" class="small" style="left:50%;top:14px;margin-left:-52px" aria-label="Pause">II</button>
@@ -292,9 +303,9 @@
       <div class="row" id="paintRow" style="margin-top:8px;grid-auto-flow:row;grid-template-columns:1.6fr repeat(8,1fr)"></div>
       <h2>Event</h2>
       <div class="row" id="modeRow" style="grid-auto-flow:row;grid-template-columns:1fr 1fr">
-        <button data-v="0">Race<small>Against three rivals</small></button><button data-v="1">Championship<small>Four rounds, points</small></button>
+        <button data-v="0">Race<small>Against three rivals</small></button><button data-v="6">Battle race<small>Attack the others as you race</small></button><button data-v="1">Championship<small>Four rounds, points</small></button>
         <button data-v="2">Time trial<small>Chase your best lap</small></button><button data-v="3">Free drive<small>Open road with traffic</small></button>
-        <button data-v="4" style="grid-column:1 / -1">Police chase<small>Lose the patrol cars before they box you in</small></button>
+        <button data-v="4">Police chase<small>Lose the patrol cars before they box you in</small></button>
         <button data-v="5" style="grid-column:1 / -1">Race friends online<small>Up to six players, live. Send them a link</small></button>
       </div>
       <div id="onlineBox">
@@ -313,6 +324,7 @@
           <div id="onList"></div>
           <div id="onPlan"></div>
           <div class="row" id="onSame"><button data-v="1">Same car for all<small>Everyone drives the host's car</small></button><button data-v="0">Any car<small>Each player picks</small></button></div>
+          <div class="row" id="onBattle" style="margin-top:8px"><button data-v="0">Classic race<small>Only driving counts</small></button><button data-v="1">Battle race<small>Shockwaves, oil, shields</small></button></div>
           <button id="onGo"></button>
           <div class="pair"><button id="onEnd">End this race</button><button id="onLeave">Leave the room</button></div>
         </div>
@@ -410,6 +422,7 @@
     </div>
   </div>
 
+  <div id="power" class="panel hud"><svg viewBox="0 0 24 24" aria-hidden="true"></svg><div><b id="powerName"></b><div id="powerTip"></div></div><kbd>Z</kbd></div>
   <div id="note" class="panel hud"></div>
 
   <canvas id="map" class="panel hud" width="360" height="360" aria-label="Route map"></canvas>
@@ -419,6 +432,7 @@
     <div><kbd>A</kbd><kbd>D</kbd> Steer &nbsp; <kbd>Space</kbd> Handbrake</div>
     <div><kbd>C</kbd> Camera &nbsp; <kbd>L</kbd> Lights &nbsp; <kbd>R</kbd> Reset</div>
     <div>Stop in the yellow PIT box to repair</div>
+    <div class="battleHelp"><kbd>Z</kbd> Use your power &nbsp; Ram with <kbd>X</kbd></div>
     <div><kbd>X</kbd> Nitro &nbsp; <kbd>T</kbd> Auto / manual &nbsp; <kbd>E</kbd><kbd>Q</kbd> Gears</div>
     <div><kbd>F</kbd> Photo &nbsp; <kbd>Esc</kbd> Menu &nbsp; <kbd>H</kbd> Hide this</div>
   </div>

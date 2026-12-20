@@ -4,7 +4,7 @@
 // ones PeerJS comes with have been switched off), so two networks that both refuse direct connections cannot meet.
 // Nothing that arrives from another player is trusted: it is all checked and trimmed before use.
 
-const VERSION = 1, PREFIX = 'ridgeline-run-v1-', STORE = 'ridgeline-run.room';
+const VERSION = 2, PREFIX = 'ridgeline-run-v1-', STORE = 'ridgeline-run.room';
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 export const MAX_PLAYERS = 6;
 const POINTS = [10, 7, 5, 3, 2, 1];
@@ -23,7 +23,7 @@ const keep = {
   set(v) { try { if (v) sessionStorage.setItem(STORE, JSON.stringify(v)); else sessionStorage.removeItem(STORE); } catch { /* not kept */ } },
 };
 
-// limits: { routes, cars, paints, minLap } · on: { change(room), status(text, bad), closed(why), position(p), route(v) }
+// limits: { routes, cars, paints, minLap } · on: { change(room), status(text, bad), closed(why), position(p), route(v), act(n, a) }
 export function createNet(limits, on) {
   let Peer = null, peer = null, room = null, host = false, myN = 0, key = '', me = { name: 'Driver', car: 0, paint: 0 };
   let guests = new Map();                // host: peer id -> { ctl, fast, n, heard }
@@ -33,7 +33,7 @@ export function createNet(limits, on) {
   let tries = 0, deadline = 0, retry = 0, life = 0, busy = false;       // life: goes up each time we leave or connect afresh
 
   const now = () => performance.now() + (host ? 0 : offset);
-  const cleanSettings = (s = {}) => ({ route: int(s.route, 0, limits.routes - 1), time: int(s.time, 0, 3), weather: int(s.weather, 0, 4), laps: int(s.laps, 1, 8), same: s.same !== false });
+  const cleanSettings = (s = {}) => ({ route: int(s.route, 0, limits.routes - 1), time: int(s.time, 0, 3), weather: int(s.weather, 0, 4), laps: int(s.laps, 1, 8), same: s.same !== false, battle: s.battle === true });
   const look = (p = {}) => ({ name: cleanName(p.name) || 'Driver', car: int(p.car, 0, limits.cars - 1), paint: int(p.paint, 0, limits.paints - 1) });
 
   async function load() { if (!Peer) ({ Peer } = await import('peerjs')); }
@@ -117,6 +117,7 @@ export function createNet(limits, on) {
     else if (m.t === 'set') { set.add(g.n); if (green()) tell(); }
     else if (m.t === 'done') home(g.n, m.time);
     else if (m.t === 'p') relay(g, m.p);
+    else if (m.t === 'act') { if (goodAct(m.a) && mayAct(g)) pass(g, m.a); }
     else if (m.t === 'leave') drop(id, g, null, true);
   }
   function unique(name, n) {
@@ -143,6 +144,15 @@ export function createNet(limits, on) {
     p[1] = Math.min(p[1], performance.now());                       // never from the future
     on.position(g.n, p);
     for (const o of guests.values()) if (o !== g && o.n) post(o.fast?.open ? o.fast : o.ctl, { t: 'p', n: g.n, p });
+  }
+
+  // battle races: [race, kind, ...whole numbers], a few a second at most, from someone in this race
+  const goodAct = (a) => Array.isArray(a) && a.length >= 2 && a.length <= 5 && a.every((v) => Number.isInteger(v) && Math.abs(v) < 1e10);
+  function mayAct(g) { const t = performance.now(); g.acts = Math.min(8, (g.acts ?? 8) + (t - (g.actAt ?? t)) / 250); g.actAt = t; if (g.acts < 1) return false; g.acts--; return true; }
+  function pass(g, a) {
+    const R = room?.race; if (!R || R.final || R.id !== a[0] || !R.battle || !R.cars.some((c) => c.n === g.n)) return;
+    on.act(g.n, a);
+    for (const o of guests.values()) if (o !== g && o.n) post(o.ctl, { t: 'act', n: g.n, a });
   }
 
   async function openHost(saved) {
@@ -215,6 +225,7 @@ export function createNet(limits, on) {
       myN = int(m.you, 1, 1e6); room = r; busy = false; tries = 0;
       keep.set({ code: room.code, key, me }); on.change(room); on.status('');
     } else if (m.t === 'p') { if (goodPos(m.p) && m.n !== myN) on.position(m.n, m.p); }
+    else if (m.t === 'act') { if (goodAct(m.a) && m.n !== myN) on.act(m.n, m.a); }
     else if (m.t === 'route') goRoute(int(m.route, 0, limits.routes - 1));
     else if (m.t === 'bye') close(String(m.why || 'The room was closed.').slice(0, 160));
   }
@@ -323,6 +334,7 @@ export function createNet(limits, on) {
     sendPos(p) {
       if (host) { for (const g of guests.values()) if (g.n) post(g.fast?.open ? g.fast : g.ctl, { t: 'p', n: 1, p }); } else post(fast?.open ? fast : ctl, { t: 'p', p });
     },
+    sendAct(a) { if (host) { for (const g of guests.values()) if (g.n) post(g.ctl, { t: 'act', n: 1, a }); } else post(ctl, { t: 'act', a }); },
     // for tests only
     _debug: { get peer() { return peer; }, get ctl() { return ctl; }, get fast() { return fast; }, get guests() { return guests; } },
   };

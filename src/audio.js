@@ -328,6 +328,29 @@ export function createAudio() {
       o.connect(g).connect(ctx.destination);
       o.start(t); o.stop(t + seconds + 0.02);
     },
+    // battle races: picking up, using and being hit by the powers. loud: 0..1
+    fx(kind, loud = 1) {
+      if (!ctx || !level() || loud < 0.03) return;
+      const t = ctx.currentTime;
+      const tone = (type, from, to, len, vol, at = 0) => {
+        const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type;
+        o.frequency.setValueAtTime(from, t + at); o.frequency.exponentialRampToValueAtTime(to, t + at + len);
+        g.gain.setValueAtTime(0.0001, t + at); g.gain.linearRampToValueAtTime(vol * loud, t + at + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + at + len);
+        o.connect(g).connect(master); o.start(t + at); o.stop(t + at + len + 0.03);
+      };
+      const hiss = (type, hz, len, vol) => {
+        const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = noiseBuf; f.type = type; f.frequency.value = hz;
+        g.gain.setValueAtTime(vol * loud, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len); s.connect(f).connect(g).connect(master); s.start(t, Math.random()); s.stop(t + len);
+      };
+      if (kind === 'pick') { tone('triangle', 620, 930, 0.1, 0.22); tone('triangle', 930, 1240, 0.14, 0.2, 0.08); }
+      else if (kind === 'shock') { tone('sine', 190, 32, 0.6, 0.7); hiss('lowpass', 900, 0.5, 0.45); }
+      else if (kind === 'oil') hiss('bandpass', 480, 0.4, 0.5);
+      else if (kind === 'shield') { tone('sine', 320, 760, 0.35, 0.22); tone('sine', 480, 1140, 0.35, 0.12); }
+      else if (kind === 'block') { tone('triangle', 1500, 700, 0.3, 0.3); hiss('highpass', 3000, 0.2, 0.2); }
+      else if (kind === 'leech') tone('sawtooth', 1100, 180, 0.45, 0.16);
+      else if (kind === 'spin') { shot('squeal', 0.5 * loud, 1.05) || hiss('bandpass', 1900, 0.8, 0.3); tone('square', 300, 110, 0.35, 0.12); }
+      else if (kind === 'score') { tone('triangle', 780, 780, 0.09, 0.2); tone('triangle', 1170, 1170, 0.16, 0.2, 0.1); }
+    },
     // a crackle from the exhaust on a gear change or when lifting off
     pop() {
       if (!ctx || !level()) return;
