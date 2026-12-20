@@ -16,6 +16,7 @@ const DRIVERS = [
 const LEVELS = [0.5, 0.62, 0.78];        // easy, normal, hard
 const GRID = [[10, -1.8], [17, 1.8], [24, -1.8], [31, 1.8]]; // [samples before the line, metres to the right]; the last slot is yours
 const BRAKE = 9;                          // m/s^2 the rivals brake at
+const slotOf = (k) => [10 + 7 * k, k % 2 ? 1.8 : -1.8];      // online there can be six on the grid
 const LEN = 1.15, RADIUS = 1.0;           // each car is two circles, this far ahead of / behind its centre
 
 // Keeps your car and another car (r: x, z, fx, fz, v, lat) from driving through each other.
@@ -95,12 +96,111 @@ export function createRace(scene, track, info, envMap) {
 
   const line = racingLine(info, N, ds);
 
+  function scrap(r) {
+    scene.remove(r.mesh);
+    if (r.tag) { r.tag.material.map.dispose(); r.mesh.remove(r.tag); r.tag.material.dispose(); }
+    disposeCar(r.mesh);
+  }
   function clear() {
-    for (const r of rivals) {
-      scene.remove(r.mesh);
-      disposeCar(r.mesh);
+    for (const r of rivals) scrap(r);
+    rivals.length = 0; lost.length = 0; online = null;
+  }
+
+  // ----- online: the other cars are driven by real people -----
+  let online = null;                       // { time } while an online race is on
+  const lost = [];                         // players who have gone, kept for the running order
+  function nameTag(name) {
+    const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = 512; c.height = 96;
+    const font = '700 52px ui-sans-serif, system-ui, sans-serif'; g.font = font;
+    const w = Math.min(490, g.measureText(name).width + 48);
+    g.fillStyle = 'rgba(8,14,20,0.62)'; g.beginPath(); g.roundRect(256 - w / 2, 10, w, 76, 22); g.fill();
+    g.font = font; g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(name, 256, 50, 440);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false, toneMapped: false }));
+    s.scale.set(3.2, 0.6, 1); s.renderOrder = 5; return s;
+  }
+  // cars: [{ n, name, car, paint }] in grid order. myN: which of them is you. time(): seconds since the green light.
+  function startOnline({ laps: n = 1, cars, myN, time, from = null }) {
+    clear();
+    laps = n; let mine = cars.length - 1;
+    cars.forEach((c, k) => {
+      if (c.n === myN) { mine = k; return; }
+      const spec = CARS[c.car], built = buildCarModel(envMap, spec, c.paint), mesh = new THREE.Group(), [back, lat] = slotOf(k);
+      mesh.rotation.order = 'YXZ'; mesh.add(built.car);
+      const tag = nameTag(c.name); tag.position.y = (built.dims?.top ?? 1.25) + 0.75; mesh.add(tag);
+      const hasDriver = seatDriver(built, spec, k);
+      scene.add(mesh);
+      const r = { remote: true, paint: c.paint, n: c.n, name: c.name, car: spec.name, mesh, built, spec, tag, hasDriver, turn: 0, trouble: null, out: false, wide: 0, braking: false, u: N - back, lat, latRate: 0, v: 0, lap: -1, prog: -back, time: 0, done: false, wheelR: spec.wheelR, net: null, ex: 0, ez: 0, ey: 0, steer: 0, d: { home: 0, skill: 1 } };
+      rivals.push(r); pose(r, true);
+    });
+    online = { time }; setLights(lit, envLevel);
+    const [back, lat] = slotOf(mine);
+    me.pen = 0; cutT = 0; me.lap = -1; me.done = false; me.time = 0; me.prog = -back; waitT = 0;
+    state = 'countdown'; clock = 0; count = 9; results = null;
+    if (from) {                          // back after the page was loaded again: carry on from where you were
+      me.lap = Math.floor(from.prog / N); me.prog = from.prog; me.pen = from.pen;
+      return { index: from.prog - me.lap * N, side: from.lat };
     }
-    rivals.length = 0;
+    return { index: N - back, side: lat };
+  }
+  // where a car must be now, worked on from the last thing heard of it: positions take a moment to arrive
+  const guess = { x: 0, z: 0, yaw: 0, run: 0, age: 0 };
+  function reckon(p) {
+    const age = Math.max(0, online.time() - p.t), k = age < 0.45 ? age : 0.45 + 0.3 * (1 - Math.exp(-(age - 0.45) / 0.3));
+    const a = (p.yr * k) / 2, c = Math.cos(a), s = Math.sin(a);
+    guess.x = p.x + (p.vx * c + p.vz * s) * k; guess.z = p.z + (p.vz * c - p.vx * s) * k;
+    guess.yaw = p.yaw + p.yr * k; guess.run = k; guess.age = age; return guess;
+  }
+  const turnTo = (d) => d - Math.round(d / (Math.PI * 2)) * Math.PI * 2;
+  // p: [race, time, x, z, yaw, vx, vz, turning, speed, progress, steering, flags]. at: when the race began, on the same clock
+  function place(n, p, at) {
+    const r = online && rivals.find((o) => o.n === n); if (!r) return;
+    const t = (p[1] - at) / 1000;
+    if (t > online.time() + 2 || (r.net && t <= r.net.t)) return;                                   // an old one that took the long way
+    const lim = (v, m) => Math.max(-m, Math.min(m, v));
+    const first = !r.net;
+    r.net = { t, x: p[2], z: p[3], yaw: p[4], vx: lim(p[5], 120), vz: lim(p[6], 120), yr: lim(p[7], 4), v: lim(p[8], 120), prog: Math.min(lim(p[9], N * 12), (Math.max(0, t) * 95) / ds),      // nobody is further on than a car can go
+      steer: lim(p[10], 1), flags: p[11] | 0 };
+    const g = reckon(r.net);
+    // the car is eased over to where it should be, never jumped, unless it is a long way out
+    r.ex = r.x - g.x; r.ez = r.z - g.z; r.ey = turnTo(r.yaw - g.yaw);
+    if (Math.hypot(r.ex, r.ez) > 14) { r.ex = r.ez = r.ey = 0; r.jump = true; track.nearestExact(g.x, g.z, spot); r.u = spot.i; }
+    if (first && state === 'countdown') r.ex = r.ez = r.ey = 0;
+  }
+  const spot = {};
+  function follow(r, dt) {
+    const p = r.net; if (!p) return;
+    const g = reckon(p), fade = Math.exp(-dt * 7);
+    r.ex *= fade; r.ez *= fade; r.ey *= fade;
+    const x0 = r.x, z0 = r.z;
+    r.x = g.x + r.ex; r.z = g.z + r.ez; r.yaw = g.yaw + r.ey;
+    track.nearest(r.x, r.z, Math.floor(r.u) % N, spot);
+    if (spot.d > 40) track.nearestExact(r.x, r.z, spot);
+    r.u = spot.i; r.lat = spot.lat;
+    r.fx = Math.sin(r.yaw); r.fz = Math.cos(r.yaw);
+    const stale = g.age > 1.2; r.stale = stale;
+    r.v = stale ? 0 : p.v;
+    r.prog = p.prog + (p.v * g.run) / ds; r.lap = Math.floor(p.prog / N);
+    const h = (f, l) => track.groundHeight(r.x + r.fx * f + r.fz * l, r.z + r.fz * f - r.fx * l, spot.i);
+    const pitch = -Math.atan((h(1.3, 0) - h(-1.3, 0)) / 2.6), slopeL = Math.atan((h(0, 0.8) - h(0, -0.8)) / 1.6);
+    const lean = Math.max(-0.05, Math.min(0.05, -p.v * p.yr * 0.0032)); r.lean += (lean - r.lean) * 0.12;
+    r.y = h(0, 0);
+    setPose(r, r.x, r.y + ROAD_LIFT, r.z, pitch, r.yaw, !!r.jump, slopeL + r.lean); r.jump = false;
+    const moved = (r.x - x0) * r.fx + (r.z - z0) * r.fz;
+    if (Math.abs(moved) < 4) for (const w of r.built.wheels) w.rotation.x += moved / r.wheelR;
+    r.steer += (p.steer - r.steer) * 0.2; for (const q of r.built.pivots || []) q.rotation.y = -r.steer;
+    const brake = !!(p.flags & 1) || stale;
+    if (brake !== r.braking) { r.braking = brake; r.built.lights.set({ head: lit, power: 0, env: envLevel, brake }); }
+  }
+  // what the room says: who is home, who has gone. Returns true once your own race is over.
+  function sync(R, myN) {
+    if (!online) return;
+    for (let k = rivals.length - 1; k >= 0; k--) {
+      const r = rivals[k], t = R.done[r.n];
+      if (t !== undefined) { r.done = true; r.time = t; }
+      if (R.out.includes(r.n)) { scrap(r); rivals.splice(k, 1); lost.push({ name: r.name, car: r.car, prog: r.prog, done: false, time: 0, v: 0, dnf: true }); }
+    }
+    if ((R.out.includes(myN) || R.final) && state !== 'off') { if (!me.done) me.time = Math.max(0, clock); me.done = true; state = 'finished'; }
   }
 
   // ----- when it goes wrong for a rival -----
@@ -218,6 +318,15 @@ export function createRace(scene, track, info, envMap) {
     const out = { locked: false, beep: 0, impact: 0, finished: false };
     if (state === 'off') return out;
     const s = car.state;
+    if (online && state === 'countdown') {
+      clock = online.time();
+      const left = clock < 0 ? Math.min(3, Math.ceil(-clock / 0.9)) : 0;
+      if (clock > -2.7 && left !== count) { count = left; out.beep = left > 0 ? 440 : 880; }
+      for (const r of rivals) follow(r, dt);
+      if (clock >= 0) { state = 'racing'; me.lastIdx = s.idx; out.go = true; }
+      out.locked = state === 'countdown';
+      return out;
+    }
     if (state === 'countdown') {
       clock += dt;
       const left = 3 - Math.floor(clock / 0.9);
@@ -226,7 +335,7 @@ export function createRace(scene, track, info, envMap) {
       out.locked = state === 'countdown';
       return out;
     }
-    clock += dt;
+    if (online) clock = online.time(); else clock += dt;
 
     // your own lap count: the road index wraps round at the start line
     if (me.lastIdx > N * 0.9 && s.idx < N * 0.1) { me.lap++; if (laps > 1 && me.lap === laps - 1) out.finalLap = true; }
@@ -240,8 +349,15 @@ export function createRace(scene, track, info, envMap) {
       cutT += dt;
       if (cutT > 0.35 && cutT - dt <= 0.35) { me.pen += 2; out.penalty = 2; }
     } else cutT = 0;
-    if (!me.done && me.lap >= laps) { me.done = true; out.finished = true; state = 'finished'; finish(); }
+    if (!me.done && me.lap >= laps) { me.done = true; out.finished = true; state = 'finished'; if (!online) finish(); }
     // every rival is home and you are not: the race is called after a while, with you last
+    if (online) {
+      for (const r of rivals) {
+        follow(r, dt);
+        if (r.net && !r.stale && !r.done && !me.done) out.impact = Math.max(out.impact, touch(car, r));    // cars that are home, or not answering, are not solid
+      }
+      return out;
+    }
     if (!me.done && rivals.some((r) => r.done) && rivals.every((r) => r.done || r.out)) {
       if (waitT === 0) out.hurry = DNF_AFTER;
       waitT += dt;
@@ -350,6 +466,7 @@ export function createRace(scene, track, info, envMap) {
   // Everyone in race order: finishers by time, then the rest by distance covered.
   function standings() {
     const all = [{ name: 'You', you: true, prog: me.prog, done: me.done, time: me.time + me.pen, penalty: me.pen }, ...rivals.map((r) => ({ name: r.name, car: r.car, prog: r.prog, done: r.done, time: r.time, v: r.v, dnf: r.out && !r.done }))];
+    all.push(...lost);
     all.sort((a, b) => (!!a.dnf !== !!b.dnf ? (a.dnf ? 1 : -1) : a.done && b.done ? a.time - b.time : a.done ? -1 : b.done ? 1 : b.prog - a.prog));
     return all;
   }
@@ -366,20 +483,21 @@ export function createRace(scene, track, info, envMap) {
     people: null,
     // the people models arrive a moment after the page: cars already on the grid get their drivers then
     setPeople(p) { api.people = p; rivals.forEach((r, i) => { if (!r.hasDriver) r.hasDriver = seatDriver(r.built, r.spec, i); }); },
-    start, stop, update, standings, upset, setLights, setGrip,
+    start, startOnline, place, sync, stop, update,
+    get online() { return !!online; }, get mine() { return me; }, standings, upset, setLights, setGrip,
     repose() { for (const r of rivals) pose(r, true); },
     present(a) { for (const r of rivals) presentPose(r, a); },
     get state() { return state; },
     get active() { return state !== 'off'; },
-    get count() { return state === 'countdown' ? count : 0; },
+    get count() { return state === 'countdown' ? Math.min(3, count) : 0; },
     get laps() { return laps; },
     get lap() { return Math.min(laps, Math.max(1, me.lap + 1)); },
     get position() { return standings().findIndex((e) => e.you) + 1; },
-    get total() { return rivals.length + 1; },
+    get total() { return rivals.length + lost.length + 1; },
     get results() { return results; },
     get penalty() { return me.pen; },
     get rivals() { return rivals; },
-    get time() { return state === 'racing' || state === 'finished' ? me.time : 0; },
+    get time() { return state === 'racing' || state === 'finished' ? Math.max(0, me.time) : 0; },
   };
   return api;
 }

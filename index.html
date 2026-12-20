@@ -50,6 +50,31 @@
     #menuBox h1 { margin: 0; font-size: 34px; letter-spacing: 0.02em; }
     #menuBox p { margin: 4px 0 18px; opacity: 0.75; font-size: 14px; }
     #menuBox h2 { margin: 16px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.6; }
+    #onWait { left: 50%; top: 30%; transform: translateX(-50%); font-size: 18px; padding: 12px 20px; white-space: nowrap; }
+    #onlineBox { display: none; } body.online #onlineBox { display: block; }
+    body.online.guest .hostOnly, body.online.guest #raceOpts { display: none !important; }
+    #onlineBox input { font: inherit; color: #fff; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.25); border-radius: 10px; padding: 10px 12px; min-width: 0; width: 100%; box-sizing: border-box; user-select: text; -webkit-user-select: text; font-size: 16px; }
+    #onlineBox input:focus { outline: 2px solid #ffb347; outline-offset: 1px; }
+    #onlineBox .field { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; font-size: 14px; }
+    #onlineBox button { font: inherit; color: #fff; background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.2); border-radius: 10px; padding: 10px 12px; cursor: pointer; }
+    #onlineBox button:hover { background: rgba(255,255,255,0.16); } #onlineBox button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    #onlineBox .row { margin-top: 8px; } #onlineBox .row button { text-align: left; } #onlineBox .row button.on { border-color: #ffb347; background: rgba(255,179,71,0.16); }
+    #onlineBox .wide { width: 100%; margin-top: 8px; font-weight: 600; } #onCreate, #onShare { border-color: #ffb347 !important; }
+    #onlineBox .pair { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 8px; }
+    #onCode { text-transform: uppercase; letter-spacing: 0.2em; text-align: center; } #onCode::placeholder { letter-spacing: 0.06em; }
+    #onMsg { margin-top: 10px; font-size: 14px; line-height: 1.4; padding: 9px 12px; border-radius: 10px; background: rgba(90,170,255,0.16); border: 1px solid rgba(90,170,255,0.45); }
+    #onMsg.bad { background: rgba(255,90,60,0.16); border-color: rgba(255,90,60,0.5); }
+    .codeLine { margin-top: 12px; font-size: 14px; } .codeLine b { font-size: 28px; letter-spacing: 0.2em; color: #ffb347; margin-left: 8px; vertical-align: middle; user-select: text; -webkit-user-select: text; }
+    #onLink { margin-top: 8px; }
+    #onList { margin: 12px 0 8px; font-size: 14px; }
+    #onList > div { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto auto auto; align-items: center; gap: 2px 9px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,0.12); }
+    #onList > .free { display: block; opacity: 0.55; font-size: 13px; }
+    #onList i { width: 12px; height: 12px; border-radius: 50%; grid-row: 1 / 3; } #onList b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #onList .you b { color: #ffb347; }
+    #onList small { grid-column: 2; grid-row: 2; opacity: 0.6; font-size: 12px; } #onList span { opacity: 0.6; font-size: 13px; } #onList span.ok { opacity: 1; color: #7fe0a0; } #onList em { font-style: normal; font-variant-numeric: tabular-nums; min-width: 48px; text-align: right; }
+    #onList button { padding: 4px 9px; } #onPlan { font-size: 13px; opacity: 0.8; margin: 8px 0; }
+    body.online #go { display: none !important; }
+    #onlineBox #onGo { width: 100%; margin-top: 10px; font-size: 17px; font-weight: 700; padding: 13px; background: #ffb347; border-color: #ffb347; color: #1a1206; } #onlineBox #onGo:hover { background: #ffc26b; } #onlineBox #onGo:disabled { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.2); color: #fff; opacity: 0.7; cursor: default; }
+    #go:disabled { opacity: 0.5; cursor: default; }
     .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
     .row button {
       font: inherit; color: #fff; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16);
@@ -67,10 +92,10 @@
     @media (max-width: 900px) { #menu { place-items: center; background: rgba(8,12,16,0.55); } }
     #go2 { margin-top: 8px; width: 100%; font: inherit; color: #fff; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2); border-radius: 10px; padding: 9px; cursor: pointer; display: none; }
     #go2:hover { background: rgba(255,255,255,0.15); }
-    #racePos { left: 20px; top: 124px; font-variant-numeric: tabular-nums; display: none; }
+    #racePos { left: 20px; top: 162px; font-variant-numeric: tabular-nums; display: none; }
     #racePos b { font-size: 26px; }
     body.race #racePos { display: block; }
-    #chase { left: 20px; top: 124px; font-variant-numeric: tabular-nums; display: none; min-width: 170px; }
+    #chase { left: 20px; top: 162px; font-variant-numeric: tabular-nums; display: none; min-width: 170px; }
     #chase b { font-size: 20px; color: #ffb347; }
     #chase #chaseInfo { font-size: 13px; opacity: 0.8; margin: 2px 0 6px; }
     #chase .meter { display: flex; align-items: center; gap: 8px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; margin-top: 4px; transition: opacity 0.2s; }
@@ -251,9 +276,30 @@
         <button data-v="0">Race<small>Against three rivals</small></button><button data-v="1">Championship<small>Four rounds, points</small></button>
         <button data-v="2">Time trial<small>Chase your best lap</small></button><button data-v="3">Free drive<small>Open road with traffic</small></button>
         <button data-v="4" style="grid-column:1 / -1">Police chase<small>Lose the patrol cars before they box you in</small></button>
+        <button data-v="5" style="grid-column:1 / -1">Race friends online<small>Up to six players, live. Send them a link</small></button>
+      </div>
+      <div id="onlineBox">
+        <h2>Online room</h2>
+        <label class="field">Your name <input id="onName" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Driver"></label>
+        <div id="onOut">
+          <button id="onCreate" class="wide">Create a room</button>
+          <div class="pair"><input id="onCode" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ROOM CODE" aria-label="Room code"><button id="onJoin">Join</button></div>
+        </div>
+        <button id="onCancel" class="wide">Cancel</button>
+        <div id="onMsg" role="status"></div>
+        <div id="onIn">
+          <div class="codeLine">Room <b id="onRoom"></b></div>
+          <button id="onShare" class="wide">Copy invite link</button>
+          <input id="onLink" readonly style="display:none" aria-label="Invite link">
+          <div id="onList"></div>
+          <div id="onPlan"></div>
+          <div class="row" id="onSame"><button data-v="1">Same car for all<small>Everyone drives the host's car</small></button><button data-v="0">Any car<small>Each player picks</small></button></div>
+          <button id="onGo"></button>
+          <div class="pair"><button id="onEnd">End this race</button><button id="onLeave">Leave the room</button></div>
+        </div>
       </div>
       <div id="raceOpts">
-        <h2>Rivals</h2>
+        <h2 id="raceOptsName">Rivals</h2>
         <div class="row" id="levelRow">
           <button data-v="0">Easy</button><button data-v="1">Normal</button><button data-v="2">Hard</button>
         </div>
@@ -287,6 +333,7 @@
       <div class="row" style="margin-top:8px"><button id="wheelBtn">Set up a steering wheel</button><button id="wheelForget">Forget my wheel</button></div>
       <p class="fine"><b>Controller</b> (Xbox / PlayStation): right trigger drives, left trigger brakes, left stick steers. A / ✕ handbrake, X / □ nitro, Y / △ camera, B / ○ back on the road, shoulder buttons change gear, View / Share headlights, Menu / Options pauses.</p>
       </details>
+      <div class="hostOnly">
       <h2>Route</h2>
       <div class="row" id="routeRow"></div>
       <h2>Time and weather</h2>
@@ -295,6 +342,7 @@
       </div>
       <div class="row" id="weatherRow" style="margin-top:8px">
         <button data-v="0">Clear</button><button data-v="1">Rain<small>Puddles, thunder</small></button><button data-v="2">Fog</button><button data-v="3">Changeable</button><button data-v="4">Snow<small>Slippery</small></button>
+      </div>
       </div>
       <h2>Graphics</h2>
       <div class="row" id="qualityRow">
@@ -327,6 +375,7 @@
     <div id="escRow" class="meter"><span>Escape</span><i><u id="escBar" style="background:#3fd06f"></u></i></div>
   </div>
   <div id="bustFx"><b id="bustWord"></b><span id="bustSub"></span></div>
+  <div id="onWait" class="panel hud" style="display:none">Waiting for everyone to load…</div>
   <div id="count"></div>
   <div id="flag" class="hud"></div>
   <div id="wheelSetup"><div>

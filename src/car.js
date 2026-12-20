@@ -354,6 +354,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     // Positive steer = right = yaw decreasing (see the forward vector above).
     const yawRate = (vf / H.wheelbase) * Math.tan(s.steer);
     s.yaw -= yawRate * dt;
+    s.yawRate = -yawRate;                                              // sent to the other players online
     // Too much power in a corner swings the tail out further.
     if (s.spin > 0.1 && Math.abs(vl) > 0.8) s.yaw += clamp(vl, -5, 5) * 0.06 * s.spin * dt;
     s.x += s.vx * dt;
