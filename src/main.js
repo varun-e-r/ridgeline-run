@@ -96,12 +96,17 @@ const audio = createAudio();
 
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
+  if (!w || !h) return;
+  // small windows and touch screens get the compact dials and map
+  document.body.classList.toggle('compact', document.body.classList.contains('touch') || h < 620 || w < 900);
   renderer.setSize(w, h, false);
   post?.setSize(w, h, renderer.getPixelRatio());
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 250));   // phones report the new size late
+window.visualViewport?.addEventListener('resize', resize);
 resize();
 
 // ---------- input ----------
@@ -116,7 +121,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' || e.code === 'KeyP') { setMenu(!menuOpen); return; }
   if (replay.playing) { if (e.code === 'Escape' || e.code === 'Enter') replay.stop(); else if (e.code === 'KeyS') note(replay.slow() ? 'Slow motion' : 'Normal speed'); return; }
   if (resultsOpen) { if (e.code === 'Enter') startSession(); return; }
-  if (menuOpen) { if (e.code === 'Enter') go(); return; }
+  if (menuOpen) { if (e.code === 'Enter' && !upright()) go(); return; }
   keys.add(e.code);
   if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') shiftQueue = 1;
   if (e.code === 'KeyQ' || e.code === 'ControlLeft') shiftQueue = -1;
@@ -137,7 +142,55 @@ window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
 
 // Touch screens: on-screen pedals and steering, shown after the first touch.
-window.addEventListener('touchstart', () => document.body.classList.add('touch'), { once: true, passive: true });
+window.addEventListener('touchstart', () => { document.body.classList.add('touch'); resize(); }, { once: true, passive: true });
+if (window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches) document.body.classList.add('touch');
+
+// Full screen. Phones also get turned sideways where the browser allows it. iPhones cannot go
+// full screen from a page, so they are told how to add the game to the home screen instead.
+const fsRoot = document.documentElement;
+const fsOn = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+const standalone = () => window.matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone === true;
+const isTouch = () => document.body.classList.contains('touch');
+async function enterFullscreen(quiet = false) {
+  if (standalone()) return true;
+  const req = fsRoot.requestFullscreen || fsRoot.webkitRequestFullscreen;
+  if (!req) { if (!quiet) document.getElementById('fsHint').classList.add('show'); return false; }
+  try {
+    if (!fsOn()) await req.call(fsRoot, { navigationUI: 'hide' });
+    if (isTouch()) await screen.orientation?.lock?.('landscape').catch(() => {});
+    return true;
+  } catch { return false; }
+}
+function leaveFullscreen() { (document.exitFullscreen || document.webkitExitFullscreen)?.call(document); }
+function toggleFullscreen() { if (fsOn()) leaveFullscreen(); else enterFullscreen(); }
+function syncFullscreen() {
+  document.getElementById('fsBtn').textContent = fsOn() ? 'Leave full screen' : 'Full screen';
+  document.getElementById('fsRow').style.display = standalone() ? 'none' : '';
+  setTimeout(resize, 100);
+}
+document.addEventListener('fullscreenchange', syncFullscreen);
+document.addEventListener('webkitfullscreenchange', syncFullscreen);
+document.getElementById('fsBtn').addEventListener('click', toggleFullscreen);
+document.getElementById('fsTouch').addEventListener('pointerdown', (e) => { e.preventDefault(); toggleFullscreen(); });
+syncFullscreen();
+
+// A phone held upright: the menu works, but driving waits until it is turned sideways.
+const portraitQuery = window.matchMedia('(orientation: portrait)');
+const upright = () => isTouch() && portraitQuery.matches;
+function syncPortrait() {
+  document.body.classList.toggle('portrait', portraitQuery.matches);
+  if (upright() && !menuOpen) setMenu(true);
+}
+portraitQuery.addEventListener('change', syncPortrait);
+document.body.classList.toggle('portrait', portraitQuery.matches);
+resize();
+// Drive on a phone: go full screen and sideways first, then start.
+async function driveFromTouch(start) {
+  await enterFullscreen(true);
+  for (let i = 0; i < 8 && upright(); i++) await new Promise((r) => setTimeout(r, 100));   // the turn takes a moment
+  if (upright()) { const h = document.getElementById('turnHint'); h.classList.remove('nudge'); void h.offsetWidth; h.classList.add('nudge'); h.scrollIntoView({ block: 'nearest' }); return; }
+  start();
+}
 for (const b of document.querySelectorAll('#touch [data-k]')) {
   const code = b.dataset.k;
   const press = (e) => {
@@ -676,8 +729,8 @@ function changeRoute(v, autoStart) {
 }
 // The big button: start a new event, or carry on with the one in progress.
 function go() { if (!started || dirty) startSession(); else setMenu(false); }
-el('go').addEventListener('click', () => { audio.start(); go(); });
-el('go2').addEventListener('click', () => { audio.start(); startSession(); });
+el('go').addEventListener('click', () => { audio.start(); if (isTouch()) driveFromTouch(go); else go(); });
+el('go2').addEventListener('click', () => { audio.start(); if (isTouch()) driveFromTouch(startSession); else startSession(); });
 el('resAgain').addEventListener('click', () => startSession());
 el('resMenu').addEventListener('click', () => { showResults(false); dirty = true; setMenu(true); });
 el('resReplay').addEventListener('click', () => replay.play());

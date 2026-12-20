@@ -2,12 +2,20 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#10151a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Ridgeline Run">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <title>Ridgeline Run</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #10151a; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #10151a; overscroll-behavior: none; touch-action: manipulation; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+    body { position: fixed; inset: 0; }
     body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #fff; }
-    canvas#world { display: block; width: 100vw; height: 100vh; }
+    canvas#world { display: block; position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
     .panel {
       position: fixed; background: rgba(12, 18, 24, 0.55); backdrop-filter: blur(6px);
       border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 10px 14px;
@@ -78,17 +86,17 @@
     body.replay .hud:not(#note) { opacity: 0; }
     #touch { display: none; position: fixed; inset: 0; pointer-events: none; z-index: 5; touch-action: none; user-select: none; -webkit-user-select: none; }
     body.touch #touch { display: block; }
-    body.touch #help { display: none; }
-    body.touch #dial { right: 134px; top: 12px; bottom: auto; width: 110px; height: 110px; }
-    body.touch #map { width: 110px; height: 110px; right: 12px; top: 12px; }
-    body.touch #note { top: 72px; }
+    body.compact #help { display: none; }
+    body.compact #dial { right: 134px; top: 12px; bottom: auto; width: 110px; height: 110px; }
+    body.compact #map { width: 110px; height: 110px; right: 12px; top: 12px; }
+    body.compact #note { top: 72px; }
     body.menu #touch, body.replay #touch { display: none; }
     #touch button { position: absolute; pointer-events: auto; width: 76px; height: 76px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35);
       background: rgba(15,18,24,0.45); color: #fff; font-size: 26px; touch-action: none; }
     #touch button.down { background: rgba(255,179,71,0.45); }
     #touch button.small { width: 50px; height: 50px; font-size: 15px; }
     #menuBox h2 { margin-top: 12px; }
-    #menuBox { max-height: 94vh; overflow-y: auto; box-sizing: border-box; }
+    #menuBox { max-height: 94vh; max-height: 94dvh; overflow-y: auto; box-sizing: border-box; touch-action: pan-y; overscroll-behavior: contain; }
     #menuKeys { margin-top: 14px; font-size: 12px; opacity: 0.7; line-height: 1.8; }
     #touch .gear { display: none; }
   body.manual #touch .gear { display: block; }
@@ -97,13 +105,61 @@
   #setupBox summary small { text-transform: none; letter-spacing: 0; opacity: 0.7; margin-left: 6px; }
   #setupBox .row:first-of-type { margin-top: 6px; }
   #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 55%, rgba(0,0,0,0.32) 100%); }
-  #crack { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; opacity: 0; transition: opacity 0.3s; filter: drop-shadow(0 0 1px rgba(0,0,0,0.6)); }
+  #crack { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity 0.3s; filter: drop-shadow(0 0 1px rgba(0,0,0,0.6)); }
   #flag { position: fixed; left: 50%; top: 58px; transform: translateX(-50%); padding: 6px 16px 6px 44px; border-radius: 8px; font-size: 14px; font-weight: 700; letter-spacing: 0.04em; opacity: 0; transition: opacity 0.25s; pointer-events: none; background: rgba(10,14,18,0.78); }
   #flag.show { opacity: 1; }
   #flag::before { content: ''; position: absolute; left: 12px; top: 50%; width: 22px; height: 15px; margin-top: -8px; border-radius: 2px; background: #ddd; }
   #flag.yellow::before { background: #ffd21f; } #flag.green::before { background: #2fc45a; } #flag.white::before { background: #fff; }
   #flag.chequered::before { background: conic-gradient(#111 25%, #fff 0 50%, #111 0 75%, #fff 0) 0 0 / 8px 8px; }
-  body.touch #flag { top: 108px; }
+  body.compact #flag { top: 108px; }
+
+  /* ---- phones and tablets ---- */
+  #touch { inset: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  #laps, #racePos, #help { left: max(20px, env(safe-area-inset-left)); }
+  #fsRow { display: flex; gap: 8px; margin-top: 8px; }
+  #fsBtn { flex: 1; font: inherit; color: #fff; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2); border-radius: 10px; padding: 9px; cursor: pointer; }
+  #fsBtn:hover { background: rgba(255,255,255,0.15); }
+  #fsHint, #turnHint { display: none; margin-top: 10px; font-size: 13px; line-height: 1.5; padding: 9px 12px; border-radius: 10px; background: rgba(255,179,71,0.16); border: 1px solid rgba(255,179,71,0.5); }
+  #fsHint.show { display: block; }
+  body.touch.portrait #turnHint { display: block; }
+  #turnHint.nudge { animation: nudge 0.5s; }
+  @keyframes nudge { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+  body.touch #menuKeys { display: none; }
+  #resultsBox { max-height: 92vh; max-height: 92dvh; overflow-y: auto; box-sizing: border-box; }
+  #count { font-size: clamp(64px, 22vh, 140px); }
+  body.compact #dial { right: max(134px, calc(env(safe-area-inset-right) + 122px)); }
+  body.compact #map { right: max(12px, env(safe-area-inset-right)); }
+  body.compact #laps { top: 12px; padding: 7px 11px; }
+  body.compact #racePos { top: 128px; padding: 6px 11px; }
+  /* narrow screens (a phone held upright): menu rows wrap so the labels fit */
+  @media (max-width: 520px) {
+    #menu { padding: 0 3vw; }
+    #menuBox { width: 94vw; padding: 16px 16px 18px; border-radius: 14px; }
+    #menuBox h1 { font-size: 26px; }
+    #menuBox h1 #credits { margin-top: 9px; }
+    .row button { padding: 9px 7px; font-size: 14px; }
+    .row button small { font-size: 11px; }
+    #timeRow, #weatherRow, #qualityRow { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
+    #paintRow { grid-template-columns: repeat(5, 1fr) !important; }
+    #paintRow > :first-child { grid-column: 1 / -1; }
+  }
+  /* short screens (a phone held sideways): everything a size smaller */
+  @media (max-height: 480px) {
+    #menu { place-items: center start; }
+    #menuBox { padding: 14px 18px; max-height: 96vh; max-height: 96dvh; }
+    #menuBox h1 { font-size: 24px; } #menuBox p { margin-bottom: 8px; } #menuBox h2 { margin: 9px 0 5px; }
+    .row button { padding: 7px 8px; font-size: 14px; }
+    #go { margin-top: 12px; padding: 10px; }
+    #resultsBox { padding: 14px 20px; } #resultsBox h1 { font-size: 22px; } #resultsBox td { padding: 4px; }
+    body.compact #laps { font-size: 13px; } body.compact #laps b { font-size: 17px; } body.compact #dist { display: none; }
+    body.compact #racePos { top: 90px; font-size: 13px; } body.compact #racePos b { font-size: 19px; }
+    #touch button { width: 68px; height: 68px; }
+    #touch button.small { width: 46px; height: 46px; font-size: 14px; }
+  }
+  @media (max-height: 350px) {
+    body.compact #dial, body.compact #map { width: 86px; height: 86px; }
+    body.compact #dial { right: max(108px, calc(env(safe-area-inset-right) + 98px)); }
+  }
 </style>
 </head>
 <body>
@@ -118,7 +174,8 @@
     <button data-k="KeyX" class="small" style="right:92px;bottom:172px" aria-label="Nitro">N₂O</button>
     <button data-k="KeyE" data-tap="1" class="small gear" style="right:92px;bottom:112px" aria-label="Gear up">+</button>
     <button data-k="KeyQ" data-tap="1" class="small gear" style="right:153px;bottom:112px" aria-label="Gear down">−</button>
-    <button data-k="Escape" class="small" style="left:50%;top:14px;margin-left:-25px" aria-label="Pause">II</button>
+    <button data-k="Escape" class="small" style="left:50%;top:14px;margin-left:-52px" aria-label="Pause">II</button>
+    <button id="fsTouch" class="small" style="left:50%;top:14px;margin-left:6px" aria-label="Full screen">⛶</button>
   </div>
   <canvas id="world" aria-label="Ridgeline Run driving prototype"></canvas>
   <div id="vignette"></div>
@@ -183,6 +240,9 @@
       </div>
       <button id="go">Drive</button>
       <button id="go2">Start again</button>
+      <div id="turnHint">Turn your phone sideways to drive.</div>
+      <div id="fsRow"><button id="fsBtn">Full screen</button></div>
+      <div id="fsHint">This browser cannot go full screen from a button. Tap Share, then <b>Add to Home Screen</b>, and open the game from that icon: it then fills the whole screen.</div>
       <div id="menuKeys">
         <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive &nbsp; <kbd>Space</kbd> handbrake &nbsp; <kbd>C</kbd> camera<br>
         <kbd>L</kbd> headlights &nbsp; <kbd>N</kbd> time of day &nbsp; <kbd>R</kbd> reset &nbsp; <kbd>M</kbd> sound &nbsp; <kbd>B</kbd> music &nbsp; <kbd>Esc</kbd> pause
