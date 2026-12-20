@@ -3,6 +3,7 @@
 // (see public/assets/CREDITS.md).
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, WATER_Y, WORLD_RADIUS, smoothstep } from './track.js';
 import { makeRng, createChunker, createColliders, roadInfo, buildRails, buildSigns, buildGantry, buildVillages, buildRocks, buildGrass, buildTrackside } from './scenery.js';
 
@@ -154,6 +155,168 @@ function buildTerrain(track, assets) {
   return mesh;
 }
 
+// Years of use, on a see-through background: darker lines where the tyres run, patches of newer
+// tarmac, cracks (some sealed with tar), oil stains and joints. One picture covers 48 m of road.
+function wearTexture(maxAniso) {
+  const W = 512, H = 2048, M = W / 9;      // M = pixels in a metre across the road
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const rnd = makeRng(41);
+  // uneven colour: big soft lighter and darker areas
+  for (let i = 0; i < 46; i++) {
+    const x = rnd() * W, y = 120 + rnd() * (H - 240), r = 40 + rnd() * 120, light = rnd() < 0.45;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, light ? 'rgba(190,188,180,0.10)' : 'rgba(12,12,14,0.16)');
+    gr.addColorStop(1, light ? 'rgba(190,188,180,0)' : 'rgba(12,12,14,0)');
+    g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  // patches of newer, darker tarmac with a tar edge
+  for (let i = 0; i < 5; i++) {
+    const w = (1.2 + rnd() * 2.2) * M, h = 90 + rnd() * 260, x = 30 + rnd() * (W - 60 - w), y = 60 + rnd() * (H - 120 - h);
+    g.fillStyle = `rgba(14,14,16,${0.2 + rnd() * 0.14})`; g.fillRect(x, y, w, h);
+    g.strokeStyle = 'rgba(6,6,8,0.55)'; g.lineWidth = 2.5; g.strokeRect(x, y, w, h);
+  }
+  // where the tyres run: two darker, smoother lines in each lane, wandering a little
+  for (const x0 of [-3.05, -1.45, 1.45, 3.05]) {
+    const turns = 2 + Math.floor(rnd() * 3), ph = rnd() * 6;
+    for (let y = 0; y < H; y += 4) {
+      const x = W / 2 + x0 * M + Math.sin((y / H) * Math.PI * 2 * turns + ph) * 5;
+      const gr = g.createLinearGradient(x - 20, 0, x + 20, 0);
+      gr.addColorStop(0, 'rgba(10,10,12,0)'); gr.addColorStop(0.5, 'rgba(10,10,12,0.2)'); gr.addColorStop(1, 'rgba(10,10,12,0)');
+      g.fillStyle = gr; g.fillRect(x - 20, y, 40, 4);
+    }
+  }
+  // oil and drips down the middle of each lane
+  for (let i = 0; i < 26; i++) {
+    const x = W / 2 + (rnd() < 0.5 ? -1 : 1) * 2.25 * M + (rnd() - 0.5) * 30, y = 40 + rnd() * (H - 80), r = 5 + rnd() * rnd() * 34;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, 'rgba(8,8,10,0.42)'); gr.addColorStop(1, 'rgba(8,8,10,0)');
+    g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  // cracks: thin wandering lines, every third one sealed with a wider line of tar
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  for (let i = 0; i < 30; i++) {
+    let x = 20 + rnd() * (W - 40), y = 60 + rnd() * (H - 120), a = rnd() * Math.PI * 2;
+    const sealed = i % 3 === 0;
+    g.strokeStyle = sealed ? 'rgba(5,5,7,0.8)' : 'rgba(10,10,12,0.6)';
+    g.lineWidth = sealed ? 4 : 1.3;
+    g.beginPath(); g.moveTo(x, y);
+    for (let k = 0, n = 8 + rnd() * 22; k < n; k++) {
+      a += (rnd() - 0.5) * 0.9;
+      x += Math.cos(a) * 9; y += Math.sin(a) * 9;
+      if (x < 6 || x > W - 6 || y < 20 || y > H - 20) break;
+      g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+  // joints straight across, where one day's laying met the next
+  for (const y of [H * 0.27, H * 0.74]) { g.fillStyle = 'rgba(6,6,8,0.5)'; g.fillRect(0, y, W, 2.5); g.fillStyle = 'rgba(14,14,16,0.12)'; g.fillRect(0, y, W, 240); }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 0.25);
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+// Where rain collects: white where there is standing water. Mostly along the edges, in the
+// hollows the tyres have worn, and a few across a lane. One picture covers 96 m.
+function puddleTexture(maxAniso) {
+  const W = 256, H = 2048;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  const rnd = makeRng(77);
+  for (let i = 0; i < 70; i++) {
+    const edge = rnd() < 0.6;
+    const x = edge ? (rnd() < 0.5 ? 8 + rnd() * 34 : W - 8 - rnd() * 34) : W / 2 + [-3.05, -1.45, 1.45, 3.05][Math.floor(rnd() * 4)] * (W / 9) + (rnd() - 0.5) * 12;
+    const y = 80 + rnd() * (H - 160);
+    // a puddle is a few overlapping soft blobs, longer along the road than across it
+    for (let k = 0, n = 2 + Math.floor(rnd() * 4); k < n; k++) {
+      const bx = x + (rnd() - 0.5) * 14, by = y + (rnd() - 0.5) * 70, r = 7 + rnd() * 13;
+      g.save(); g.translate(bx, by); g.scale(1, 2.4 + rnd() * 2);
+      const gr = g.createRadialGradient(0, 0, 0, 0, 0, r);
+      gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.62, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill();
+      g.restore();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 0.125);
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+// Loose stones for the strip between the tarmac and the grass, fading out raggedly into the grass.
+function gravelTexture(maxAniso) {
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  const rnd = makeRng(58);
+  g.fillStyle = '#7d766a'; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 9000; i++) {
+    const v = 70 + rnd() * 120, w = 0.8 + rnd() * rnd() * 3.4;
+    g.fillStyle = `rgb(${v + 8},${v + 2},${v - 8})`;
+    g.fillRect(rnd() * S, rnd() * S, w, w * (0.6 + rnd() * 0.8));
+  }
+  // dirt worked in near the grass, then nothing: the edge is broken up, not a ruled line
+  const dirt = g.createLinearGradient(0, 0, S, 0);
+  dirt.addColorStop(0.35, 'rgba(70,58,40,0)'); dirt.addColorStop(1, 'rgba(70,58,40,0.75)');
+  g.fillStyle = dirt; g.fillRect(0, 0, S, S);
+  g.globalCompositeOperation = 'destination-out';
+  const fade = g.createLinearGradient(0, 0, S, 0);
+  fade.addColorStop(0.5, 'rgba(0,0,0,0)'); fade.addColorStop(1, 'rgba(0,0,0,1)');
+  g.fillStyle = fade; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 2600; i++) {
+    const x = S * (0.4 + Math.pow(rnd(), 0.6) * 0.6), r = 1 + rnd() * 5;
+    g.fillStyle = `rgba(0,0,0,${0.3 + rnd() * 0.6})`;
+    g.beginPath(); g.arc(x, rnd() * S, r, 0, Math.PI * 2); g.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+const SHOULDER = 1.5;   // metres of gravel beside the tarmac
+function buildShoulders(track, maxAniso) {
+  const { N, px, py, pz } = track;
+  const pos = [], uv = [], idx = [];
+  for (const side of [-1, 1]) {
+    const base = pos.length / 3;
+    let dist = 0;
+    for (let k = 0; k <= N; k++) {
+      const i = k % N, a = (i - 1 + N) % N, b = (i + 1) % N;
+      let fx = px[b] - px[a], fz = pz[b] - pz[a];
+      const L = Math.hypot(fx, fz);
+      fx /= L; fz /= L;
+      const rx = -fz * side, rz = fx * side;
+      if (k > 0) dist += Math.hypot(px[i] - px[a], pz[i] - pz[a]);
+      const ix = px[i] + rx * (ROAD_HALF - 0.08), iz = pz[i] + rz * (ROAD_HALF - 0.08);
+      const ox = px[i] + rx * (ROAD_HALF + SHOULDER), oz = pz[i] + rz * (ROAD_HALF + SHOULDER);
+      pos.push(ix, py[i] + 0.03, iz, ox, Math.min(py[i] + 0.03, track.groundHeight(ox, oz, i) + 0.035), oz);
+      uv.push(0, dist / 3, 1, dist / 3);
+      if (k < N) { const o = base + k * 2; if (side > 0) idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2); else idx.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    map: gravelTexture(maxAniso), transparent: true, depthWrite: false, roughness: 1, side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  }));
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
 function buildRoad(track, assets, maxAniso) {
   const { N, px, py, pz } = track;
   const verts = new Float32Array((N + 1) * 2 * 3);
@@ -196,8 +359,23 @@ function buildRoad(track, assets, maxAniso) {
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide,
   }));
   lines.receiveShadow = true;
+  // Layer 1b: wear, between the tarmac and the paint.
+  const wear = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    map: wearTexture(maxAniso), transparent: true, depthWrite: false, roughness: 0.8,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, side: THREE.DoubleSide,
+  }));
+  wear.receiveShadow = true;
+  // Layer 3: standing water, only there when the road is wet. It mirrors the sky and the lights.
+  const puddles = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    name: 'puddles', color: '#59636c', alphaMap: puddleTexture(maxAniso), transparent: true, opacity: 0, depthWrite: false,
+    roughness: 0.03, metalness: 0.75, envMapIntensity: 1.6,
+    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, side: THREE.DoubleSide,
+  }));
+  puddles.visible = false;
+  puddles.receiveShadow = true;
   const g = new THREE.Group();
-  g.add(asphalt, lines);
+  g.add(asphalt, wear, lines, puddles);
+  g.userData.puddles = puddles;
   return g;
 }
 
@@ -222,8 +400,9 @@ function buildStartLine(track) {
 function branchTexture(maxAniso) {
   const W = 256, H = 512;
   const c = document.createElement('canvas');
-  c.width = W; c.height = H;
+  c.width = W * 2; c.height = H * 2;   // drawn at twice the size, so the needles are fine, not brush strokes
   const g = c.getContext('2d');
+  g.scale(2, 2);
   const rnd = makeRng(99);
   g.lineCap = 'round';
   const greens = ['#16301a', '#1d3d1f', '#274d24', '#31602b', '#3f7434', '#52883f'];
@@ -237,7 +416,7 @@ function branchTexture(maxAniso) {
         const a = Math.atan2(uy, ux) + side * (0.75 + rnd() * 0.5);
         const l = len * (0.7 + rnd() * 0.6);
         g.strokeStyle = greens[Math.floor(rnd() * rnd() * greens.length * 1.6) % greens.length];
-        g.lineWidth = 2.2 + rnd() * 1.4;
+        g.lineWidth = 0.9 + rnd() * 0.9;
         g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
       }
     }
@@ -254,12 +433,21 @@ function branchTexture(maxAniso) {
     for (const side of [-1, 1]) {
       const jitter = (rnd() - 0.5) * 8;
       const ex = cx + side * reach * (0.85 + rnd() * 0.3), ey = y - reach * 0.55 + jitter;
-      twig(cx, y, ex, ey, 2);
-      needles(cx, y, ex, ey, 16, 4);
+      twig(cx, y, ex, ey, 1.6);
+      needles(cx, y, ex, ey, 13, 2.2);
+      // smaller twigs off each side twig, so the branch is full rather than a comb
+      for (let t = 0.3; t < 0.95; t += 0.22) {
+        const bx = cx + (ex - cx) * t, by = y + (ey - y) * t, l = reach * (0.34 - t * 0.14);
+        for (const up of [-1, 1]) {
+          const tx = bx + side * l * 0.55, ty = by + up * l * 0.8 - l * 0.25;
+          twig(bx, by, tx, ty, 1);
+          needles(bx, by, tx, ty, 9, 2.2);
+        }
+      }
     }
   }
-  twig(cx, H, cx, 22, 4);
-  needles(cx, H - 10, cx, 14, 12, 4);
+  twig(cx, H, cx, 22, 3);
+  needles(cx, H - 10, cx, 14, 11, 2.2);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = Math.min(4, maxAniso);
@@ -317,6 +505,126 @@ function firFoliageGeometry(levels, perRing, seed) {
   return geo;
 }
 
+// A clump of leaves on a see-through background, for broadleaf trees and bushes.
+function leafTexture(maxAniso) {
+  const S = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  const rnd = makeRng(314);
+  g.lineCap = 'round';
+  // a few twigs from the middle
+  for (let i = 0; i < 9; i++) {
+    const a = rnd() * Math.PI * 2, l = 90 + rnd() * 120;
+    g.strokeStyle = '#33271b'; g.lineWidth = 1.5 + rnd() * 2;
+    g.beginPath(); g.moveTo(S / 2, S / 2); g.quadraticCurveTo(S / 2 + Math.cos(a + 0.4) * l * 0.5, S / 2 + Math.sin(a + 0.4) * l * 0.5, S / 2 + Math.cos(a) * l, S / 2 + Math.sin(a) * l); g.stroke();
+  }
+  // leaves: dark ones underneath first, the sunlit ones last
+  const N = 1500;
+  for (let i = 0; i < N; i++) {
+    const f = i / N;
+    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * (S * 0.47) * (0.75 + 0.25 * Math.sin(a * 5 + 1));   // a lumpy outline
+    const x = S / 2 + Math.cos(a) * r, y = S / 2 + Math.sin(a) * r;
+    const l = 26 + f * 34 + rnd() * 12;
+    g.fillStyle = `hsl(${92 + rnd() * 26}, ${38 + rnd() * 22}%, ${l * 0.62}%)`;
+    g.save(); g.translate(x, y); g.rotate(rnd() * Math.PI);
+    g.beginPath(); g.ellipse(0, 0, 7 + rnd() * 6, 3.2 + rnd() * 2.6, 0, 0, Math.PI * 2); g.fill();
+    g.restore();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(4, maxAniso);
+  return tex;
+}
+
+// Bark: upright furrows. pale = a birch, white with dark marks.
+function barkTexture(pale) {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 256;
+  const g = c.getContext('2d');
+  const rnd = makeRng(pale ? 21 : 20);
+  g.fillStyle = pale ? '#d9d6cc' : '#4a382a'; g.fillRect(0, 0, 128, 256);
+  if (pale) {
+    for (let i = 0; i < 70; i++) { g.fillStyle = `rgba(30,28,26,${0.35 + rnd() * 0.5})`; g.fillRect(rnd() * 128, rnd() * 256, 6 + rnd() * 26, 1.5 + rnd() * 4); }
+  } else {
+    for (let i = 0; i < 260; i++) {
+      const v = rnd();
+      g.fillStyle = v < 0.6 ? `rgba(22,15,10,${0.25 + rnd() * 0.4})` : `rgba(140,112,84,${0.12 + rnd() * 0.2})`;
+      g.fillRect(rnd() * 128, rnd() * 256, 1.5 + rnd() * 3.5, 14 + rnd() * 60);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 3);
+  return tex;
+}
+
+// The crown of a broadleaf tree or a bush: flat leaf clumps scattered through a few rounded
+// lobes, each facing roughly outwards. Shaded as one rounded mass, darker inside and underneath.
+function crownGeometry(lobes, cards, size, seed) {
+  const rnd = makeRng(seed);
+  const pos = [], nor = [], uv = [], col = [], idx = [];
+  const d = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3(), n = new THREE.Vector3(), t = new THREE.Vector3();
+  let lowest = 1e9, highest = -1e9;
+  for (const [, cy, , r] of lobes) { lowest = Math.min(lowest, cy - r); highest = Math.max(highest, cy + r); }
+  for (let i = 0; i < cards; i++) {
+    const [cx, cy, cz, r] = lobes[i % lobes.length];
+    d.set(rnd() * 2 - 1, rnd() * 2 - 0.7, rnd() * 2 - 1).normalize();       // more of them on top than underneath
+    const rr = 0.5 + 0.5 * Math.sqrt(rnd());
+    const x = cx + d.x * r * rr, y = cy + d.y * r * rr * 0.9, z = cz + d.z * r * rr;
+    // the clump faces outwards, tipped at random so no two line up
+    n.copy(d).add(t.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(1.1)).normalize();
+    u.set(n.z, 0, -n.x); if (u.lengthSq() < 1e-4) u.set(1, 0, 0); u.normalize();
+    v.crossVectors(n, u);
+    const h = size * (0.8 + rnd() * 0.45) * 0.5;
+    const o = pos.length / 3;
+    for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) pos.push(x + (u.x * a + v.x * b) * h, y + (u.y * a + v.y * b) * h, z + (u.z * a + v.z * b) * h);
+    uv.push(0, 0, 1, 0, 0, 1, 1, 1);
+    t.set(d.x * 0.8, d.y * 0.8 + 0.55, d.z * 0.8).normalize();
+    const shade = (0.45 + 0.55 * rr) * (0.62 + 0.38 * ((y - lowest) / (highest - lowest)));
+    for (let k = 0; k < 4; k++) { nor.push(t.x, t.y, t.z); col.push(shade, shade, shade); }
+    idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.setIndex(idx);
+  return geo;
+}
+
+// A trunk that divides into a few boughs under the crown.
+function boughGeometry() {
+  const parts = [new THREE.CylinderGeometry(0.13, 0.32, 6.6, 8).translate(0, 3.3, 0)];
+  for (const [yaw, tilt, y, len] of [[0.4, 0.7, 4.0, 3.6], [2.5, 0.8, 4.7, 3.2], [4.4, 0.6, 5.2, 3.4], [5.6, 0.95, 3.5, 2.6]]) {
+    parts.push(new THREE.CylinderGeometry(0.04, 0.12, len, 6).translate(0, len / 2, 0).rotateZ(tilt).rotateY(yaw).translate(0, y, 0));
+  }
+  return mergeGeometries(parts);
+}
+
+// Leaves and branches move a little in the wind: more the higher up they are.
+export const wind = { value: 0 };
+function leafy(mat) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWind = wind;
+    shader.vertexShader = 'uniform float uWind;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        float wph = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.23;
+      #else
+        float wph = 0.0;
+      #endif
+      float wamp = max(0.0, position.y) * 0.012;
+      transformed.x += sin(uWind * 1.1 + wph) * wamp + sin(uWind * 3.3 + wph + position.y * 1.3) * 0.03 * uv.y;
+      transformed.z += cos(uWind * 0.9 + wph * 1.3) * wamp * 0.8 + cos(uWind * 2.9 + wph + position.x) * 0.02 * uv.y;`);
+    // Cards are seen from both sides; keep the same soft shading on the back instead of flipping it dark.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
+      THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
+  };
+  return mat;
+}
+
 function buildTrees(track, maxAniso, colliders) {
   const rnd = makeRng(2026);
   const NEAR = 55;       // trees within this distance of the road get the detailed version
@@ -326,17 +634,28 @@ function buildTrees(track, maxAniso, colliders) {
     map: branchTexture(maxAniso), vertexColors: true, roughness: 0.9, metalness: 0,
     alphaTest: 0.35, alphaToCoverage: true, side: THREE.DoubleSide, envMapIntensity: 0.7,
   });
-  // Cards are seen from both sides; keep the same soft shading on the back instead of flipping it dark.
-  foliageMat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
-      THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
-  };
+  leafy(foliageMat);
+  const leafMat = leafy(new THREE.MeshStandardMaterial({
+    map: leafTexture(maxAniso), vertexColors: true, roughness: 0.85, metalness: 0,
+    alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide, envMapIntensity: 0.7,
+  }));
   const trunkGeo = new THREE.CylinderGeometry(0.05, 0.24, 9.6, 6).translate(0, 4.8, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#3b2c21', roughness: 1 });
+  const trunkMat = new THREE.MeshStandardMaterial({ map: barkTexture(false), roughness: 1 });
+  const birchMat = new THREE.MeshStandardMaterial({ map: barkTexture(true), roughness: 0.9 });
+  const boughs = boughGeometry();
+  const CROWN = [[0, 7.3, 0, 3.0], [1.7, 6.0, 0.9, 2.2], [-1.5, 6.3, 1.2, 2.1], [0.2, 5.9, -1.8, 2.2], [0, 9.0, 0.2, 1.9]];
+  const crownNear = crownGeometry(CROWN, 70, 3.3, 31), crownFar = crownGeometry(CROWN, 26, 4.4, 32);
+  const bushGeo = crownGeometry([[0, 0.8, 0, 1.0], [0.8, 0.6, 0.3, 0.75], [-0.6, 0.55, -0.5, 0.8]], 14, 1.5, 33);
 
+  // 0, 1: firs near and far. 2, 3: broadleaf. 4, 5: birch (pale trunk). 6: bushes.
   const kinds = [
-    { geo: firFoliageGeometry(16, 6, 11), chunks: createChunker(160), count: 0 }, // near the road: detailed
-    { geo: firFoliageGeometry(9, 5, 12), chunks: createChunker(260), count: 0 },  // far away: simpler
+    { parts: [[firFoliageGeometry(16, 6, 11), foliageMat, true], [trunkGeo, trunkMat, false]], chunks: createChunker(160), count: 0 },
+    { parts: [[firFoliageGeometry(9, 5, 12), foliageMat, true], [trunkGeo, trunkMat, false]], chunks: createChunker(260), count: 0 },
+    { parts: [[crownNear, leafMat, true], [boughs, trunkMat, false]], chunks: createChunker(160), count: 0 },
+    { parts: [[crownFar, leafMat, true], [boughs, trunkMat, false]], chunks: createChunker(260), count: 0 },
+    { parts: [[crownNear, leafMat, true], [boughs, birchMat, false]], chunks: createChunker(160), count: 0 },
+    { parts: [[crownFar, leafMat, true], [boughs, birchMat, false]], chunks: createChunker(260), count: 0 },
+    { parts: [[bushGeo, leafMat, true]], chunks: createChunker(120), count: 0 },
   ];
 
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
@@ -363,21 +682,47 @@ function buildTrees(track, maxAniso, colliders) {
     if (n.d < ROAD_HALF + 5 || colliders.blocked(x, z)) continue;
     const h = track.heightFrom(n, x, z);
     if (h < WATER_Y + 1.2 || h > 100) continue;
-    const kind = kinds[n.d < NEAR ? 0 : 1];
-    const k = 0.75 + rnd() * 0.85;                    // 7.5 m to 16 m tall
+    // trees grow in stands: broadleaf woods low down, firs taking over higher up
+    const stand = Math.sin(x * 0.006 + 1.7) + Math.sin(z * 0.0045 + 0.3) + Math.sin((x + z) * 0.011);
+    const leafyHere = rnd() < Math.max(0.06, Math.min(0.9, 0.42 + stand * 0.3 - Math.max(0, h - 35) * 0.02));
+    const species = leafyHere ? (rnd() < 0.22 ? 4 : 2) : 0;
+    const kind = kinds[species + (n.d < NEAR ? 0 : 1)];
+    const k = leafyHere ? 0.7 + rnd() * 0.7 : 0.75 + rnd() * 0.85;   // firs 7.5 m to 16 m tall, the others 7 m to 14 m
     p.set(x, h - 0.25, z);
     q.setFromAxisAngle(up, rnd() * Math.PI * 2);
     s.set(k * (0.85 + rnd() * 0.3), k, k * (0.85 + rnd() * 0.3));
     m.compose(p, q, s);
     // slight colour differences between trees: some bluer, some yellower, some darker
-    c.setHSL(0.24 + rnd() * 0.1, 0.25 + rnd() * 0.2, 0.62 + rnd() * 0.25, THREE.SRGBColorSpace);
+    if (!leafyHere) c.setHSL(0.24 + rnd() * 0.1, 0.25 + rnd() * 0.2, 0.62 + rnd() * 0.25, THREE.SRGBColorSpace);
+    else if (species === 4) c.setHSL(0.19 + rnd() * 0.05, 0.32 + rnd() * 0.18, 0.58 + rnd() * 0.2, THREE.SRGBColorSpace);
+    else c.setHSL(0.21 + rnd() * 0.1, 0.25 + rnd() * 0.2, 0.44 + rnd() * 0.26, THREE.SRGBColorSpace);
     kind.chunks.add(x, z, m, c);
     kind.count++;
     total++;
     if (n.d < 40) colliders.addCircle(x, z, 0.3 * k); // trunks near the road are solid
   }
+  // bushes and undergrowth along the verges
+  for (let tries = 0; tries < 5200; tries++) {
+    const i = Math.floor(rnd() * N), b = (i + 1) % N;
+    let fx = px[b] - px[i], fz = pz[b] - pz[i];
+    const L = Math.hypot(fx, fz);
+    fx /= L; fz /= L;
+    const off = (rnd() < 0.5 ? -1 : 1) * (ROAD_HALF + 4.5 + Math.pow(rnd(), 1.5) * 45);
+    const x = px[i] - fz * off, z = pz[i] + fx * off;
+    track.nearest(x, z, -1, n);
+    if (n.d < ROAD_HALF + 4.5 || colliders.blocked(x, z)) continue;
+    const h = track.heightFrom(n, x, z);
+    if (h < WATER_Y + 0.8) continue;
+    const k = 0.6 + rnd() * 1.1;
+    p.set(x, h - 0.1, z);
+    q.setFromAxisAngle(up, rnd() * Math.PI * 2);
+    s.set(k * (0.9 + rnd() * 0.5), k * (0.8 + rnd() * 0.4), k * (0.9 + rnd() * 0.5));
+    c.setHSL(0.2 + rnd() * 0.1, 0.25 + rnd() * 0.2, 0.4 + rnd() * 0.25, THREE.SRGBColorSpace);
+    kinds[6].chunks.add(x, z, m.compose(p, q, s), c);
+    kinds[6].count++;
+  }
   const g = new THREE.Group();
-  for (const k of kinds) g.add(k.chunks.build([[k.geo, foliageMat, true], [trunkGeo, trunkMat, false]], { castShadow: true }));
+  for (const k of kinds) g.add(k.chunks.build(k.parts, { castShadow: true }));
   g.userData.counts = kinds.map((k) => k.count);
   return g;
 }
@@ -467,7 +812,10 @@ export async function buildWorld(scene, track, renderer) {
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   scene.add(buildTerrain(track, assets));
-  scene.add(buildRoad(track, assets, maxAniso));
+  const roadGroup = buildRoad(track, assets, maxAniso);
+  const puddles = roadGroup.userData.puddles;
+  scene.add(roadGroup);
+  scene.add(buildShoulders(track, maxAniso));
   scene.add(buildStartLine(track));
   // Order matters: the village marks out no-build zones that trees, rocks and grass respect.
   let road = null;
@@ -518,9 +866,13 @@ export async function buildWorld(scene, track, renderer) {
       for (const m of villages.userData.wallMats) m.emissiveIntensity = 2.2 * Math.min(1, Math.max(0, (t - 0.35) * 3));
       // a wet road is darker and shiny
       if (road) { road.roughness = 1 - 0.58 * wetRoad; road.color.set('#e0e0e0').lerp(new THREE.Color('#8c8f94'), wetRoad); }
+      // puddles fill once the road is properly wet, and are the last thing to dry
+      puddles.visible = wetRoad > 0.12;
+      puddles.material.opacity = Math.min(1, Math.max(0, (wetRoad - 0.12) * 1.6));
     },
     // keep the shadow area centred on the car
     follow(p) {
+      wind.value = performance.now() / 1000;
       for (const ch of grass.children) { // grass is only drawn near the car
         const b = ch.boundingSphere;
         ch.visible = Math.hypot(b.center.x - p.x, b.center.z - p.z) < 230 + b.radius;
