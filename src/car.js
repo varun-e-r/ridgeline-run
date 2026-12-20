@@ -199,6 +199,34 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     placeOnRoad(n.i);
   }
 
+  // ----- Tyres and fuel -----
+  // Tyres grip best warm (about 65 to 105 degrees). Cold ones slide, overheated ones go greasy, and
+  // worn ones lose grip slowly at first and quickly at the end. Each kind warms and wears differently.
+  const RUBBER = [{ heat: 1, wear: 1 }, { heat: 1.12, wear: 1.55 }, { heat: 1.25, wear: 2.1 }];   // road, sport, wet-weather (on a dry road)
+  function tyreGrip() {
+    const T = api.tyres, t = T.temp;
+    const temp = t < 65 ? 0.9 + 0.1 * Math.max(0, (t - 20) / 45) : t > 105 ? Math.max(0.86, 1 - (t - 105) * 0.0045) : 1;
+    const worn = 1 - 0.13 * T.wear * T.wear - (T.wear > 0.85 ? (T.wear - 0.85) * 0.8 : 0);
+    return temp * worn * (1 - 0.35 * T.flat);
+  }
+  function wearTyres(dt, vf, vl, yawRate, off) {
+    const T = api.tyres, v = Math.abs(vf), kind = RUBBER[T.kind] || RUBBER[0];
+    const corner = Math.min(1.2, Math.abs(vf * yawRate) / H.grip), slide = Math.min(1, Math.abs(vl) / 5);
+    const work = corner * corner * 0.75 + s.brk * Math.min(1, v / 18) * 0.4 + s.spin * 0.7 + slide * 1.1;
+    const wet = api.wetRoad, warm = 22 + (v > 1 ? 34 + 20 * Math.min(1, v / 40) : 0);          // rolling alone keeps them warm
+    const aim = (warm + work * 46 * kind.heat) * (1 - 0.38 * wet);
+    T.temp += (Math.min(150, aim) - T.temp) * (1 - Math.exp(-dt / (aim > T.temp ? 9 : 20)));
+    if (T.rate > 0) {
+      const hot = T.temp > 105 ? 1 + Math.min(0.5, (T.temp - 105) * 0.015) : 1;
+      const dryWet = T.kind === 2 ? lerpN(kind.wear, 0.7, Math.min(1, wet * 1.5)) : kind.wear * (1 - 0.4 * wet);
+      T.wear = Math.min(1, T.wear + T.rate * dt * (v / 30) * (0.0004 + work * 0.0019) * hot * dryWet * (off ? 0.6 : 1));
+      // a tank lasts about six and a half laps of hard driving
+      api.fuel = Math.max(0, api.fuel - T.rate * dt * ((v / track.length) * (0.45 + 0.75 * s.thr + (s.boost ? 0.8 : 0)) + 0.00006) / 6.4);
+    }
+  }
+  const lerpN = (a, b, k) => a + (b - a) * k;
+  function freshTyres(temp = 45) { const T = api.tyres; T.wear = 0; T.temp = temp; T.flat = 0; }
+
   // One physics step.
   // inp = { throttle 0..1, brake 0..1, steer -1..1 (right is +), handbrake, shiftUp, shiftDown, hold }
   function step(dt, inp) {
@@ -221,7 +249,8 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     // Pedals: a foot moves fast, but not instantly.
     s.thr += clamp(inp.throttle - s.thr, -8 * dt, 6 * dt);
     s.brk += clamp(inp.brake - s.brk, -10 * dt, 8 * dt);
-    const hurt = api.damage, grip = H.grip * api.mods.grip;
+    const hurt = api.damage, grip = H.grip * api.mods.grip * tyreGrip();
+    if (api.fuel <= 0) s.thr = Math.min(s.thr, 0.22);       // running on the last drops: just enough to crawl to the pits
     const sp = Math.abs(vf);
     const reversing = vf < -0.5 || (vf <= 0.5 && s.brk > 0 && s.thr < 0.05);
 
@@ -316,6 +345,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     collide(n.lat);
     if (s.impact > 3) { api.damage = Math.min(1, api.damage + (s.impact - 3) * 0.012); dentFrom(hitNx, hitNz, s.impact); } // hard knocks hurt the car
     s.speed = s.vx * fx + s.vz * fz;
+    wearTyres(dt, vf, vl, yawRate, off);
 
     // Sit on the ground: height from the centre, tilt from four points around the car.
     // Uses the same global lookup as the terrain mesh, so the car and the ground always agree,
@@ -622,7 +652,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     });
   }
 
-  const api = { keepInRail, shakeParts, onBreak: null, get parts() { return parts; }, get windows() { return windows; }, people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+  const api = { tyres: { temp: 45, wear: 0, flat: 0, kind: 0, rate: 1 }, fuel: 1, wetRoad: 0, freshTyres, tyreGrip, keepInRail, shakeParts, onBreak: null, get parts() { return parts; }, get windows() { return windows; }, people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;

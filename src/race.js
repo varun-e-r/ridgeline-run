@@ -132,6 +132,7 @@ export function createRace(scene, track, info, envMap) {
   function start({ laps: n = 1, level = 1, playerCar = 0 } = {}) {
     clear();
     laps = n;
+    const stopLap = n >= 7 ? Math.floor(n / 2) : 0;      // rivals stop once, on different laps
     const k = LEVELS[level] ?? LEVELS[1];
     const H = CARS[playerCar].handling;
     DRIVERS.forEach((d, i) => {
@@ -146,6 +147,7 @@ export function createRace(scene, track, info, envMap) {
         name: d.name, car: spec.name, d, mesh, built, spec, hasDriver,
         profile: speedProfile(H.grip * k * d.skill * gripK, H.vmax * (0.9 + 0.08 * d.skill)),
         pull: powertrain(H), power: 0.84 + 0.1 * d.skill, grip: H.grip * gripK, vmax: H.vmax,
+        stopAt: stopLap ? (stopLap + (i % 3) - 1) * N + 26 + [Math.round(11 / ds), Math.round(22 / ds), -Math.round(11 / ds)][i % 3] : null, waitT: 0, fresh: 0,
         u: N - GRID[i][0], lat: GRID[i][1], latRate: 0, passing: null, passSide: 1, slipIn: 20 + Math.random() * 40 * d.skill, wide: 0, braking: false, v: 0, lap: -1, prog: -GRID[i][0], time: 0, done: false, wheelR: spec.wheelR,
       };
       rivals.push(r);
@@ -219,7 +221,8 @@ export function createRace(scene, track, info, envMap) {
       // a little help for whoever is far behind, so the race stays close
       const gapToMe = (r.prog - me.prog) * ds;
       const band = gapToMe > 120 ? 0.94 : gapToMe < -120 ? 1.05 : 1;
-      let target = r.profile[Math.floor(r.u) % N] * band * live;
+      // tyres lose a little with every lap since the last stop
+      let target = r.profile[Math.floor(r.u) % N] * band * live * (1 - 0.03 * Math.min(1, Math.max(0, r.prog - r.fresh) / (6 * N)));
       if (r.done) target = Math.min(target, 20);               // cruise after the flag
       let want = line[Math.floor(r.u) % N] + r.d.home * 0.35;
       // Now and then a driver brakes too late, runs wide and loses time. Better drivers do it less.
@@ -250,6 +253,16 @@ export function createRace(scene, track, info, envMap) {
         }
       }
       if (r.passing) want = r.passing.lat + r.passSide * 2.5;
+      // A long race needs a stop for fuel and tyres: brake for its own box beside the pits, wait, rejoin.
+      if (r.stopAt !== null && !r.done) {
+        const d = (r.stopAt - r.prog) * ds;
+        if (d < 160) {
+          target = Math.min(target, Math.sqrt(Math.max(0, d) * 2 * BRAKE * 0.55));
+          if (d < 75) { want = 3.1; r.passing = null; }
+          if (d < 0.8) { target = 0; r.v = Math.min(r.v, 0.4); r.latRate = 0; }
+          if (d < 1.2 && r.v < 0.6) { r.v = 0; r.waitT += dt; if (r.waitT > 4.6 + r.d.home * 0.3) { r.stopAt = null; r.fresh = r.prog; } }
+        }
+      }
       want = Math.max(-3.1, Math.min(3.1, want));
       const slowing = target < r.v - 0.6;
       if (slowing !== r.braking) { r.braking = slowing; r.built.lights.set({ head: lit, power: 0, env: envLevel, brake: slowing }); }

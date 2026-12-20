@@ -82,7 +82,7 @@ loadPeople().then((people) => {
 }).catch((e) => console.warn('People could not be loaded', e));
 
 // ---------- pit box: stop in it for three seconds to repair, clean and refill the car ----------
-const PIT = { idx: 26, lat: 3.1, t: 0, done: false, braked: false, left: 0 };
+const PIT = { idx: 26, lat: 3.1, need: 3, t: 0, done: false, braked: false, left: 0 };
 {
   const c = document.createElement('canvas'); c.width = 256; c.height = 512;
   const g = c.getContext('2d');
@@ -116,14 +116,16 @@ function updatePit(dt) {
   }
   if (PIT.done) return;
   // whole seconds left, counted down on screen
-  const left = Math.ceil(3 - PIT.t);
+  // how long it takes depends on what there is to do
+  if (PIT.t === 0) PIT.need = 2.6 + (1 - car.fuel) * 2.4 + car.damage * 2;
+  const left = Math.ceil(PIT.need - PIT.t);
   if (PIT.t === 0 || left !== PIT.left) { PIT.left = left; note(`Pit stop — hold still… ${left}`); }
   PIT.t += dt;
-  if (PIT.t > 3) {
+  if (PIT.t > PIT.need) {
     PIT.done = true;
-    car.damage = 0; car.dirt = 0; car.nitro = 1; car.repairBody();
+    car.damage = 0; car.dirt = 0; car.nitro = 1; car.fuel = 1; car.freshTyres(70); car.repairBody();
     audio.beep(880, 0.25);
-    note('Repaired, cleaned and refilled — go!');
+    note('New tyres, full tank, repaired — go!');
   }
 }
 // ---------- flags shown at the top of the screen ----------
@@ -546,6 +548,13 @@ function updateHud() {
   el('damage').textContent = `Car ${health}%`;
   // a badly knocked car has a cracked windscreen, seen from the bonnet and driver's views
   el('crack').style.opacity = cameraMode !== 0 && !menuOpen && !replay.playing ? Math.min(1, Math.max(0, (car.damage - 0.3) * 2.5)) : 0;
+  const T = car.tyres, life = Math.round((1 - T.wear) * 100), hot = T.temp > 108, cold = T.temp < 55;
+  el('tyreInfo').textContent = `Tyres ${life}% · ${Math.round(T.temp)}°${hot ? ' hot' : cold ? ' cold' : ''}`;
+  el('tyreInfo').style.color = life < 18 ? '#ff7a5c' : hot ? '#ffb07a' : cold ? '#9fd0ff' : life < 40 ? '#ffd27a' : '';
+  const fuel = Math.ceil(car.fuel * 100);
+  el('fuelInfo').textContent = fuel > 0 ? `Fuel ${fuel}%` : 'Out of fuel';
+  el('fuelInfo').style.color = fuel < 10 ? '#ff7a5c' : fuel < 25 ? '#ffd27a' : '';
+  el('fuelInfo').style.display = T.rate ? '' : 'none';
   el('damage').style.color = health < 40 ? '#ff7a5c' : health < 75 ? '#ffd27a' : '';
   document.body.classList.toggle('race', race.active);
   document.body.classList.toggle('chase', police.active);
@@ -569,6 +578,15 @@ function updateHud() {
   else countEl.classList.remove('show');
 }
 let goShown = 1;
+// One word of warning each time something runs low. warned: which ones have been given.
+let warned = 0;
+function warnLow() {
+  if (!car.tyres.rate) return;
+  const say = (bit, on, text) => { if (on && !(warned & bit)) { warned |= bit; note(text); audio.beep(520, 0.25); } else if (!on) warned &= ~bit; };
+  say(1, car.fuel < 0.14, 'Low fuel — stop in the yellow PIT box');
+  say(2, car.fuel <= 0, 'Out of fuel — crawl to the pits');
+  say(4, car.tyres.wear > 0.78, 'Tyres nearly worn out — stop in the yellow PIT box');
+}
 
 // ---------- camera ----------
 const camPos = new THREE.Vector3();
@@ -689,6 +707,7 @@ function applyLook(t, w, rain = w === 1 ? 1 : 0, wetRoad = rain) {
   if (dark !== lookDark) { lookDark = dark; car.headlights = dark; }
   car.beamPower = lerp(500, 1700, night);
   car.envLevel = lerp(lerp(1, 0.1, night), 0.05, late) * (rain > 0.3 || w === 2 ? 0.7 : 1);
+  car.tyres.kind = setup.tyres; car.wetRoad = wetRoad;
   car.mods.grip = TYRE_DRY[setup.tyres] * (1 - 0.22 * wetRoad * TYRE_WET[setup.tyres]); // a wet road has less grip
   race.setGrip(1 - 0.2 * wetRoad);
   race.setLights(dark, car.envLevel);
@@ -836,7 +855,7 @@ let menuOpen = true;
 let started = false;
 let dirty = false; // an event setting changed, so the next press starts afresh
 let mode = savedInt('ridgeline-run.mode2', 0, 4, 0);    // 0 race, 1 championship, 2 time trial, 3 free drive, 4 police chase
-let raceLaps = savedInt('ridgeline-run.laps', 1, 3, 1);
+let raceLaps = savedInt('ridgeline-run.laps', 1, 8, 1);
 let level = savedInt('ridgeline-run.level', 0, 2, 1);   // 0 easy, 1 normal, 2 hard
 const carRow = el('carRow');
 CARS.forEach((spec, i) => { const b = document.createElement('button'); b.dataset.v = String(i); carRow.append(b); });
@@ -892,7 +911,9 @@ function startSession() {
   showResults(false);
   replay.clear();
   lap.running = false; lap.time = 0;
-  car.nitro = 1; car.damage = 0; car.dirt = 0; car.repairBody(); wreck.reset(); // repaired and washed before every start
+  car.nitro = 1; car.damage = 0; car.dirt = 0; car.repairBody(); wreck.reset(); car.fuel = 1; car.freshTyres(mode === 2 ? 78 : 48); warned = 0;
+  car.tyres.rate = mode === 2 || mode === 4 ? 0 : 1;            // time trials and chases are run on the same tyres and tank throughout
+  // repaired and washed before every start
   let L = { time, weather }, laps = raceLaps;
   if (mode === 1) {
     if (!champ || champ.round >= ROUNDS.length) champ = { round: 0, points: {} };
@@ -1169,7 +1190,7 @@ function tick(dt, inp) {
   if (r.finalLap) showFlag('white', 'Final lap', 4);
   if (r.hurry) note(`The others have finished — ${r.hurry} seconds to reach the line`);
   if (r.go) showFlag('green', 'Green flag', 2.5);
-  updatePit(dt);
+  updatePit(dt); warnLow();
   // a rival running wide kicks up dust
   for (const o of race.rivals) if (o.wide > 0 && o.wide < 1.6 && Math.abs(o.lat) > 2.9 && Math.random() < 0.5) effects.emit(o.x, o.y + 0.2, o.z, (Math.random() - 0.5) * 2, 1, (Math.random() - 0.5) * 2, 0.7, 1.3, 1, 0.3);
   if (traffic.active) knock(traffic.update(dt, car));
