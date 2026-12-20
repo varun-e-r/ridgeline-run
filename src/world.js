@@ -498,18 +498,24 @@ export async function buildWorld(scene, track, renderer) {
     colliders, info, grass, sun, villages: villages.userData.centres,
     // evening: dim blue light, dark sky, lit windows
     // time: 0 day, 1 evening, 2 night. weather: 0 clear, 1 rain, 2 fog.
-    setLook(time, weather) {
-      const dim = weather === 1 ? 0.45 : weather === 2 ? 0.7 : 1;       // cloud cover
-      scene.backgroundIntensity = [1, 0.06, 0.025][time] * dim;
-      scene.environmentIntensity = [0.6, 0.09, 0.05][time] * (weather ? 0.85 : 1);
-      sun.intensity = [3.6, 0.3, 0.13][time] * (weather === 1 ? 0.25 : weather === 2 ? 0.4 : 1);
-      sun.color.set(time ? '#9db6ee' : weather ? '#e4e8ee' : '#fff0dc');
-      scene.fog.color.copy(assets.horizon).multiplyScalar([1, 0.06, 0.025][time] * dim);
-      scene.fog.near = weather === 2 ? 12 : weather === 1 ? 60 : 200;
-      scene.fog.far = weather === 2 ? 190 : weather === 1 ? 650 : 1500;
-      for (const m of villages.userData.wallMats) m.emissiveIntensity = time ? 2.2 : 0;
+    // t: 0 day .. 1 evening .. 2 night, any value between. weather: 0 clear, 2 fog.
+    // rain: 0..1 how hard it is raining. wetRoad: 0..1 how wet the tarmac is.
+    setLook(t, weather, rain = weather === 1 ? 1 : 0, wetRoad = rain) {
+      const fog = weather === 2;
+      const i = Math.min(1, Math.floor(t)), f = Math.min(1, Math.max(0, t - i));
+      const mix = (arr) => arr[i] + (arr[i + 1] - arr[i]) * f;
+      const dim = fog ? 0.7 : 1 - 0.55 * rain;                           // cloud cover
+      const night = Math.min(1, t);
+      scene.backgroundIntensity = mix([1, 0.06, 0.025]) * dim;
+      scene.environmentIntensity = mix([0.6, 0.09, 0.05]) * (fog ? 0.85 : 1 - 0.15 * rain);
+      sun.intensity = mix([3.6, 0.3, 0.13]) * (fog ? 0.4 : 1 - 0.75 * rain);
+      sun.color.set(fog || rain > 0.5 ? '#e4e8ee' : '#fff0dc').lerp(new THREE.Color('#9db6ee'), night);
+      scene.fog.color.copy(assets.horizon).multiplyScalar(mix([1, 0.06, 0.025]) * dim);
+      scene.fog.near = fog ? 12 : 200 - 140 * rain;
+      scene.fog.far = fog ? 190 : 1500 - 850 * rain;
+      for (const m of villages.userData.wallMats) m.emissiveIntensity = 2.2 * Math.min(1, Math.max(0, (t - 0.35) * 3));
       // a wet road is darker and shiny
-      if (road) { road.roughness = weather === 1 ? 0.42 : 1; road.color.set(weather === 1 ? '#8c8f94' : '#e0e0e0'); }
+      if (road) { road.roughness = 1 - 0.58 * wetRoad; road.color.set('#e0e0e0').lerp(new THREE.Color('#8c8f94'), wetRoad); }
     },
     // keep the shadow area centred on the car
     follow(p) {

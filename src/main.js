@@ -36,7 +36,7 @@ scene.add(car.mesh);
 const effects = createEffects(scene);
 const race = createRace(scene, track, world.info, world.envMap);
 const traffic = createTraffic(scene, track, world.info, world.envMap);
-const rain = createRain(scene);
+const rainFx = createRain(scene);
 const audio = createAudio();
 
 function resize() {
@@ -419,19 +419,45 @@ let showAngle = 0;
 let time = Number(localStorage.getItem('ridgeline-run.time')) || 0;        // 0 day, 1 evening, 2 night
 let weather = Number(localStorage.getItem('ridgeline-run.weather')) || 0;  // 0 clear, 1 rain, 2 fog
 let look = { time: 0, weather: 0 };  // what is on screen now (a championship round can differ from your settings)
-function applyLook(t, w) {
-  look = { time: t, weather: w };
-  world.setLook(t, w);
-  renderer.toneMappingExposure = [0.85, 1.3, 1.5][t];
-  const dark = t > 0 || w > 0;
-  car.headlights = dark;
-  car.beamPower = t ? 1700 : 500;
-  car.envLevel = [1, 0.1, 0.05][t] * (w ? 0.7 : 1);
-  car.mods.grip = w === 1 ? 0.78 : 1;       // a wet road has less grip
-  race.setGrip(w === 1 ? 0.8 : 1);
+// t: 0 day .. 2 night (3 = starts by day and gets dark as you drive). w: 0 clear, 1 rain, 2 fog,
+// 3 = changeable. rain and wetRoad (0..1) are only passed while the weather is changing.
+const lerp = (a, b, f) => a + (b - a) * f;
+function applyLook(t, w, rain = w === 1 ? 1 : 0, wetRoad = rain) {
+  if (t === 3) t = 0;
+  if (w === 3) w = 0;
+  const night = Math.min(1, t), late = Math.max(0, t - 1);
+  look = { time: Math.round(t), weather: rain > 0.35 ? 1 : w === 2 ? 2 : 0, t, rain, wetRoad };
+  world.setLook(t, w, rain, wetRoad);
+  renderer.toneMappingExposure = lerp(lerp(0.85, 1.3, night), 1.5, late);
+  const dark = t > 0.45 || rain > 0.3 || w === 2;
+  if (dark !== lookDark) { lookDark = dark; car.headlights = dark; }
+  car.beamPower = lerp(500, 1700, night);
+  car.envLevel = lerp(lerp(1, 0.1, night), 0.05, late) * (rain > 0.3 || w === 2 ? 0.7 : 1);
+  car.mods.grip = 1 - 0.22 * wetRoad;       // a wet road has less grip
+  race.setGrip(1 - 0.2 * wetRoad);
   race.setLights(dark, car.envLevel);
   traffic.setLights(dark, car.envLevel);
-  rain.set(w === 1);
+  rainFx.set(rain > 0.3);
+}
+let lookDark = null;
+// Weather and daylight that change while you drive.
+const sky = { clock: 0, rain: 0, wet: 0, raining: false, next: 0, sent: 0 };
+function resetSky() { sky.clock = 0; sky.rain = 0; sky.wet = 0; sky.raining = false; sky.next = 30 + Math.random() * 45; sky.sent = -1; }
+function updateSky(dt) {
+  const R = mode === 1 ? null : { time, weather };       // championship rounds have fixed conditions
+  if (!R || (R.time !== 3 && R.weather !== 3)) return;
+  sky.clock += dt;
+  let rainNow = R.weather === 1 ? 1 : 0, wet = rainNow;
+  if (R.weather === 3) {
+    if (sky.clock > sky.next) { sky.raining = !sky.raining; sky.next = sky.clock + (sky.raining ? 50 + Math.random() * 60 : 45 + Math.random() * 60); note(sky.raining ? 'Rain is coming' : 'The rain is easing'); }
+    sky.rain = Math.max(0, Math.min(1, sky.rain + (sky.raining ? dt / 16 : -dt / 12)));
+    sky.wet = Math.max(0, Math.min(1, sky.wet + (sky.rain > 0.3 ? (dt / 14) * sky.rain : -dt / 55))); // the road dries slowly
+    rainNow = sky.rain; wet = sky.wet;
+  }
+  const t = R.time === 3 ? Math.min(2, sky.clock / 110) : R.time;          // dark after about three and a half minutes
+  if (sky.clock - sky.sent < 0.2) return;                                    // five updates a second is plenty
+  sky.sent = sky.clock;
+  applyLook(t, R.weather === 2 ? 2 : 0, rainNow, wet);
 }
 function setTime(t, quiet) {
   time = t;
@@ -559,6 +585,7 @@ function startSession() {
     L = R; laps = R.laps;
   }
   dirty = false;
+  resetSky();
   applyLook(L.time, L.weather);
   traffic.stop();
   if (mode < 2) {
@@ -804,6 +831,7 @@ function frame(now) {
   if (replay.playing) {
     replay.update(dt);
   } else if (!menuOpen && !resultsOpen) {
+    updateSky(dt);
     acc += dt;
     while (acc >= STEP) { tick(STEP, inp); acc -= STEP; }
     car.present(acc / STEP);
@@ -823,7 +851,7 @@ function frame(now) {
   ghostDelta = ghost.update();
   updateEffects(menuOpen || replay.playing ? 0 : dt, inp);
   if (!replay.playing) updateCamera(dt);
-  rain.update(dt, camera, car.state.vx, car.state.vz);
+  rainFx.update(dt, camera, car.state.vx, car.state.vz);
   world.follow(car.mesh.position);
   updateHud();
   draw();
@@ -844,7 +872,7 @@ requestAnimationFrame(frame);
 //   __game.step(120, { throttle: 1 })  runs 2 seconds of driving.
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
-  setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, get menuOpen() { return menuOpen; },
+  setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get menuOpen() { return menuOpen; },
   set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };

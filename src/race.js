@@ -67,7 +67,7 @@ export function createRace(scene, track, info, envMap) {
   let state = 'off';                      // off | countdown | racing | finished
   let clock = 0, count = 0, laps = 1, lit = false, envLevel = 1, gripK = 1;
   const meCar = { prog: 0, lat: 0, v: 0 };  // your car, as the rivals see it
-  let cutT = 0;
+  let cutT = 0, startK = 1, live = 1;
   const me = { pen: 0, lap: -1, lastIdx: 0, prog: 0, time: 0, done: false };
   let results = null;
 
@@ -148,7 +148,7 @@ export function createRace(scene, track, info, envMap) {
     });
     setLights(lit, envLevel);
     meCar.prog = -GRID[3][0]; meCar.lat = GRID[3][1]; meCar.v = 0;
-    me.pen = 0; cutT = 0;
+    me.pen = 0; cutT = 0; startK = gripK; live = 1;
     me.lap = -1; me.done = false; me.time = 0; me.prog = -GRID[3][0];
     state = 'countdown'; clock = 0; count = 3; results = null;
     return { index: N - GRID[3][0], side: GRID[3][1] };   // where your car starts
@@ -156,7 +156,8 @@ export function createRace(scene, track, info, envMap) {
 
   function stop() { clear(); state = 'off'; results = null; }
 
-  function setGrip(k) { gripK = k; }
+  // called before the start, and again whenever the road gets wetter or drier during a race
+  function setGrip(k) { gripK = k; live = state === 'off' ? 1 : Math.sqrt(k / startK); }
   function setLights(head, env) {
     lit = head; envLevel = env;
     for (const r of rivals) r.built.lights.set({ head, power: 0, env, brake: r.braking });
@@ -199,7 +200,7 @@ export function createRace(scene, track, info, envMap) {
       // a little help for whoever is far behind, so the race stays close
       const gapToMe = (r.prog - me.prog) * ds;
       const band = gapToMe > 120 ? 0.94 : gapToMe < -120 ? 1.05 : 1;
-      let target = r.profile[Math.floor(r.u) % N] * band;
+      let target = r.profile[Math.floor(r.u) % N] * band * live;
       if (r.done) target = Math.min(target, 20);               // cruise after the flag
       let want = line[Math.floor(r.u) % N] + r.d.home * 0.35;
       // Now and then a driver brakes too late, runs wide and loses time. Better drivers do it less.
