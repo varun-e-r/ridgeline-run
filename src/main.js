@@ -10,6 +10,7 @@ import { loadCarAssets } from './carAssets.js';
 import { createRace } from './race.js';
 import { createTraffic } from './traffic.js';
 import { createPolice } from './police.js';
+import { createHeli } from './heli.js';
 import { createRain } from './weather.js';
 import { ROUTES } from './track.js';
 import { createEffects } from './effects.js';
@@ -553,6 +554,16 @@ let camReady = false;
 function updateCamera(dt) {
   const s = car.view; // the smoothed position that is actually drawn
   const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
+  if (ending && !ending.away && !menuOpen) { // busted: the camera pulls out and circles the stopped car
+    ending.t += dt;
+    const a = s.yaw + 2.5 + ending.t * 0.3, r = 8.5 + Math.min(4, ending.t * 1.4);
+    camera.position.set(s.x + Math.sin(a) * r, s.y + 2.2 + Math.min(1.8, ending.t * 0.5), s.z + Math.cos(a) * r);
+    camera.lookAt(s.x, s.y + 0.7, s.z);
+    camera.fov = 48;
+    camera.updateProjectionMatrix();
+    camReady = false;
+    return;
+  }
   if (menuOpen && !window.__game?.orbit) { // slow turn round the car while the menu is up
     showAngle += dt * 0.22;
     const a = s.yaw + 2.4 + showAngle;
@@ -823,6 +834,7 @@ function startSession() {
   resetSky();
   applyLook(L.time, L.weather);
   traffic.stop(); police.stop(); chaseOver = false; chaseRun++; audio.siren(0); later = null;
+  ending = null; heli.stop(); audio.chopper(0); el('bustFx').className = ''; document.body.classList.remove('ending');
   flagKind = ''; flagHold = 0; el('flag').className = 'hud';   // no flag left over from the last run
   if (mode < 2) {
     const slot = race.start({ laps, level, playerCar: car.index });
@@ -868,6 +880,8 @@ function runLater(dt) {
 }
 // ---------- police chase: how it ends ----------
 let chaseOver = false, chaseRun = 0;
+let ending = null;                 // the closing scene of a chase: { t, away }
+const heli = createHeli(scene);
 function endChase(away) {
   if (chaseOver) return;
   chaseOver = true;
@@ -878,10 +892,18 @@ function endChase(away) {
   const key = `ridgeline-run.chase.best.r${route}`, best = Number(localStorage.getItem(key)) || 0;
   if (away && bounty > best) localStorage.setItem(key, String(bounty));
   audio.beep(away ? 990 : 220, 0.7);
-  showFlag(away ? 'green' : 'yellow', away ? 'You lost them!' : 'Busted!', 4);
-  after(1.3, () => {
+  // the closing scene: the word stamped across the screen, and for a bust the car held still
+  // while the camera circles it under the flashing lights
+  ending = { t: 0, away };
+  el('bustWord').textContent = away ? 'ESCAPED' : 'BUSTED';
+  el('bustSub').textContent = away ? `You lost them — +${prize} credits` : `Caught after ${fmt(secs)} — bounty of ${bounty} lost`;
+  el('bustFx').className = away ? 'show away' : 'show busted';
+  document.body.classList.toggle('ending', !away);
+  keys.clear();
+  after(away ? 2.8 : 5.5, () => {
     if (!police.active || run !== chaseRun) return;   // a new run has started since
     resultsOpen = true; document.body.classList.add('results'); audio.setPaused(true);
+    el('bustFx').className = ''; document.body.classList.remove('ending');
     el('results').classList.add('show');
     el('resTitle').textContent = away ? 'You got away!' : 'Busted!';
     el('resSub').textContent = away ? `The patrol cars lost you. +${prize} credits` : 'They boxed you in and stopped you. The bounty is lost.';
@@ -1058,9 +1080,14 @@ function tick(dt, inp) {
   for (const o of race.rivals) if (o.wide > 0 && o.wide < 1.6 && Math.abs(o.lat) > 2.9 && Math.random() < 0.5) effects.emit(o.x, o.y + 0.2, o.z, (Math.random() - 0.5) * 2, 1, (Math.random() - 0.5) * 2, 0.7, 1.3, 1, 0.3);
   if (traffic.active) knock(traffic.update(dt, car));
   if (police.active) {
-    const p = police.update(dt, car);
+    const p = police.update(dt, car, heli.spotting);
+    if (police.state === 'chase' && !heli.active && (police.time > 28 || police.level >= 4)) {
+      const cs = car.state;
+      heli.start(cs.x, car.mesh.position.y, cs.z, world.info.fx[cs.idx], world.info.fz[cs.idx]);
+      note('Helicopter overhead — much harder to lose them now'); audio.beep(700, 0.3);
+    }
     knock(p.impact * 0.4);                    // patrol cars lean on you rather than wreck you
-    if (p.event === 'joined') { note(`Another patrol car has joined — ${police.level} on you now`); audio.beep(520, 0.25); }
+    if (p.event === 'joined') { note(p.block ? `Road block ahead! ${police.level} cars on you now` : `Another patrol car has joined — ${police.level} on you now`); audio.beep(520, 0.25); }
     if (p.event === 'busted' || p.event === 'escaped') endChase(p.event === 'escaped');
   }
   if (race.state === 'racing') replay.record();
@@ -1163,7 +1190,8 @@ function frame(now) {
   requestAnimationFrame(frame);   // asked for first, so one bad frame cannot stop the game for good
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  const inp = readInput();
+  let inp = readInput();
+  if (ending && !ending.away) inp = { ...inp, throttle: 0, brake: 0, steer: 0, handbrake: true, boost: false };   // busted: the car is held
   if (replay.playing) {
     replay.update(dt);
   } else if (!menuOpen && !resultsOpen && !photo.on) {
@@ -1185,9 +1213,11 @@ function frame(now) {
       rpm: cs.rpm, throttle: cs.thr, speed: cs.speed, slip: cs.slip, offRoad: cs.offRoad, rain: look.weather === 1,
       boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1][car.index] ?? 1, near,
     });
-    audio.siren(police.active && police.state === 'chase' ? Math.max(0.12, 1 - police.nearest / 170) : 0);
+    audio.siren(police.active && police.state === 'chase' ? Math.max(0.12, 1 - police.nearest / 170) : police.state === 'busted' ? 0.5 : 0);
+    heli.update(dt, car.mesh.position, cs.vx, cs.vz, police.state === 'chase' ? 'chase' : police.state === 'busted' ? 'hold' : 'leave', lookDark);
+    audio.chopper(heli.active ? Math.max(0.08, 1 - heli.dist / 240) : 0);
   }
-  car.showCockpit(cameraMode === 2 && !menuOpen && !replay.playing && !photo.on);
+  car.showCockpit(cameraMode === 2 && !menuOpen && !replay.playing && !photo.on && !(ending && !ending.away));
   ghostDelta = ghost.update();
   updateEffects(menuOpen || replay.playing ? 0 : dt, inp);
   if (!replay.playing) updateCamera(dt);
@@ -1215,7 +1245,7 @@ requestAnimationFrame(frame);
 window.__game = {
   car, track, lap, scene, camera, renderer, world, effects, ghost, race, traffic, replay, profile, startSession, showResults,
   setMenu, setEvening, setTime, setWeather, setQuality, updateEffects, updateSky, sky, get look() { return look; }, get post() { return post; }, get menuOpen() { return menuOpen; },
-  police, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
+  police, heli, set mode(v) { mode = v; dirty = true; }, get champ() { return champ; },
   step(n = 1, inp = {}) {
     const i = { throttle: 0, brake: 0, steer: 0, handbrake: false, ...inp };
     for (let k = 0; k < n; k++) tick(STEP, i);

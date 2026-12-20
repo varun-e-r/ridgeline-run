@@ -6,9 +6,9 @@ import { loadTraffic } from './carAssets.js';
 import { ROAD_LIFT } from './car.js';
 import { touchCars, setPose, presentPose } from './race.js';
 
-const MAX_UNITS = 4;
-const JOIN_EVERY = 35;        // seconds of chase before another car joins
-const BUST_TIME = 2.6;        // seconds held before you are busted
+const MAX_UNITS = 5;
+const JOIN_EVERY = 24;        // seconds of chase before another car joins
+const BUST_TIME = 3;          // seconds held before you are busted
 const LOST_AT = 240;          // metres: a patrol car this far away has lost you
 const ESCAPE_TIME = 7;        // seconds with every car lost before you are clear
 const HALF_ROAD = 3.3;
@@ -98,8 +98,11 @@ export function createPolice(scene, track, info, envMap) {
     c.u = wrap(playerU - (sense * behind) / ds);
     c.dir = behind >= 0 ? sense : -sense;
     c.lat = units.length % 2 ? 1.6 : -1.6;
-    c.v = behind >= 0 ? 18 : 7;
+    c.v = behind >= 0 ? 22 : 0;
+    // sent round from ahead: parked across one lane as a road block
     c.block = behind < 0; c.blockLat = Math.random() < 0.5 ? 1.7 : -1.7;
+    if (c.block) { c.lat = c.blockLat; c.spin = c.blockLat > 0 ? -0.85 : 0.85; }
+    c.born = clock;
     units.push(c);
     pose(c, true);
     return c;
@@ -115,6 +118,7 @@ export function createPolice(scene, track, info, envMap) {
     if (!templates.length) { on = false; state = 'off'; return false; }   // no patrol cars could be loaded
     template = templates[1] || templates[0];
     spawn(playerIdx, 55);
+    spawn(playerIdx, 100);                    // two cars from the start
     return true;
   }
   function stop() {
@@ -129,8 +133,9 @@ export function createPolice(scene, track, info, envMap) {
   }
 
   // One physics step. Returns { impact, event } where event is 'busted', 'escaped', 'joined' or null.
-  function update(dt, car) {
-    const out = { impact: 0, event: null };
+  // spotted: the helicopter has its light on you
+  function update(dt, car, spotted = false) {
+    const out = { impact: 0, event: null, block: false };
     if (!on || !units.length) return out;
     const s = car.state;
     const pIdx = s.idx;
@@ -172,9 +177,8 @@ export function createPolice(scene, track, info, envMap) {
         target = 0;
         if (c.v < 2.5 && !c.turning) c.turning = 1;
       } else if (c.block && gap > 16 && mine < -2 && gap < 600) {
-        // sent round from ahead: holds one lane as a rolling road block until you are past
-        target = Math.min(corner, 7);
-        wantLat = c.blockLat;
+        // parked across a lane until you are past
+        target = 0;
       } else if (gap > 16) {
         // run you down: a touch faster than your car can go, and faster still the further back it is
         const reach = Math.min(topSpeed * 1.06, Math.max(mine, 0) + 6 + gap * 0.11);
@@ -187,7 +191,8 @@ export function createPolice(scene, track, info, envMap) {
         const side = Math.sign((pLat * c.dir) - c.lat) || 1;
         wantLat = Math.abs(gap) < 5 ? pLat * c.dir - side * 1.75 + side * 0.7 : pLat * c.dir;   // squeeze from the side
       }
-      if (c.block && !(gap > 16 && mine < -2 && gap < 600)) c.block = false;   // you turned away, or are past: an ordinary chaser now
+      if (c.block && !(gap > 16 && mine < -2 && gap < 600) && clock - c.born > 1.5) c.block = false;
+      if (!c.block && !c.turning && c.spin) c.spin = Math.abs(c.spin) < 0.02 ? 0 : c.spin * (1 - Math.min(1, dt * 3));   // straightens up as it pulls away   // you turned away, or are past: an ordinary chaser now
       // do not drive through another patrol car
       for (const o of units) {
         if (o === c || o.dir !== c.dir) continue;
@@ -230,7 +235,7 @@ export function createPolice(scene, track, info, envMap) {
       if (close && speed < 5.5) bust = Math.min(1, bust + (dt / BUST_TIME) * (close > 1 ? 1.5 : 1));
       else bust = Math.max(0, bust - dt / 1.6);
       // away: every car has lost you
-      if (units.every((c) => c.lost)) escape = Math.min(1, escape + dt / ESCAPE_TIME);
+      if (units.every((c) => c.lost)) escape = Math.min(1, escape + (dt / ESCAPE_TIME) * (spotted ? 0.4 : 1));   // far slower with the helicopter on you
       else escape = Math.max(0, escape - dt / 2);
       if (speed > 3) bounty += dt * (12 + speed * 0.9) * units.length;   // nothing for sitting still
       if (bust >= 1) { state = 'busted'; out.event = 'busted'; }
@@ -240,7 +245,12 @@ export function createPolice(scene, track, info, envMap) {
         if (joinT > JOIN_EVERY && units.length < MAX_UNITS) {
           joinT = 0;
           // every other new car comes from ahead, head on
-          spawn(pIdx, units.length % 2 ? -(170 + speed * 3) : 90, sense);
+          if (units.length % 2 === 0) {
+            const a = spawn(pIdx, -(190 + speed * 3), sense);
+            // a second car makes it a staggered block: one lane, then the other
+            if (units.length < MAX_UNITS) { const b = spawn(pIdx, -(215 + speed * 3), sense); b.blockLat = -a.blockLat; b.lat = b.blockLat; b.spin = -a.spin; pose(b, true); }
+            out.block = true;
+          } else spawn(pIdx, 90, sense);
           out.event = 'joined';
         }
       }

@@ -5,6 +5,7 @@ export function createAudio() {
   let sub, subGain, intakeGain, intakeFilter, rainGain, wobble, wobbleGain;
   let whine, whineGain, kerbOsc, kerbGain, scrubGain, scrubFilter, otherOsc, otherFilter, otherGain, limitT = 0;
   let sirenOsc = null, sirenGain = null;
+  let chopGain = null;
   let recSrc = null, recFilter, recGain;   // the recorded engine loop, once it has loaded
   let musicOn = true, musicGain = null, musicTimer = 0, nextBar = 0, bar = 0;
   const noiseLoop = (filterType, freq, q) => {
@@ -180,6 +181,26 @@ export function createAudio() {
         sirenOsc.start(); lfo.start();
       }
       sirenGain.gain.setTargetAtTime(Math.max(0, Math.min(1, volume)) * 0.13, ctx.currentTime, 0.2);
+    },
+    // helicopter blades overhead: a low thudding. volume 0 = silent, 1 = right above
+    chopper(volume) {
+      if (!ctx) return;
+      if (!chopGain) {
+        if (volume <= 0) return;
+        const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+        const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 300; f.Q.value = 0.6;
+        const pulse = ctx.createGain(); pulse.gain.value = 0.5;
+        const lfo = ctx.createOscillator(); lfo.type = 'sawtooth'; lfo.frequency.value = 12.5;
+        const depth = ctx.createGain(); depth.gain.value = 0.5;
+        lfo.connect(depth).connect(pulse.gain);
+        const thump = ctx.createOscillator(); thump.type = 'sine'; thump.frequency.value = 62;
+        const tg = ctx.createGain(); tg.gain.value = 0.35;
+        chopGain = ctx.createGain(); chopGain.gain.value = 0;
+        src.connect(f).connect(pulse).connect(chopGain).connect(master);
+        thump.connect(tg).connect(pulse);
+        src.start(); lfo.start(); thump.start();
+      }
+      chopGain.gain.setTargetAtTime(Math.max(0, Math.min(1, volume)) * 0.55, ctx.currentTime, 0.3);
     },
     // a short tone: the start countdown and the finish
     beep(freq = 660, seconds = 0.18) {
