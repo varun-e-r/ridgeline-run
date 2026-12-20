@@ -1,7 +1,7 @@
 // The car's hand-written driving physics. The 3D model itself is built in carModel.js.
 import * as THREE from 'three';
 import { ROAD_HALF } from './track.js';
-import { buildCarModel, splitBody, glowTexture, CARS } from './carModel.js';
+import { buildCarModel, disposeCar, splitBody, glowTexture, CARS } from './carModel.js';
 import { RAIL_OFFSET } from './scenery.js';
 import { buildDriver } from './people.js';
 
@@ -70,9 +70,10 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     if (model) {
       repairBody();
       mesh.remove(model);
-      model.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.isLight) o.dispose(); });
+      disposeCar(model);
     }
-    const built = buildCarModel(envMap, spec, api?.paint ?? 0);
+    const built = buildCarModel(envMap, spec, api?.paint ?? 0, true);
+    shownDirt = -1;                             // the new paint is clean: put the dirt back on it
     model = built.car;
     model.rotation.set(0, 0, 0);
     wheels = built.wheels; pivots = built.pivots; lights = built.lights;
@@ -387,6 +388,17 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
       if (-vn > s.impact) { s.impact = -vn; hitNx = nx; hitNz = nz; }
     }
   }
+  // Another car has just pushed this one sideways: the rail still holds.
+  function keepInRail() {
+    if (!colliders) return;
+    track.nearest(s.x, s.z, s.idx, n2);
+    const lim = RAIL_OFFSET - CAR_R, side = n2.lat > 0 ? 2 : 1;
+    if (n2.i >= 0 && (colliders.railSide[n2.i] & side) && Math.abs(s.lat) < lim + 0.05 && Math.abs(n2.lat) > lim) {
+      const sg = Math.sign(n2.lat), was = s.impact;
+      bounce(n2.fz * sg, -n2.fx * sg, Math.abs(n2.lat) - lim);
+      s.impact = was; s.lat = sg * lim;
+    }
+  }
   function collide(prevLat) {
     s.impact = 0;
     if (!colliders) return;
@@ -514,7 +526,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     });
   }
 
-  const api = { people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+  const api = { keepInRail, people: null, setPeople(p) { api.people = p; setCar(api.index); }, liveEnv: null, showCockpit(on) { if (cockpit) cockpit.visible = on; firstPerson = on; }, dentFrom, repairBody, nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; turnWheel(steer); }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;

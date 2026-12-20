@@ -1,6 +1,6 @@
 // Free drive: ordinary cars going both ways, each keeping to the right of its own direction.
 import * as THREE from 'three';
-import { buildFromTemplate } from './carModel.js';
+import { buildFromTemplate, disposeCar } from './carModel.js';
 import { loadTraffic } from './carAssets.js';
 import { ROAD_LIFT } from './car.js';
 import { touchCars, setPose, presentPose } from './race.js';
@@ -11,7 +11,7 @@ export function createTraffic(scene, track, info, envMap) {
   const { N, px, py, pz } = track;
   const ds = track.spacing;
   const cars = [];
-  let on = false, lit = false, envLevel = 1;
+  let on = false, lit = false, envLevel = 1, run = 0;
 
   const slope = (i) => (py[(i + 1) % N] - py[(i - 1 + N) % N]) / (2 * ds);
   function pose(c, snap) {
@@ -29,8 +29,10 @@ export function createTraffic(scene, track, info, envMap) {
   async function start(count = 12, avoidIdx = 0) {
     stop();
     on = true;
+    const mine = ++run;                       // a later start or stop cancels this one
     const templates = await loadTraffic(envMap);
-    if (!on || !templates.length) return;
+    if (mine !== run) return;
+    if (!templates.length) { on = false; return; }
     for (let i = 0; i < count; i++) {
       const built = buildFromTemplate(templates[i % templates.length]);
       const mesh = new THREE.Group();
@@ -48,8 +50,8 @@ export function createTraffic(scene, track, info, envMap) {
     setLights(lit, envLevel);
   }
   function stop() {
-    on = false;
-    for (const c of cars) { scene.remove(c.mesh); c.mesh.traverse((o) => { if (o.isLight) o.dispose(); }); }
+    on = false; run++;
+    for (const c of cars) { scene.remove(c.mesh); disposeCar(c.mesh); }
     cars.length = 0;
   }
   function setLights(head, env) {

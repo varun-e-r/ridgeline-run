@@ -596,6 +596,8 @@ export function buildTrackside(track, info, colliders) {
       if (y < py[((i % N) + N) % N] - 2.5) continue;             // not down a bank or in the lake
       spots.push([x, y, z, facing(i, x, z)]);
     }
+    // the crowd stands behind an unseen fence: a car cannot be driven through the people
+    for (let i = i0 - 2; i <= i1 + 2; i++) { const [fx, , fz] = at(i, side * (ROAD_HALF + 3.3)); colliders.addCircle(fx, fz, 0.9); }
     const [cx, , cz] = at(Math.round((i0 + i1) / 2), side * (ROAD_HALF + 6.5));
     colliders.addZone(cx, cz, Math.max(8, ((i1 - i0) * ds) / 2 + 3));
   };

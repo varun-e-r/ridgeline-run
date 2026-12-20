@@ -1,7 +1,7 @@
 // Police chase: patrol cars that hunt your car along the road, box it in and bust it if it is
 // held nearly still beside them for long enough. Lose them all for a while and you have got away.
 import * as THREE from 'three';
-import { buildFromTemplate, glowTexture } from './carModel.js';
+import { buildFromTemplate, disposeCar, glowTexture } from './carModel.js';
 import { loadTraffic } from './carAssets.js';
 import { ROAD_LIFT } from './car.js';
 import { touchCars, setPose, presentPose } from './race.js';
@@ -12,13 +12,14 @@ const BUST_TIME = 2.6;        // seconds held before you are busted
 const LOST_AT = 240;          // metres: a patrol car this far away has lost you
 const ESCAPE_TIME = 7;        // seconds with every car lost before you are clear
 const HALF_ROAD = 3.3;
+const BRAKE = 10;              // m/s^2 the patrol cars brake at
 
 export function createPolice(scene, track, info, envMap) {
   const { N, px, py, pz } = track;
   const ds = track.spacing;
   const units = [];
   let on = false, state = 'off';       // off | chase | busted | escaped
-  let lit = false, envLevel = 1, template = null, whiteBody = null;
+  let lit = false, envLevel = 1, template = null, whiteBody = null, run = 0;
   let clock = 0, joinT = 0, bust = 0, escape = 0, bounty = 0, flashT = 0, topSpeed = 60, hits = 0, nearest = 1e9;
   const wrap = (u) => ((u % N) + N) % N;
   // the shortest way along the road from a to b, in road samples (negative = backwards)
@@ -61,6 +62,7 @@ export function createPolice(scene, track, info, envMap) {
           tex.flipY = o.material.map.flipY; tex.colorSpace = o.material.map.colorSpace; tex.wrapS = o.material.map.wrapS; tex.wrapT = o.material.map.wrapT;
           whiteBody.map = tex;
         } else whiteBody.color.set('#f1f1ec');
+        whiteBody.envMapIntensity = envLevel;
       }
       o.material = whiteBody;
     });
@@ -75,7 +77,7 @@ export function createPolice(scene, track, info, envMap) {
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: colour, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
       glow.position.set(x, 0.2, 0); glow.scale.setScalar(2.6);
       bar.add(box, glow);
-      return { mat, glow };
+      return { mat, glow, box };
     };
     const lamps = [lamp('#ff2a2a', d.halfW * 0.32), lamp('#2a6bff', -d.halfW * 0.32)];
     bar.add(base);
@@ -85,13 +87,16 @@ export function createPolice(scene, track, info, envMap) {
     mesh.add(built.car);
     scene.add(mesh);
     built.lights.set({ head: lit, power: 0, env: envLevel });
-    return { mesh, built, lamps, u: 0, dir: 1, lat: 0, latRate: 0, v: 0, wheelR: 0.33, police: true, turning: 0, spin: 0, lost: false, phase: Math.random() * 3 };
+    return { mesh, built, lamps, own: [dark, base.geometry, ...lamps.flatMap((l) => [l.mat, l.glow.material, l.box.geometry])], hitT: 0, u: 0, dir: 1, lat: 0, latRate: 0, v: 0, wheelR: 0.33, police: true, turning: 0, spin: 0, lost: false, phase: Math.random() * 3 };
   }
-  // behind: metres behind your car (negative = ahead of it, coming the other way round)
-  function spawn(playerU, behind) {
+  // behind: metres behind your car (negative = ahead of it, coming towards you).
+  // sense: which way round the loop you are travelling (+1 the normal way).
+  function spawn(playerU, behind, sense = 1) {
+    // not on top of a car that is already there
+    for (let tries = 0; tries < 6 && units.some((o) => Math.abs(gapTo(o.u, playerU - (sense * behind) / ds)) * ds < 22); tries++) behind += behind >= 0 ? 30 : -30;
     const c = buildUnit();
-    c.u = wrap(playerU - behind / ds);
-    c.dir = behind >= 0 ? 1 : -1;
+    c.u = wrap(playerU - (sense * behind) / ds);
+    c.dir = behind >= 0 ? sense : -sense;
     c.lat = units.length % 2 ? 1.6 : -1.6;
     c.v = behind >= 0 ? 18 : 7;
     c.block = behind < 0; c.blockLat = Math.random() < 0.5 ? 1.7 : -1.7;
@@ -104,18 +109,22 @@ export function createPolice(scene, track, info, envMap) {
     stop();
     on = true; state = 'chase';
     clock = 0; joinT = 0; bust = 0; escape = 0; bounty = 0; hits = 0; topSpeed = top;
+    const mine = ++run;                       // a later start or stop cancels this one
     const templates = await loadTraffic(envMap);
-    if (!on || !templates.length) return;
+    if (mine !== run) return false;
+    if (!templates.length) { on = false; state = 'off'; return false; }   // no patrol cars could be loaded
     template = templates[1] || templates[0];
     spawn(playerIdx, 55);
+    return true;
   }
   function stop() {
-    on = false; state = 'off';
-    for (const c of units) { scene.remove(c.mesh); c.mesh.traverse((o) => { if (o.isLight) o.dispose(); }); }
+    on = false; state = 'off'; run++; nearest = 1e9;
+    for (const c of units) { scene.remove(c.mesh); disposeCar(c.mesh); for (const o of c.own) o.dispose(); }
     units.length = 0;
   }
   function setLights(head, env) {
     lit = head; envLevel = env;
+    if (whiteBody) whiteBody.envMapIntensity = env;
     for (const c of units) c.built.lights.set({ head, power: 0, env });
   }
 
@@ -131,6 +140,8 @@ export function createPolice(scene, track, info, envMap) {
     const pAlong = s.vx * tfx + s.vz * tfz;
     const speed = Math.hypot(s.vx, s.vz);
     const chasing = state === 'chase';
+    topSpeed = car.spec.handling.vmax;         // the car may have been changed from the menu
+    const sense = pAlong < -3 ? -1 : 1;        // which way round the loop you are going
     if (chasing) clock += dt;
     flashT += dt;
     let close = 0;
@@ -142,10 +153,15 @@ export function createPolice(scene, track, info, envMap) {
       nearest = Math.min(nearest, dist);
       const i = Math.floor(wrap(c.u));
       // how fast this stretch of road can be taken, looking a little way ahead
-      let curv = 0;
-      for (let k = 0; k <= 8; k++) curv = Math.max(curv, Math.abs(info.curv[wrap(i + k * c.dir) | 0]));
-      // they take more risks in the bends the further behind they are
-      const corner = Math.sqrt((9.5 + Math.min(3, Math.max(0, gap - 40) * 0.04)) / Math.max(1e-4, curv));
+      // They take more risks in the bends the further behind they are, but they do have to brake
+      // for a bend: the limit is the fastest speed from which each bend ahead can still be made.
+      const aLat = 9.5 + Math.min(3, Math.max(0, gap - 40) * 0.04);
+      const look = Math.min(90, Math.ceil((c.v * c.v) / (2 * BRAKE) / ds) + 6);
+      let corner = 1e9;
+      for (let k = 0; k <= look; k += k < 12 ? 1 : 3) {
+        const vc = Math.sqrt(aLat / Math.max(1e-4, Math.abs(info.curv[wrap(i + k * c.dir) | 0])));
+        corner = Math.min(corner, Math.sqrt(vc * vc + 2 * BRAKE * Math.max(0, k - 4) * ds));
+      }
       const mine = pAlong * c.dir;                          // your speed, in this car's direction
       let target, wantLat = c.lat;
 
@@ -154,8 +170,8 @@ export function createPolice(scene, track, info, envMap) {
       } else if (gap < -14) {
         // you are behind it: stop, swing round and come back
         target = 0;
-        if (c.v < 2.5 && !c.turning) { c.turning = 1; c.block = false; }
-      } else if (c.block && gap > 16) {
+        if (c.v < 2.5 && !c.turning) c.turning = 1;
+      } else if (c.block && gap > 16 && mine < -2 && gap < 600) {
         // sent round from ahead: holds one lane as a rolling road block until you are past
         target = Math.min(corner, 7);
         wantLat = c.blockLat;
@@ -171,6 +187,7 @@ export function createPolice(scene, track, info, envMap) {
         const side = Math.sign((pLat * c.dir) - c.lat) || 1;
         wantLat = Math.abs(gap) < 5 ? pLat * c.dir - side * 1.75 + side * 0.7 : pLat * c.dir;   // squeeze from the side
       }
+      if (c.block && !(gap > 16 && mine < -2 && gap < 600)) c.block = false;   // you turned away, or are past: an ordinary chaser now
       // do not drive through another patrol car
       for (const o of units) {
         if (o === c || o.dir !== c.dir) continue;
@@ -184,9 +201,9 @@ export function createPolice(scene, track, info, envMap) {
         c.v = 0;
         if (c.turning >= 2) { c.turning = 0; c.spin = 0; c.dir = -c.dir; c.lat = -c.lat; c.latRate = 0; }
       } else {
-        c.v += Math.max(-11 * dt, Math.min((gap > 60 ? 9 : 7) * dt, target - c.v));
+        c.v += Math.max(-BRAKE * 1.15 * dt, Math.min((gap > 60 ? 9 : 7) * dt, target - c.v));
         wantLat = Math.max(-HALF_ROAD, Math.min(HALF_ROAD, wantLat));
-        const rate = Math.max(-3.2, Math.min(3.2, (wantLat - c.lat) * 2.2)) * Math.min(1, c.v / 6 + 0.15);
+        const rate = Math.max(-3.2, Math.min(3.2, (wantLat - c.lat) * 2.2)) * Math.min(1, c.v / 5);   // a car that is not moving cannot go sideways
         c.latRate += Math.max(-9 * dt, Math.min(9 * dt, rate - c.latRate));
         c.lat = Math.max(-HALF_ROAD - 0.6, Math.min(HALF_ROAD + 0.6, c.lat + c.latRate * dt));
         c.u += (c.dir * c.v * dt) / ds;
@@ -196,9 +213,11 @@ export function createPolice(scene, track, info, envMap) {
       if (dist < 9) {
         const hit = touchCars(car, c);
         if (hit > out.impact) out.impact = hit;
-        if (hit > 3 && chasing) hits++;
+        c.hitT -= dt;
+        if (hit > 3 && chasing && c.hitT <= 0) { hits++; c.hitT = 0.8; }       // one knock, however long the shove
       }
-      if (dist < 7.5) close++;
+      // beside you on the road, or level with you where you have stopped off it
+      if (dist < 7.5 || (Math.abs(pLat) > HALF_ROAD + 0.9 && Math.abs(gap) < 9 && dist < 40)) close++;
       c.lost = dist > LOST_AT;
       // the roof lights: red and blue in turn
       const k = Math.floor((flashT + c.phase) * 7) % 4;
@@ -213,7 +232,7 @@ export function createPolice(scene, track, info, envMap) {
       // away: every car has lost you
       if (units.every((c) => c.lost)) escape = Math.min(1, escape + dt / ESCAPE_TIME);
       else escape = Math.max(0, escape - dt / 2);
-      bounty += dt * (12 + speed * 0.9) * units.length;
+      if (speed > 3) bounty += dt * (12 + speed * 0.9) * units.length;   // nothing for sitting still
       if (bust >= 1) { state = 'busted'; out.event = 'busted'; }
       else if (escape >= 1) { state = 'escaped'; out.event = 'escaped'; }
       else {
@@ -221,7 +240,7 @@ export function createPolice(scene, track, info, envMap) {
         if (joinT > JOIN_EVERY && units.length < MAX_UNITS) {
           joinT = 0;
           // every other new car comes from ahead, head on
-          spawn(pIdx, units.length % 2 ? -(170 + speed * 3) : 90);
+          spawn(pIdx, units.length % 2 ? -(170 + speed * 3) : 90, sense);
           out.event = 'joined';
         }
       }

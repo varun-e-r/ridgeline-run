@@ -219,6 +219,10 @@ async function loadOne(def, loader, envMap) {
   };
   body.traverse(prep);
   for (const w of wheels) { w.spin.traverse(prep); w.brake?.traverse(prep); }
+  // these shapes are shared by every car built from this model, so no single car may free them
+  const keep = (o) => { if (o.geometry) o.geometry.userData.shared = true; };
+  body.traverse(keep);
+  for (const w of wheels) { w.spin.traverse(keep); w.brake?.traverse(keep); }
 
   const paint = [...envMats].filter((m) => def.paintMats?.includes(m.name));
   return { def, body, wheels, dims, envMats: [...envMats], tailMats, headMats, paint };
@@ -232,7 +236,11 @@ export function loadTraffic(envMap) {
   if (!trafficPromise) {
     const loader = new GLTFLoader();
     trafficPromise = Promise.allSettled(TRAFFIC.map((d) => loadOne(d, loader, envMap)))
-      .then((done) => done.filter((r) => r.status === 'fulfilled').map((r) => r.value));
+      .then((done) => {
+        const ok = done.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+        if (!ok.length) trafficPromise = null;   // nothing arrived: try again next time
+        return ok;
+      });
   }
   return trafficPromise;
 }

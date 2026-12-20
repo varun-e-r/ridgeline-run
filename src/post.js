@@ -25,6 +25,8 @@ const LensShader = {
 };
 
 export function createPost(renderer, scene, camera) {
+  // without this the picture would simply be black; the caller falls back to the plain renderer
+  if (!renderer.extensions.has('EXT_color_buffer_half_float') && !renderer.extensions.has('EXT_color_buffer_float')) throw new Error('no float render targets');
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
   const composer = new EffectComposer(renderer, target);

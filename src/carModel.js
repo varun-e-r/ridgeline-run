@@ -201,6 +201,7 @@ function groundShadow(halfW, noseZ, tailZ) {
     new THREE.PlaneGeometry(halfW * 2 + 0.9, noseZ - tailZ + 0.9).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, toneMapped: false }),
   );
+  m.material.userData.own = true;
   m.position.set(0, 0.012, (noseZ + tailZ) / 2);
   m.name = 'ground-shadow';
   m.renderOrder = 1;
@@ -290,6 +291,7 @@ function repainted(mat, baseHue, p) {
   const key = `${mat.uuid}:${p.name}`;
   if (paintCache.has(key)) return paintCache.get(key);
   const m = mat.clone();
+  m.userData.clean = { color: m.color.clone(), roughness: m.roughness };   // remembered once, before any dirt
   m.envMap = mat.envMap;
   const uPaint = { value: new THREE.Vector4(baseHue, p.hue, p.sat, p.val) };
   m.onBeforeCompile = (shader) => {
@@ -311,7 +313,17 @@ void main() {`)
   return m;
 }
 
-export function buildFromTemplate(t, paint = 0) {
+// Frees what one built car made for itself. Shapes and paints shared with the loaded model are kept.
+export function disposeCar(root) {
+  root.traverse((o) => {
+    if (o.isLight) o.dispose();
+    if (o.isSkinnedMesh) o.skeleton.dispose();
+    else if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose();
+    if (o.isSprite || o.material?.userData?.own) o.material.dispose();
+  });
+}
+// beam: only your own car throws real light on the road; every extra light slows the whole picture
+export function buildFromTemplate(t, paint = 0, withBeam = false) {
   const car = new THREE.Group();
   const dims = t.dims;
   // lamp positions: given for the three main cars, worked out from the size for the rest
@@ -319,17 +331,27 @@ export function buildFromTemplate(t, paint = 0) {
   const body = t.body.clone(true);
   const own = []; // this car's own repainted materials
   const p = PAINTS[paint];
-  if (t.paint?.length) {
+  const tails = [];   // this car's own lamp materials, so one car braking does not light another's lamps
+  {
     // every car gets its own copy of the paint, so one car can be recoloured, dirtied or scuffed alone
     const made = new Map();
     body.traverse((o) => {
-      if (!o.isMesh || !t.paint.includes(o.material)) return;
-      if (!made.has(o.material)) {
-        const m = p?.hue !== undefined ? repainted(o.material, t.def.paintHue ?? 0, p) : o.material.clone();
-        m.userData.clean = { color: m.color.clone(), roughness: m.roughness };
-        made.set(o.material, m); own.push(m);
+      if (!o.isMesh) return;
+      const src = o.material;
+      if (t.paint?.includes(src)) {
+        if (!made.has(src)) {
+          let m;
+          if (p?.hue !== undefined) m = repainted(src, t.def.paintHue ?? 0, p);
+          else { m = src.clone(); m.userData.own = true; m.userData.clean = { color: m.color.clone(), roughness: m.roughness }; }
+          m.color.copy(m.userData.clean.color); m.roughness = m.userData.clean.roughness;
+          made.set(src, m); own.push(m);
+          if (src.userData.tail) tails.push(m);
+        }
+        o.material = made.get(src);
+      } else if (t.tailMats.includes(src)) {
+        if (!made.has(src)) { const m = src.clone(); m.userData.own = true; made.set(src, m); tails.push(m); }
+        o.material = made.get(src);
       }
-      o.material = made.get(o.material);
     });
   }
   car.add(body);
@@ -361,6 +383,7 @@ export function buildFromTemplate(t, paint = 0) {
   const lensMats = [];
   if (d.lens) {
     const lm = new THREE.MeshStandardMaterial({ color: '#dfe6ee', emissive: '#eaf2ff', emissiveIntensity: 0.6, roughness: 0.2, metalness: 0.4 });
+    lm.userData.own = true;
     lensMats.push(lm);
     const lg = new THREE.SphereGeometry(1, 16, 10);
     for (const side of [-1, 1]) for (const [x, y, z, sx, sy, sz] of d.lens) {
@@ -369,18 +392,21 @@ export function buildFromTemplate(t, paint = 0) {
       car.add(m);
     }
   }
-  const beam = new THREE.SpotLight('#fff3dc', 0, 120, 0.5, 0.75, 1.5);
-  beam.position.set(0, 0.62, dims.noseZ - 0.2);
-  beam.target.position.set(0, -0.6, dims.noseZ + 26);
-  car.add(beam, beam.target);
+  let beam = null;
+  if (withBeam) {
+    beam = new THREE.SpotLight('#fff3dc', 0, 120, 0.5, 0.75, 1.5);
+    beam.position.set(0, 0.62, dims.noseZ - 0.2);
+    beam.target.position.set(0, -0.6, dims.noseZ + 26);
+    car.add(beam, beam.target);
+  }
   const lights = {
     set({ head = false, power = 300, brake = false, env = 1 }) {
       for (const m of t.envMats) m.envMapIntensity = env;
       for (const m of own) m.envMapIntensity = env;
+      for (const m of tails) { m.envMapIntensity = env; m.emissiveIntensity = brake ? 7 : head ? 1.8 : 0.5; }
       for (const m of t.headMats) m.emissiveIntensity = head ? 6 : 0.6;
       for (const m of lensMats) m.emissiveIntensity = head ? 7 : 0.5;
-      for (const m of t.tailMats) m.emissiveIntensity = brake ? 7 : head ? 1.8 : 0.5;
-      beam.intensity = head ? power : 0;
+      if (beam) beam.intensity = head ? power : 0;
       for (const g of headGlow) { g.scale.setScalar(head ? 0.95 : 0.22); g.material.opacity = head ? 0.9 : 0.35; }
       for (const g of tailGlow) { g.scale.setScalar(brake ? 0.85 : head ? 0.42 : 0.2); g.material.opacity = brake ? 0.95 : head ? 0.7 : 0.3; }
     },
@@ -390,9 +416,9 @@ export function buildFromTemplate(t, paint = 0) {
   return { car, wheels, pivots, lights, noseZ: dims.noseZ, tailZ: dims.tailZ, paintMats: own };
 }
 
-export function buildCarModel(envMap, spec = CARS[0], colour = 0) {
+export function buildCarModel(envMap, spec = CARS[0], colour = 0, withBeam = false) {
   const template = carTemplates[CARS.indexOf(spec)];
-  if (template) return buildFromTemplate(template, colour);
+  if (template) return buildFromTemplate(template, colour, withBeam);
   const car = new THREE.Group();
   const R = spec.wheelR, K = R / BASE_WHEEL_R;
   const env = { envMap, envMapIntensity: 1.15 };
@@ -526,10 +552,13 @@ export function buildCarModel(envMap, spec = CARS[0], colour = 0) {
   add(new THREE.BoxGeometry(rear.w * 0.62, 0.012, 0.03), tailMat, 0, rear.yt - 0.085, zR + 0.02, false); // thin bar joining the lamps
 
   // real light thrown on the road ahead
-  const beam = new THREE.SpotLight('#fff3dc', 0, 120, 0.5, 0.75, 1.5);
-  beam.position.set(0, 0.62, zF - 0.2);
-  beam.target.position.set(0, -0.6, zF + 26);
-  car.add(beam, beam.target);
+  let beam = null;
+  if (withBeam) {
+    beam = new THREE.SpotLight('#fff3dc', 0, 120, 0.5, 0.75, 1.5);
+    beam.position.set(0, 0.62, zF - 0.2);
+    beam.target.position.set(0, -0.6, zF + 26);
+    car.add(beam, beam.target);
+  }
 
   const envMats = [paint, solidPaint, trim, glass, lens, mats.rim, mats.rimDark, mats.disc];
   const lights = {
@@ -540,7 +569,7 @@ export function buildCarModel(envMap, spec = CARS[0], colour = 0) {
       headMat.emissiveIntensity = head ? 9 : 2.2;
       tailMat.emissiveIntensity = brake ? 9 : head ? 2.4 : 1;
       reverseMat.emissiveIntensity = reverse ? 5 : 0;
-      beam.intensity = head ? power : 0;
+      if (beam) beam.intensity = head ? power : 0;
       for (const g of headGlow) { g.scale.setScalar(head ? 0.95 : 0.3); g.material.opacity = head ? 0.9 : 0.5; }
       for (const g of tailGlow) { g.scale.setScalar(brake ? 0.8 : head ? 0.4 : 0.28); g.material.opacity = brake ? 0.95 : head ? 0.7 : 0.45; }
     },

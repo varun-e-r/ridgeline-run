@@ -49,7 +49,7 @@ export function createAudio() {
   return {
     // browsers only allow sound after a key press or click, so this is called from one
     start() {
-      if (ctx) return;
+      if (ctx) { if (ctx.state !== 'running') ctx.resume().catch(() => {}); return; }   // phones put sound to sleep; any tap wakes it
       try {
         ctx = new AudioContext();
         master = ctx.createGain(); master.gain.value = level();
@@ -118,6 +118,8 @@ export function createAudio() {
       } catch { ctx = null; }
     },
     toggle() { on = !on; if (ctx) master.gain.setTargetAtTime(level(), ctx.currentTime, 0.03); return on; },
+    // the page is in the background: no sound at all until it is back
+    hidden(h) { if (ctx) (h ? ctx.suspend() : ctx.resume()).catch(() => {}); },
     setPaused(p) { paused = p; if (ctx) master.gain.setTargetAtTime(level(), ctx.currentTime, 0.03); },
     // voice: how high this car's engine sings (1 = normal). near: the closest other car { dist, v, closing }.
     update({ rpm, throttle, speed, slip, offRoad, rain = false, kerb = 0, limiter = false, spin = 0, lateral = 0, voice = 1, near = null, boost = false }) {

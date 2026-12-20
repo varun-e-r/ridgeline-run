@@ -1,7 +1,7 @@
 // Race mode: three rival cars that drive the road by themselves, a start countdown,
 // positions, laps and the finishing order.
 import * as THREE from 'three';
-import { buildCarModel, CARS } from './carModel.js';
+import { buildCarModel, disposeCar, CARS } from './carModel.js';
 import { ROAD_LIFT, powertrain } from './car.js';
 import { buildDriver } from './people.js';
 
@@ -22,7 +22,7 @@ const LEN = 1.15, RADIUS = 1.0;           // each car is two circles, this far a
 export function touchCars(car, r) {
     const s = car.state;
     const pfx = Math.sin(s.yaw), pfz = Math.cos(s.yaw);
-    let hit = 0;
+    let hit = 0, pushed = false;
     for (const pa of [LEN, -LEN]) {
       for (const ra of [LEN, -LEN]) {
         const dx = (s.x + pfx * pa) - (r.x + r.fx * ra), dz = (s.z + pfz * pa) - (r.z + r.fz * ra);
@@ -30,6 +30,7 @@ export function touchCars(car, r) {
         if (d >= RADIUS * 2 || d < 1e-4) continue;
         const nx = dx / d, nz = dz / d, over = RADIUS * 2 - d;
         s.x += nx * over * 0.6; s.z += nz * over * 0.6;          // you are pushed out most of the way
+        pushed = true;
         r.lat -= (nx * -r.fz + nz * r.fx) * over * 0.4;          // the rival gives a little too
         const rvx = r.fx * r.v, rvz = r.fz * r.v;
         const closing = (s.vx - rvx) * nx + (s.vz - rvz) * nz;
@@ -40,6 +41,7 @@ export function touchCars(car, r) {
         }
       }
     }
+    if (pushed) car.keepInRail?.();   // a shove must not put you through a guardrail
     return hit;
   }
 
@@ -68,7 +70,8 @@ export function createRace(scene, track, info, envMap) {
   let state = 'off';                      // off | countdown | racing | finished
   let clock = 0, count = 0, laps = 1, lit = false, envLevel = 1, gripK = 1;
   const meCar = { prog: 0, lat: 0, v: 0 };  // your car, as the rivals see it
-  let cutT = 0, startK = 1, live = 1;
+  let cutT = 0, startK = 1, live = 1, waitT = 0;
+  const DNF_AFTER = 45;                    // seconds you get to finish after the last rival
   const me = { pen: 0, lap: -1, lastIdx: 0, prog: 0, time: 0, done: false };
   let results = null;
 
@@ -103,7 +106,7 @@ export function createRace(scene, track, info, envMap) {
   function clear() {
     for (const r of rivals) {
       scene.remove(r.mesh);
-      r.mesh.traverse((o) => { if (o.isLight) o.dispose(); });
+      disposeCar(r.mesh);
     }
     rivals.length = 0;
   }
@@ -137,13 +140,10 @@ export function createRace(scene, track, info, envMap) {
       const mesh = new THREE.Group();
       mesh.rotation.order = 'YXZ';
       mesh.add(built.car);
-      if (api.people && spec.seat) {
-        const [sx, sy, sz] = spec.seat;
-        built.car.add(buildDriver(api.people, spec.seat, spec.wheelDef ?? { c: [sx, sy - 0.36, sz + 0.5], up: [0, 0.94, 0.34], r: 0.17 }, ['#2f5fb0', '#2f8f4a', '#c9a227'][i % 3]));
-      }
+      const hasDriver = seatDriver(built, spec, i);
       scene.add(mesh);
       const r = {
-        name: d.name, car: spec.name, d, mesh, built,
+        name: d.name, car: spec.name, d, mesh, built, spec, hasDriver,
         profile: speedProfile(H.grip * k * d.skill * gripK, H.vmax * (0.9 + 0.08 * d.skill)),
         pull: powertrain(H), power: 0.84 + 0.1 * d.skill, grip: H.grip * gripK, vmax: H.vmax,
         u: N - GRID[i][0], lat: GRID[i][1], latRate: 0, passing: null, passSide: 1, slipIn: 20 + Math.random() * 40 * d.skill, wide: 0, braking: false, v: 0, lap: -1, prog: -GRID[i][0], time: 0, done: false, wheelR: spec.wheelR,
@@ -153,12 +153,19 @@ export function createRace(scene, track, info, envMap) {
     });
     setLights(lit, envLevel);
     meCar.prog = -GRID[3][0]; meCar.lat = GRID[3][1]; meCar.v = 0;
-    me.pen = 0; cutT = 0; startK = gripK; live = 1;
+    me.pen = 0; cutT = 0; startK = gripK; live = 1; waitT = 0;
     me.lap = -1; me.done = false; me.time = 0; me.prog = -GRID[3][0];
     state = 'countdown'; clock = 0; count = 3; results = null;
     return { index: N - GRID[3][0], side: GRID[3][1] };   // where your car starts
   }
 
+  // Puts a driver in a rival's seat, if the people models have loaded.
+  function seatDriver(built, spec, i) {
+    if (!api.people || !spec.seat) return false;
+    const [sx, sy, sz] = spec.seat;
+    built.car.add(buildDriver(api.people, spec.seat, spec.wheelDef ?? { c: [sx, sy - 0.36, sz + 0.5], up: [0, 0.94, 0.34], r: 0.17 }, ['#2f5fb0', '#2f8f4a', '#c9a227'][i % 3]));
+    return true;
+  }
   function stop() { clear(); state = 'off'; results = null; }
 
   // called before the start, and again whenever the road gets wetter or drier during a race
@@ -169,6 +176,7 @@ export function createRace(scene, track, info, envMap) {
   }
 
   const touch = touchCars;
+  const lapGap = (d) => d - Math.round(d / N) * N;
 
   // One physics step. Returns { locked, beep, impact, finished }.
   function update(dt, car) {
@@ -198,6 +206,12 @@ export function createRace(scene, track, info, envMap) {
       if (cutT > 0.35 && cutT - dt <= 0.35) { me.pen += 2; out.penalty = 2; }
     } else cutT = 0;
     if (!me.done && me.lap >= laps) { me.done = true; out.finished = true; state = 'finished'; finish(); }
+    // every rival is home and you are not: the race is called after a while, with you last
+    if (!me.done && rivals.length && rivals.every((r) => r.done)) {
+      if (waitT === 0) out.hurry = DNF_AFTER;
+      waitT += dt;
+      if (waitT > DNF_AFTER) { me.done = true; me.time = clock; out.finished = true; out.dnf = true; state = 'finished'; finish(); }
+    }
 
     meCar.prog = me.prog; meCar.lat = s.lat; meCar.v = Math.abs(s.speed);
     const everyone = [meCar, ...rivals];
@@ -223,12 +237,12 @@ export function createRace(scene, track, info, envMap) {
       if (back > 2 && back < 13 && !r.passing && r.wide <= 0 && Math.abs(meCar.lat - r.lat) > 1.2 && meCar.v > r.v - 2) want += (meCar.lat - want) * 0.5;
       // once it has pulled out to pass a car it stays out until it is clear, instead of weaving
       if (r.passing) {
-        const gap = (r.passing.prog - r.prog) * ds;
+        const gap = lapGap(r.passing.prog - r.prog) * ds;
         if (gap < -7 || gap > 22) r.passing = null;
       }
       for (const o of everyone) {
         if (o === r) continue;
-        const gap = (o.prog - r.prog) * ds;                    // metres the other car is ahead
+        const gap = lapGap(o.prog - r.prog) * ds;              // metres the other car is ahead, whatever lap it is on
         if (gap <= 0 || gap > 16) continue;
         if (Math.abs(o.lat - r.lat) < 2.2) {
           if (!r.passing) { r.passing = o; r.passSide = o.lat > 0 ? -1 : 1; } // pass on the emptier side
@@ -271,6 +285,8 @@ export function createRace(scene, track, info, envMap) {
 
   const api = {
     people: null,
+    // the people models arrive a moment after the page: cars already on the grid get their drivers then
+    setPeople(p) { api.people = p; rivals.forEach((r, i) => { if (!r.hasDriver) r.hasDriver = seatDriver(r.built, r.spec, i); }); },
     start, stop, update, standings, setLights, setGrip,
     repose() { for (const r of rivals) pose(r, true); },
     present(a) { for (const r of rivals) presentPose(r, a); },

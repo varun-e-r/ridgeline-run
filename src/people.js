@@ -115,11 +115,12 @@ export function loadPeople() {
         crowd.push(animated(model, M, pre + 'Idle', 6, shirt()));                                    // standing, shifting about
         crowd.push(animated(model, M, pre + 'Jump', 8, shirt()));                                    // jumping and cheering
         crowd.push(animated(model, M, pre + 'Punch', 4, shirt(), { from: 0.3, to: 0.5, loop: false, speed: 0.12, phone: true })); // holding up a phone
-        crowd.push(animated(model, M, pre + 'Standing', 6, shirt()));
+        crowd.push(animated(model, M, pre + 'Idle', 6, shirt(), { speed: 0.7 }));                    // standing quietly
       }
       const marshal = animated(worker, measure(worker, 'Idle'), 'Idle', 6, null);
       return { crowd, marshal, driverSrc };
     });
+    loading.catch(() => { loading = null; });   // a failed download is tried again next time
   }
   return loading;
 }
