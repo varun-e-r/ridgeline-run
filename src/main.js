@@ -125,7 +125,7 @@ canvas.addEventListener('pointermove', (e) => {
 });
 canvas.addEventListener('wheel', (e) => { if (photo.on) { e.preventDefault(); photo.view.dist = Math.max(3, Math.min(25, photo.view.dist + e.deltaY * 0.01)); } }, { passive: false });
 
-const input = { throttle: 0, brake: 0, steer: 0, handbrake: false, shiftUp: false, shiftDown: false, hold: false };
+const input = { throttle: 0, brake: 0, steer: 0, handbrake: false, shiftUp: false, shiftDown: false, hold: false, boost: false };
 let shiftQueue = 0;   // a gear change asked for since the last physics step: +1 up, -1 down
 let padShift = 0;
 const GEARBOX_KEY = 'ridgeline-run.manual';
@@ -141,6 +141,7 @@ function readInput() {
   input.brake = k('KeyS', 'ArrowDown');
   input.steer = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft');
   input.handbrake = keys.has('Space');
+  input.boost = keys.has('KeyX');
   // Gamepad, if one is plugged in: left stick, triggers, bottom face button.
   const pad = navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) : null;
   if (pad) {
@@ -149,6 +150,7 @@ function readInput() {
     input.throttle = Math.max(input.throttle, pad.buttons[7]?.value || 0);
     input.brake = Math.max(input.brake, pad.buttons[6]?.value || 0);
     input.handbrake = input.handbrake || !!pad.buttons[0]?.pressed;
+    input.boost = input.boost || !!pad.buttons[2]?.pressed;
     // shoulder buttons change gear
     // the controller shakes on kerbs, slides, wheelspin and knocks
     const cs = car.state, buzz = menuOpen ? 0 : Math.min(1, cs.kerb * 0.6 + cs.slip * 0.5 + cs.spin * 0.4 + (cs.offRoad ? 0.35 : 0) + shake * 0.6);
@@ -347,6 +349,9 @@ function drawDial() {
   g.font = '700 40px ui-sans-serif, system-ui, sans-serif';
   g.fillStyle = '#fff';
   g.fillText(s.gear < 0 ? 'R' : s.gear === 0 ? 'N' : String(s.gear), c, c + 118);
+  // nitro bottle: a blue bar that empties as you use it
+  g.fillStyle = 'rgba(255,255,255,0.16)'; g.fillRect(c - 46, c + 138, 92, 7);
+  g.fillStyle = s.boost ? '#bfe6ff' : '#3aa0ff'; g.fillRect(c - 46, c + 138, 92 * car.nitro, 7);
 }
 
 let ghostDelta = null;
@@ -441,10 +446,11 @@ function updateCamera(dt) {
   camera.position.x += (Math.random() - 0.5) * jitter;
   camera.position.y += (Math.random() - 0.5) * jitter;
   camera.lookAt(camLook);
-  camera.fov = 60 + Math.min(9, speed * 0.14);
+  boostFov += ((car.state.boost ? 7 : 0) - boostFov) * (1 - Math.exp(-5 * dt));
+  camera.fov = 60 + Math.min(9, speed * 0.14) + boostFov;
   camera.updateProjectionMatrix();
 }
-let shake = 0;
+let shake = 0, boostFov = 0;
 let camYaw = 0;
 let showAngle = 0;
 
@@ -624,7 +630,7 @@ function startSession() {
   showResults(false);
   replay.clear();
   lap.running = false; lap.time = 0;
-  car.damage = 0; car.dirt = 0; // repaired and washed before every start
+  car.nitro = 1; car.damage = 0; car.dirt = 0; // repaired and washed before every start
   let L = { time, weather }, laps = raceLaps;
   if (mode === 1) {
     if (!champ || champ.round >= ROUNDS.length) champ = { round: 0, points: {} };
@@ -739,6 +745,7 @@ const replay = (() => {
       if (skip++ % 2) return;
       const s = car.state, f = [s.x, s.y, s.z, s.yaw, s.pitch, s.roll];
       for (const r of race.rivals) f.push(r.x, r.y, r.z, r.yaw);
+      f.push(s.rpm, s.thr, s.steer, s.slip, s.boost ? 1 : 0);   // for the sound and the wheels
       frames.push(f);
     },
     get seconds() { return frames.length / 30; },
@@ -766,11 +773,18 @@ const replay = (() => {
       const x = mix(0), y = mix(1), z = mix(2), yaw = turn(3);
       car.mesh.position.set(x, y + 0.045, z);
       car.mesh.rotation.set(-mix(4), yaw, -mix(5));
+      // the wheels roll by the distance covered, and the engine is heard as it was
+      const e = a.length - 5, back = (b[0] - a[0]) * Math.sin(yaw) + (b[2] - a[2]) * Math.cos(yaw) < 0 ? -1 : 1;
+      const v = Math.hypot(b[0] - a[0], b[2] - a[2]) * 30 * back;
+      car.spinWheels(v * dt * rate, mix(e + 2));
+      audio.update({ rpm: mix(e) * (rate < 1 ? 0.6 : 1), throttle: mix(e + 1), speed: v, slip: mix(e + 3), offRoad: false, rain: look.weather === 1, voice: [1, 1.22, 1.1][car.index] ?? 1, boost: a[e + 4] > 0 });
       race.rivals.forEach((r, n) => {
         const o = 6 + n * 4;
-        if (a.length <= o) return;
+        if (a.length <= o + 5) return;
         r.mesh.position.set(mix(o), mix(o + 1) + 0.045, mix(o + 2));
         r.mesh.rotation.y = turn(o + 3);
+        const rv = Math.hypot(b[o] - a[o], b[o + 2] - a[o + 2]) * 30;
+        for (const w of r.built.wheels) w.rotation.x += ((rv * dt * rate) / r.wheelR);
       });
       // three kinds of shot, changing every 7 seconds
       const fx = Math.sin(yaw), fz = Math.cos(yaw), n = Math.floor(t / 210);
@@ -863,6 +877,11 @@ function updateEffects(dt, inp) {
     audio.pop?.();
   }
   wasShifting = s.shifting; lastThr = s.thr;
+  // nitro burns blue from the exhausts
+  if (live && s.boost) for (const side of [-0.32, 0.32]) {
+    const bz = car.tailZ - 0.1;
+    effects.emit(s.x + fx * bz + rx * side, s.y + 0.3, s.z + fz * bz + rz * side, s.vx - fx * 6, 0.1, s.vz - fz * 6, 0.2, 0.09 + Math.random() * 0.05, 3, 0.9);
+  }
   if (live && s.kerb > 0.3) shake = Math.min(1.5, shake + s.kerb * dt * 1.2);
   car.wet = look.weather === 1;
   effects.update(dt, renderer.domElement.height, camera.fov, look.time ? 0.25 : 1);
@@ -871,7 +890,7 @@ function updateEffects(dt, inp) {
 function draw() {
   if (post && quality === 3) {
     const v = Math.abs(car.state.speed);
-    const blur = menuOpen || replay.playing ? 0 : Math.min(1, Math.max(0, (v - 28) / 45)) * (cameraMode === 0 ? 1 : 0.6);
+    const blur = menuOpen || replay.playing ? 0 : Math.min(1, Math.max(0, (v - 28) / 45) + (car.state.boost ? 0.35 : 0)) * (cameraMode === 0 ? 1 : 0.6);
     post.render(blur, look.time === 0 ? 0.16 : 0.26);
   } else renderer.render(scene, camera);
 }
@@ -896,7 +915,7 @@ function frame(now) {
     }
     audio.update({
       rpm: cs.rpm, throttle: cs.thr, speed: cs.speed, slip: cs.slip, offRoad: cs.offRoad, rain: look.weather === 1,
-      kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1][car.index] ?? 1, near,
+      boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1][car.index] ?? 1, near,
     });
   }
   ghostDelta = ghost.update();

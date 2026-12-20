@@ -86,7 +86,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0,
     vx: 0, vz: 0, speed: 0, steer: 0, idx: 0,
     rpm: 900, gear: 1, offRoad: false, slip: 0,
-    thr: 0, brk: 0,   // pedal positions after the foot has moved (0..1)
+    boost: false, thr: 0, brk: 0,   // pedal positions after the foot has moved (0..1)
     spin: 0,          // rear wheels spinning under power (0..1)
     heat: 0,          // how hot the brakes are (0..1)
     kerb: 0,          // wheels on a kerb (0..1)
@@ -171,9 +171,13 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     const pull = hurt > 0.5 ? (hurt - 0.5) * 0.25 * Math.min(1, Math.abs(vf) / 15) : 0;
     s.steer += ((inp.steer + pull) * maxSteer - s.steer) * (1 - Math.exp(-TURN_IN[U.springs] * dt));
 
+    // Nitro: about four seconds of extra shove from a full bottle, which then refills slowly.
+    s.boost = !!inp.boost && api.nitro > 0 && s.thr > 0.5 && !inp.hold && vf > 3 && shiftT <= 0;
+    api.nitro = clamp(api.nitro + (s.boost ? -dt / 4.2 : dt / 24), 0, 1);
+
     // Forward forces.
     let a = 0, drive = 0, spin = 0;
-    const traction = grip * 0.82 * (off ? 0.55 : 1);  // the most the rear tyres can put down
+    const traction = grip * (s.boost ? 0.95 : 0.82) * (off ? 0.55 : 1);  // the most the rear tyres can put down
     s.limiter = false;
     if (s.thr > 0 && !inp.hold) {
       if (vf < -0.5) a += s.thr * 6;                  // rolling backwards: the throttle stops the car first
@@ -181,6 +185,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
         if (rev >= 1) s.limiter = true;               // on the rev limiter: no more pull in this gear
         else {
           let d = s.thr * PT.thrust(gear, sp) * api.mods.power * (1 - 0.4 * hurt); // damage costs power
+          if (s.boost) d = d * 1.45 + 1.2;            // nitro: a big shove while the bottle lasts
           if (d > traction) { spin = Math.min(1, ((d - traction) / traction) * 1.5); d = traction * (1 - 0.1 * spin); }
           drive = d;
         }
@@ -376,7 +381,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     });
   }
 
-  const api = { setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
+  const api = { nitro: 1, spinWheels(dist, steer = 0) { for (const w of wheels) w.rotation.x += dist / spec.wheelR; for (const p of pivots) p.rotation.y = -steer; }, setup: { gearing: 1, springs: 1, balance: 1 }, setSetup(u) { Object.assign(api.setup, u); PT = powertrain(H, GEARING[api.setup.gearing]); }, dirt: 0, wet: false, manual: false, get powertrain() { return PT; }, paint: 0, setPaint(p) { api.paint = p; setCar(api.index); }, damage: 0, mods: { power: 1, grip: 1 }, mesh, state: s, view, present, step, reset, placeOnRoad, setCar, index: 0, spec, headlights: false, beamPower: 300, envLevel: 1 };
   setCar(startIndex);
   placeOnRoad(track.N - 14); // just before the start line
   return api;

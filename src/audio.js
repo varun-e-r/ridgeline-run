@@ -108,9 +108,9 @@ export function createAudio() {
     toggle() { on = !on; if (ctx) master.gain.setTargetAtTime(level(), ctx.currentTime, 0.03); return on; },
     setPaused(p) { paused = p; if (ctx) master.gain.setTargetAtTime(level(), ctx.currentTime, 0.03); },
     // voice: how high this car's engine sings (1 = normal). near: the closest other car { dist, v, closing }.
-    update({ rpm, throttle, speed, slip, offRoad, rain = false, kerb = 0, limiter = false, spin = 0, lateral = 0, voice = 1, near = null }) {
+    update({ rpm, throttle, speed, slip, offRoad, rain = false, kerb = 0, limiter = false, spin = 0, lateral = 0, voice = 1, near = null, boost = false }) {
       if (!ctx) return;
-      const t = ctx.currentTime, f = (rpm / 38) * voice, v = Math.abs(speed);
+      const t = ctx.currentTime, f = (rpm / 28) * voice, v = Math.abs(speed);
       whine.frequency.setTargetAtTime(300 + v * 26, t, 0.05);
       whineGain.gain.setTargetAtTime(Math.min(0.012, v * 0.0003) * (0.4 + throttle * 0.6), t, 0.1);
       kerbOsc.frequency.setTargetAtTime(Math.max(12, v * 1.1), t, 0.03);    // one thump per ridge
@@ -127,13 +127,13 @@ export function createAudio() {
       subGain.gain.setTargetAtTime(0.05 + throttle * 0.05, t, 0.08);
       wobble.frequency.setTargetAtTime(f / 6, t, 0.05);              // lumpy at idle, smooth when revved
       wobbleGain.gain.setTargetAtTime(Math.max(0, 0.02 - rpm * 0.000004), t, 0.1);
-      intakeFilter.frequency.setTargetAtTime(500 + rpm * 0.22, t, 0.05);
-      intakeGain.gain.setTargetAtTime(throttle * Math.min(0.07, rpm * 0.00001), t, 0.06);
+      intakeFilter.frequency.setTargetAtTime(500 + rpm * 0.22 + (boost ? 1800 : 0), t, 0.05);
+      intakeGain.gain.setTargetAtTime(throttle * Math.min(0.07, rpm * 0.00001) + (boost ? 0.16 : 0), t, 0.06);   // nitro hisses
       rainGain.gain.setTargetAtTime(rain ? 0.035 : 0, t, 0.5);
       osc1.frequency.setTargetAtTime(f, t, 0.03);
       osc2.frequency.setTargetAtTime(f / 2, t, 0.03);
       osc3.frequency.setTargetAtTime(f * 1.503, t, 0.03);
-      engFilter.frequency.setTargetAtTime(420 + rpm * 0.28 + throttle * 1700, t, 0.05);
+      engFilter.frequency.setTargetAtTime(520 + rpm * 0.34 + throttle * 1900, t, 0.05);
       // on the rev limiter the engine cuts in and out
       limitT = limiter ? limitT + 1 : 0;
       const cut = limiter && limitT % 6 < 3 ? 0.35 : 1;
