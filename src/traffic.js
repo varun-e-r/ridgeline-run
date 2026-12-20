@@ -1,6 +1,6 @@
 // Free drive: ordinary cars going both ways, each keeping to the right of its own direction.
 import * as THREE from 'three';
-import { buildFromTemplate, disposeCar } from './carModel.js';
+import { buildFromTemplate, disposeCar, glowTexture } from './carModel.js';
 import { loadTraffic } from './carAssets.js';
 import { ROAD_LIFT } from './car.js';
 import { touchCars, setPose, presentPose } from './race.js';
@@ -11,7 +11,7 @@ export function createTraffic(scene, track, info, envMap) {
   const { N, px, py, pz } = track;
   const ds = track.spacing;
   const cars = [];
-  let on = false, lit = false, envLevel = 1, run = 0;
+  let on = false, lit = false, envLevel = 1, run = 0, clock = 0;
 
   const slope = (i) => (py[(i + 1) % N] - py[(i - 1 + N) % N]) / (2 * ds);
   function pose(c, snap) {
@@ -22,7 +22,7 @@ export function createTraffic(scene, track, info, envMap) {
     c.x = px[a] + (px[b] - px[a]) * t - fz * c.lat;
     c.z = pz[a] + (pz[b] - pz[a]) * t + fx * c.lat;
     c.y = py[a] + (py[b] - py[a]) * t;
-    setPose(c, c.x, c.y + ROAD_LIFT, c.z, -Math.atan(slope(a) + (slope(b) - slope(a)) * t) * c.dir, Math.atan2(fx, fz), snap);
+    setPose(c, c.x, c.y + ROAD_LIFT, c.z, -Math.atan(slope(a) + (slope(b) - slope(a)) * t) * c.dir, Math.atan2(fx, fz) - Math.atan2(c.latRate, Math.max(4, c.v)), snap);
     if (snap) presentPose(c, 1);
   }
 
@@ -44,6 +44,8 @@ export function createTraffic(scene, track, info, envMap) {
       if (Math.abs(u - avoidIdx) < 40 || Math.abs(u - avoidIdx) > N - 40) u += 80;
       const c = { mesh, built, u, dir: i % 2 ? -1 : 1, lat: LANE, cruise: 13 + (i * 37 % 7), v: 0, wheelR: 0.33 };
       c.v = c.cruise;
+      Object.assign(c, { latRate: 0, yieldT: 0, hurtT: 0, stopIn: 15 + Math.random() * 90, park: null, outT: 0, hornT: 0, stuck: 0, round: 0, honked: false, braking: false, phase: Math.random() });
+      addIndicators(c, templates[i % templates.length].dims);
       cars.push(c);
       pose(c, true);
     }
@@ -56,29 +58,123 @@ export function createTraffic(scene, track, info, envMap) {
   }
   function setLights(head, env) {
     lit = head; envLevel = env;
-    for (const c of cars) c.built.lights.set({ head, power: 0, env });
+    for (const c of cars) c.built.lights.set({ head, power: 0, env, brake: c.braking });
   }
 
-  // One physics step. Returns the hardest knock against your car (m/s).
-  function update(dt, car) {
-    let impact = 0;
+  // amber lamps at the corners: which 0 none, 1 right, -1 left, 2 both (hazards)
+  function addIndicators(c, dims) {
+    const mats = [0, 1].map(() => { const m = new THREE.SpriteMaterial({ map: glowTexture(), color: '#ff9a1f', blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, opacity: 0 }); m.userData.own = true; return m; });
+    c.blink = mats.map((m, k) => { const g = new THREE.Group(); g.visible = false; for (const z of [dims.noseZ - 0.1, dims.tailZ + 0.05]) { const p = new THREE.Sprite(m); p.position.set((k ? 1 : -1) * dims.halfW * 0.86, Math.min(0.85, dims.top * 0.52), z); p.scale.setScalar(0.5); g.add(p); } c.built.car.add(g); return g; });
+    c.blinkMats = mats;
+  }
+  const LAYBY = 3.75;                        // how far right a car pulls over, two wheels on the edge
+  const straight = (u, dir, m) => { for (let d = 0; d < m; d += 10) if (Math.abs(info.curv[Math.floor((((u + (dir * d) / ds) % N) + N) % N)]) > 1 / 160) return false; return true; };
+  const along = (c, u) => { let d = ((((u - c.u) % N) + N) % N); if (d > N / 2) d -= N; return d * ds * c.dir; };   // metres ahead of c, by road
+
+  // One physics step. patrol: the patrol cars, while a chase is on.
+  // Returns the hardest knock against your car (m/s), and how loudly someone is sounding the horn.
+  function update(dt, car, patrol = null) {
+    const out = { impact: 0, horn: 0 };
     const s = car.state;
+    clock += dt;
     for (const c of cars) {
-      // slow for bends, and stop rather than drive into you or the car in front
       const i = Math.floor(((c.u % N) + N) % N);
       let target = Math.min(c.cruise, Math.sqrt(5 / Math.max(1e-4, Math.abs(info.curv[i]))));
+      let want = LANE, lamp = 0, blockedByYou = false;
       const ahead = (x, z) => { const dx = x - c.x, dz = z - c.z; const f = dx * c.fx + dz * c.fz, side = Math.abs(dx * -c.fz + dz * c.fx); return side < 1.9 && f > 0 && f < 9 + c.v * 1.2 ? f : -1; };
-      let block = ahead(s.x, s.z);
-      for (const o of cars) if (o !== c && o.dir === c.dir) { const f = ahead(o.x, o.z); if (f > 0 && (block < 0 || f < block)) block = f; }
+      const you = ahead(s.x, s.z);
+      let block = you;
+      // the other cars, measured along the road: one stopped at the edge is passed with a little room,
+      // anything in the way is followed or waited for
+      let ease = LANE;
+      for (const o of cars) {
+        if (o === c) continue;
+        const f = along(c, o.u);
+        if (f <= 0 || f > 16 + c.v * 2) continue;
+        const oLat = o.lat * o.dir * c.dir;
+        if (o.v < 3 && oLat > 3.1) ease = Math.min(ease, oLat - 2.35);
+        if (Math.abs(oLat - c.lat) < 1.85 && f < 9 + c.v * 1.2 && (block < 0 || f < block)) block = f;
+      }
+      want = ease; blockedByYou = you > 0 && you <= block;
+      const dYou = Math.hypot(s.x - c.x, s.z - c.z);
+
+      // a siren coming: indicate, pull over to the edge and wait until it has gone by
+      if (patrol) {
+        for (const p of patrol) {
+          const d = along(c, p.u), f = ahead(p.x, p.z);
+          if (Math.abs(p.lat * p.dir - c.lat * c.dir) < 2 && f > 0 && (block < 0 || f < block)) block = f;
+          if (d > -150 && d < 110) c.yieldT = 2.5;
+        }
+      }
+      if (c.yieldT > 0) { c.yieldT -= dt; want = LAYBY; lamp = 1; target = c.lat > LAYBY - 0.35 ? 0 : Math.min(target, 9); }
+      else if (c.hurtT > 0) { c.hurtT -= dt; target = 0; lamp = 2; }             // someone has driven into it: hazard lights
+      else {
+        // stopping at the roadside for a little while
+        c.stopIn -= dt;
+        if (!c.park && c.stopIn < 0 && c.v > 8 && straight(c.u, c.dir, 90)) c.park = { t: 5 + Math.random() * 8, out: 0 };
+        if (c.park) {
+          const P = c.park; want = LAYBY;
+          if (c.lat < LAYBY - 0.3 && !P.there) { lamp = 1; target = Math.min(target, 8); }
+          else if (P.t > 0) { P.there = true; P.t -= dt; target = 0; lamp = c.v > 0.5 ? 1 : 0; }
+          else {                                                                  // looks back, indicates, and pulls out when it is clear
+            lamp = -1; target = 0; P.out += dt;
+            const coming = (u, v) => { const d = along(c, u); return d < 4 && d > -(25 + v * 3); };
+            const busy = dYou < 90 && coming(s.idx, Math.abs(s.speed)) || cars.some((o) => o !== c && o.dir === c.dir && o.v > 1 && coming(o.u, o.v));
+            if (P.out > 1.6 && !busy) { c.park = null; c.stopIn = 40 + Math.random() * 80; c.outT = 2; }
+          }
+        }
+        if (c.outT > 0) { c.outT -= dt; lamp = -1; }
+      }
+      // you, coming the other way in its lane: brake, swerve to the edge, horn
+      const closing = -(s.vx * c.fx + s.vz * c.fz), fx2 = (s.x - c.x) * c.fx + (s.z - c.z) * c.fz;
+      if (closing > 4 && fx2 > 0 && fx2 < (closing + c.v) * 2 && fx2 < 110) {
+        const side = (s.x - c.x) * -c.fz + (s.z - c.z) * c.fx;
+        if (Math.abs(side) < 2) { want = LAYBY; target = Math.min(target, 5); c.hornT = c.hornT > 0 ? c.hornT : 0.9; }
+      }
+      // stuck behind something that does not move: sound the horn, then go round it when nothing is coming
+      if (block > 0 && block < 12 && c.v < 1 && !c.park && !(c.yieldT > 0) && !(c.hurtT > 0)) {
+        c.stuck += dt;
+        if (c.stuck > 2 && you > 0 && !c.honked) { c.honked = true; c.hornT = 0.7; }
+        if (c.stuck > 4.5 && blockedByYou && !(c.round > 0)) { const clear = !cars.some((o) => o !== c && o.dir !== c.dir && along(c, o.u) > 0 && along(c, o.u) < 130); if (clear) { c.round = 11; c.back = true; c.stuck = 2.5; } }
+      } else if (c.round <= 0) { c.stuck = Math.max(0, c.stuck - dt); if (!c.stuck) c.honked = false; }
+      if (c.round > 0) {                                     // backs up for room first, then pulls out round it
+        c.round -= dt; lamp = -1;
+        const tail = cars.some((o) => o !== c && along(c, o.u) < 0 && along(c, o.u) > -8);
+        if (c.back && (block < 0 || block > 11.5 || tail)) c.back = false;
+        want = c.back ? c.lat : -1.7; target = Math.min(target, 6);
+        if (!c.back && block > 4.4) block = Math.max(block, 10.5);
+        if (block < 0 && c.lat < -1) c.round = Math.min(c.round, 1.2);
+      } else c.back = false;
+
+      // hopelessly blocked, and nobody is looking: it carries on somewhere else on the loop
+      if (c.stuck > 20 && dYou > 160) {
+        const u = (c.u + N * 0.37) % N;
+        if (Math.hypot(px[Math.floor(u)] - s.x, pz[Math.floor(u)] - s.z) > 160 && !cars.some((o) => o !== c && Math.abs(along(o, u)) < 25)) { c.u = u; c.stuck = 0; c.round = 0; c.lat = LANE; c.latRate = 0; c.v = 8; pose(c, true); continue; }
+      }
       if (block > 0) target = Math.min(target, Math.max(0, (block - 7) * 1.2));
-      c.v += Math.max(-8 * dt, Math.min(2.5 * dt, target - c.v));
-      c.lat += (LANE - c.lat) * Math.min(1, dt * 1.5);   // drift back into lane after a nudge
+      if (c.back) target = -1.8;
+      const acc = Math.max(-8, Math.min(2.5, (target - c.v) / dt));
+      c.v = Math.max(c.back ? -1.8 : Math.min(0, c.v), c.v + acc * dt);
+      const braking = !c.back && (acc < -0.9 || c.v < 0.3);
+      if (braking !== c.braking) { c.brakeT = (c.brakeT || 0) + dt; if (c.brakeT > 0.08) { c.braking = braking; c.brakeT = 0; c.built.lights.set({ head: lit, power: 0, env: envLevel, brake: braking }); } } else c.brakeT = 0;
+      const rate = Math.max(-1.7, Math.min(1.7, (want - c.lat) * 1.5)) * Math.min(1, c.v / 4);
+      c.latRate += Math.max(-4 * dt, Math.min(4 * dt, rate - c.latRate));
+      c.lat += c.latRate * dt;
+      if (Math.abs(c.lat) > 4.3) c.lat = Math.sign(c.lat) * 4.3;
       c.u += (c.dir * c.v * dt) / ds;
       pose(c);
+      const lit2 = (clock * 1.5 + c.phase) % 1 < 0.55;
+      c.lamp = lamp;
+      for (const k of [0, 1]) { const on2 = lit2 && (lamp === 2 || lamp === (k ? -1 : 1)); c.blink[k].visible = on2; c.blinkMats[k].opacity = on2 ? 0.95 : 0; }
       for (const w of c.built.wheels) w.rotation.x += (c.v / c.wheelR) * dt;
-      if (Math.abs(c.x - s.x) < 8 && Math.abs(c.z - s.z) < 8) impact = Math.max(impact, touchCars(car, c));
+      if (c.hornT > 0) { if (!c.horning) { c.horning = true; out.horn = Math.max(out.horn, Math.max(0, 1 - dYou / 120)); } c.hornT -= dt; } else c.horning = false;
+      if (dYou < 11) {
+        const hit = touchCars(car, c);
+        out.impact = Math.max(out.impact, hit);
+        if (hit > 3) c.hurtT = 5;
+      }
     }
-    return impact;
+    return out;
   }
 
   return { start, stop, update, setLights, present(a) { for (const c of cars) presentPose(c, a); }, get cars() { return cars; }, get active() { return on; } };

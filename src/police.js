@@ -43,7 +43,8 @@ export function createPolice(scene, track, info, envMap) {
     c.z = pz[a] + (pz[b] - pz[a]) * t + fx * c.lat;
     c.y = py[a] + (py[b] - py[a]) * t;
     const drift = Math.atan2(c.latRate || 0, Math.max(5, c.v));
-    setPose(c, c.x, c.y + ROAD_LIFT, c.z, -Math.atan(slope(a) + (slope(b) - slope(a)) * t) * c.dir, Math.atan2(fx, fz) - drift + (c.spin || 0), snap);
+    const hill = -Math.atan(slope(a) + (slope(b) - slope(a)) * t) * c.dir, spin = c.spin || 0;
+    setPose(c, c.x, c.y + ROAD_LIFT, c.z, hill * Math.cos(spin), Math.atan2(fx, fz) - drift + spin, snap, hill * Math.sin(spin));
     if (snap) presentPose(c, 1);
   }
 
@@ -163,7 +164,8 @@ export function createPolice(scene, track, info, envMap) {
 
   // One physics step. Returns { impact, event } where event is 'busted', 'escaped', 'joined' or null.
   // spotted: the helicopter has its light on you
-  function update(dt, car, spotted = false) {
+  // others: ordinary cars on the road
+  function update(dt, car, spotted = false, others = []) {
     const out = { impact: 0, event: null, block: false, level: 0 };
     if (!on || !units.length) return out;
     const s = car.state;
@@ -228,6 +230,13 @@ export function createPolice(scene, track, info, envMap) {
         if (o === c || o.dir !== c.dir) continue;
         const f = gapTo(c.u, o.u) * ds * c.dir;
         if (f > 0 && f < 6.5 && Math.abs(o.lat - c.lat) < 1.9) { target = Math.min(target, Math.max(0, o.v - 1)); wantLat += c.lat <= o.lat ? -1.2 : 1.2; }
+      }
+      // round the ordinary cars, on the side with more room
+      for (const o of others) {
+        const f = gapTo(c.u, o.u) * ds * c.dir, oLat = o.lat * o.dir * c.dir, oV = o.v * o.dir * c.dir;
+        if (f < -3 || f > 12 + Math.max(0, c.v - oV) * 1.6 || Math.abs(oLat - wantLat) > 2.2 && Math.abs(oLat - c.lat) > 2.2) continue;
+        wantLat = oLat > 0 ? oLat - 2.5 : oLat + 2.5;
+        if (Math.abs(oLat - c.lat) < 1.9 && f > 0) target = Math.min(target, Math.max(0, oV) + Math.max(0, f - 5.5) * 1.1);
       }
       if (c.turning) {
         // a handbrake turn on the spot

@@ -138,7 +138,7 @@ function updateFlag(dt) {
   // yellow while a rival is in trouble on the road just ahead
   let yellow = false;
   if (race.state === 'racing') for (const r of race.rivals) {
-    if (r.wide > 0) { const ahead = ((r.u - car.state.idx + track.N) % track.N) * track.spacing; if (ahead > 5 && ahead < 220) yellow = true; }
+    if (r.wide > 0 || r.trouble || r.out) { const ahead = ((r.u - car.state.idx + track.N) % track.N) * track.spacing; if (ahead > 5 && ahead < 220) yellow = true; }
   }
   if (race.state === 'finished') { if (flagKind !== 'chequered') showFlag('chequered', 'Chequered flag', 6); }
   else if (yellow && flagKind !== 'yellow') showFlag('yellow', 'Yellow flag — incident ahead', 1);
@@ -956,6 +956,7 @@ function startSession() {
     car.placeOnRoad(track.N - 14);
     if (mode === 3) traffic.start(12, track.N - 14);
     if (mode === 4) police.start(track.N - 14, car.spec.handling.vmax).then((ok) => { if (ok === false && mode === 4 && !police.active) note('The patrol cars could not be loaded — free drive instead'); });
+    if (mode === 4) traffic.start(7, track.N - 14);
   }
   lap.lastIdx = car.state.idx;
   setMenu(false);
@@ -972,7 +973,7 @@ function settleRace() {
   profile.credits += prize;
   let extra = '';
   if (mode === 1 && champ) {
-    for (const r of res) champ.points[r.name] = (champ.points[r.name] || 0) + (POINTS[r.place - 1] || 0);
+    for (const r of res) champ.points[r.name] = (champ.points[r.name] || 0) + (r.dnf ? 0 : POINTS[r.place - 1] || 0);
     champ.round++;
     if (champ.round >= ROUNDS.length && champTable()[0][0] === 'You') { profile.credits += 3000; extra = ' · champion bonus +3000'; }
     saveChamp();
@@ -1053,7 +1054,7 @@ function showResults(open) {
   const res = race.results, mine = res.find((r) => r.you);
   el('resTitle').textContent = mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
   el('resSub').textContent = `${race.laps} lap${race.laps > 1 ? 's' : ''} · ${['Easy', 'Normal', 'Hard'][level]} rivals · ${car.spec.name} · ${settled}`;
-  let html = res.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.place}</td><td>${r.name}${r.car ? ` <small style="opacity:.6">${r.car}</small>` : ''}</td><td>${fmt(r.time)}${r.penalty ? ` <small style="opacity:.6">incl. +${r.penalty} s</small>` : ''}</td></tr>`).join('');
+  let html = res.map((r) => `<tr class="${r.you ? 'you' : ''}"><td>${r.place}</td><td>${r.name}${r.car ? ` <small style="opacity:.6">${r.car}</small>` : ''}</td><td>${r.dnf ? 'Did not finish' : fmt(r.time)}${r.penalty ? ` <small style="opacity:.6">incl. +${r.penalty} s</small>` : ''}</td></tr>`).join('');
   let again = 'Race again';
   if (mode === 1 && champ) {
     const over = champ.round >= ROUNDS.length;
@@ -1211,9 +1212,20 @@ function tick(dt, inp) {
   updatePit(dt); warnLow();
   // a rival running wide kicks up dust
   for (const o of race.rivals) if (o.wide > 0 && o.wide < 1.6 && Math.abs(o.lat) > 2.9 && Math.random() < 0.5) effects.emit(o.x, o.y + 0.2, o.z, (Math.random() - 0.5) * 2, 1, (Math.random() - 0.5) * 2, 0.7, 1.3, 1, 0.3);
-  if (traffic.active) knock(traffic.update(dt, car));
+  if (r.crash) {                               // a rival has hit the side of the road
+    const o = r.crash.r, rx = -o.fz * r.crash.side, rz = o.fx * r.crash.side, x = o.x + rx, z = o.z + rz, near = Math.max(0, 1 - Math.hypot(o.x - car.state.x, o.z - car.state.z) / 160);
+    if (world.rails.userData.bend) world.rails.userData.bend(x, z, rx, rz, r.crash.v * 0.5);
+    wreck.spark(x, o.y + 0.5, z, o.fx * o.v, 1.5, o.fz * o.v, 26, 5);
+    if (near > 0.03) audio.shot('crash_big', 0.8 * near);
+    note(`${o.name} has crashed!`);
+  }
+  for (const o of race.rivals) {
+    if (o.trouble && o.v > 3) { if (Math.random() < 0.7) effects.emit(o.x, o.y + 0.2, o.z, (Math.random() - 0.5) * 2, 0.9, (Math.random() - 0.5) * 2, 0.8, 1.5, o.trouble.kind === 'crash' ? 1 : 0, 0.4); }
+    else if (o.out && Math.random() < dt * 9) effects.emit(o.x + o.fx * 1.4, o.y + 0.8, o.z + o.fz * 1.4, 0.3, 1.3, 0.2, 0.6, 2.2, 0, 0.35);
+  }
+  if (traffic.active) { const q = traffic.update(dt, car, police.active && police.state === 'chase' ? police.cars : null); knock(q.impact); if (q.horn) audio.horn(q.horn); }
   if (police.active) {
-    const p = police.update(dt, car, heli.spotting);
+    const p = police.update(dt, car, heli.spotting, traffic.cars);
     if (police.state === 'chase' && !heli.active && police.level >= 2) {
       const cs = car.state;
       heli.start(cs.x, car.mesh.position.y, cs.z, world.info.fx[cs.idx], world.info.fz[cs.idx]);

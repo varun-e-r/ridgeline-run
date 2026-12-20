@@ -278,6 +278,15 @@ export function createAudio() {
     shot,
     get debug() { return { ctx, bank, loops, layers, master }; },
     // a short tone: the start countdown and the finish
+    // a car horn: two notes a third apart
+    horn(vol = 0.6, seconds = 0.6) {
+      if (!ctx || !on || vol < 0.03) return;
+      const t = ctx.currentTime, g = ctx.createGain(), f = ctx.createBiquadFilter();
+      f.type = 'lowpass'; f.frequency.value = 1900;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.16 * vol, t + 0.02); g.gain.setValueAtTime(0.16 * vol, t + seconds - 0.05); g.gain.linearRampToValueAtTime(0, t + seconds);
+      for (const hz of [392, 494]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz; o.connect(f); o.start(t); o.stop(t + seconds + 0.02); }
+      f.connect(g).connect(ctx.destination);
+    },
     beep(freq = 660, seconds = 0.18) {
       if (!ctx || !on) return;
       const t = ctx.currentTime;

@@ -111,6 +111,44 @@ export function createRace(scene, track, info, envMap) {
     rivals.length = 0;
   }
 
+  // ----- when it goes wrong for a rival -----
+  // kind 'spin': goes round once, stops, sets off again. kind 'crash': slides off into the side of the road;
+  // it then limps on with less power, or is out of the race (retire) and waits there with its hazard lights on.
+  function upset(r, kind, retire = false) {
+    if (r.done || r.out || r.trouble || r.stopAt !== null && r.waitT > 0) return;
+    const c = info.curv[Math.floor(r.u) % N];
+    r.trouble = { kind, retire, t: 0, side: -Math.sign(c || r.lat || 1), hit: false, held: 0, from: r.turn || 0 };
+    r.wide = 0; r.passing = null;
+  }
+  const ease = (k) => 1 - (1 - k) ** 2;
+  function suffer(r, dt, out) {
+    const T = r.trouble; T.t += dt;
+    if (T.kind === 'spin') {
+      r.v = Math.max(0, r.v - 8.5 * dt);
+      r.turn = T.side * Math.PI * 2 * ease(Math.min(1, T.t / 2.3));
+      r.lat = Math.max(-4.2, Math.min(4.2, r.lat + T.side * Math.min(1.1, r.v * 0.06) * dt));
+      if (T.t > 2.3 && r.v < 1) { T.held += dt; r.turn = 0; if (T.held > 0.8) r.trouble = null; }
+    } else {
+      const edge = 4.75;
+      if (!T.hit) {
+        r.v = Math.max(6, r.v - 6 * dt); r.turn = -T.side * Math.min(0.35, T.t * 0.5);
+        r.lat += T.side * Math.min(6, 1 + T.t * 5) * dt;
+        if (Math.abs(r.lat) >= edge) { r.lat = T.side * edge; T.hit = true; T.v = r.v; out.crash = { r, v: r.v, side: T.side }; r.v *= 0.55; T.t = 0; }
+      } else {
+        r.v = Math.max(0, r.v - 11 * dt); r.lat = T.side * edge;
+        r.turn = T.side * Math.min(0.5, T.t * 1.4);
+        if (r.v === 0) {
+          T.held += dt;
+          if (T.retire && T.held > 0.5) { r.out = true; r.trouble = null; }
+          else if (T.held > 2.4) { r.trouble = null; r.power *= 0.93; }
+        }
+      }
+    }
+    r.latRate = 0;
+    const slowing = r.v > 0.5 || T.held > 0;
+    if (slowing !== r.braking) { r.braking = slowing; r.built.lights.set({ head: lit, power: 0, env: envLevel, brake: slowing }); }
+  }
+
   const slope = (i) => (py[(i + 1) % N] - py[(i - 1 + N) % N]) / (2 * ds);
   function pose(r, snap) {
     const a = Math.floor(r.u) % N, b = (a + 1) % N, t = r.u - Math.floor(r.u);
@@ -120,11 +158,13 @@ export function createRace(scene, track, info, envMap) {
     r.z = pz[a] + (pz[b] - pz[a]) * t + fx * r.lat;
     r.y = py[a] + (py[b] - py[a]) * t;
     const drift = Math.atan2(r.latRate, Math.max(4, r.v));       // nose points where the car is heading
-    r.yaw = Math.atan2(fx, fz) - drift;
+    r.yaw = Math.atan2(fx, fz) - drift + (r.turn || 0);
     // lean to the outside of the bend, as your own car does
     const lean = Math.max(-0.05, Math.min(0.05, r.v * r.v * info.curv[a] * 0.0032));
     r.lean = (r.lean || 0) + (lean - (r.lean || 0)) * 0.12;
-    setPose(r, r.x, r.y + ROAD_LIFT, r.z, -Math.atan(slope(a) + (slope(b) - slope(a)) * t), r.yaw, snap, -r.lean);
+    // a car that has turned round on a hill leans sideways with the slope instead of pitching
+    const hill = -Math.atan(slope(a) + (slope(b) - slope(a)) * t), turn = r.turn || 0;
+    setPose(r, r.x, r.y + ROAD_LIFT, r.z, hill * Math.cos(turn), r.yaw, snap, -r.lean + hill * Math.sin(turn));
     if (snap) presentPose(r, 1);
   }
 
@@ -147,6 +187,7 @@ export function createRace(scene, track, info, envMap) {
         name: d.name, car: spec.name, d, mesh, built, spec, hasDriver,
         profile: speedProfile(H.grip * k * d.skill * gripK, H.vmax * (0.9 + 0.08 * d.skill)),
         pull: powertrain(H), power: 0.84 + 0.1 * d.skill, grip: H.grip * gripK, vmax: H.vmax,
+        turn: 0, trouble: null, out: false, upsets: 0,
         stopAt: stopLap ? (stopLap + (i % 3) - 1) * N + 26 + [Math.round(11 / ds), Math.round(22 / ds), -Math.round(11 / ds)][i % 3] : null, waitT: 0, fresh: 0,
         u: N - GRID[i][0], lat: GRID[i][1], latRate: 0, passing: null, passSide: 1, slipIn: 20 + Math.random() * 40 * d.skill, wide: 0, braking: false, v: 0, lap: -1, prog: -GRID[i][0], time: 0, done: false, wheelR: spec.wheelR,
       };
@@ -209,7 +250,7 @@ export function createRace(scene, track, info, envMap) {
     } else cutT = 0;
     if (!me.done && me.lap >= laps) { me.done = true; out.finished = true; state = 'finished'; finish(); }
     // every rival is home and you are not: the race is called after a while, with you last
-    if (!me.done && rivals.length && rivals.every((r) => r.done)) {
+    if (!me.done && rivals.some((r) => r.done) && rivals.every((r) => r.done || r.out)) {
       if (waitT === 0) out.hurry = DNF_AFTER;
       waitT += dt;
       if (waitT > DNF_AFTER) { me.done = true; me.time = clock; out.finished = true; out.dnf = true; state = 'finished'; finish(); }
@@ -218,6 +259,22 @@ export function createRace(scene, track, info, envMap) {
     meCar.prog = me.prog; meCar.lat = s.lat; meCar.v = Math.abs(s.speed);
     const everyone = [meCar, ...rivals];
     for (const r of rivals) {
+      if (r.trouble || r.out) {
+        if (r.trouble) suffer(r, dt, out);
+        else if (r.out) {                                     // parked up: hazard lights
+          const on = Math.floor(clock * 2.6) % 2 === 0;
+          if (on !== r.braking) { r.braking = on; r.built.lights.set({ head: lit, power: 0, env: envLevel, brake: on }); }
+        }
+        if (r.turn && !r.trouble && !r.out) r.turn = 0;
+        r.u += (r.v * dt) / ds; if (r.u >= N) { r.u -= N; r.lap++; }
+        r.prog = r.lap * N + r.u;
+        if (!r.done && r.lap >= laps) { r.done = true; r.time = clock; }
+        pose(r);
+        for (const w of r.built.wheels) w.rotation.x += (r.v / r.wheelR) * dt;
+        out.impact = Math.max(out.impact, touch(car, r));
+        continue;
+      }
+      r.turn += (0 - r.turn) * Math.min(1, dt * 3);           // straightens up as it drives away
       // a little help for whoever is far behind, so the race stays close
       const gapToMe = (r.prog - me.prog) * ds;
       const band = gapToMe > 120 ? 0.94 : gapToMe < -120 ? 1.05 : 1;
@@ -233,11 +290,24 @@ export function createRace(scene, track, info, envMap) {
         target *= r.wide > 1.4 ? 1.07 : 0.78;
       } else if (!r.done) {
         r.slipIn -= dt;
-        if (r.slipIn <= 0 && Math.abs(info.curv[(Math.floor(r.u) + Math.round(30 / ds)) % N]) > 1 / 90) { r.wide = 2.6; r.slipIn = (25 + Math.random() * 45) * (0.6 + r.d.skill * 0.8); }
+        if (r.slipIn <= 0 && Math.abs(info.curv[(Math.floor(r.u) + Math.round(30 / ds)) % N]) > 1 / 90) {
+          r.slipIn = (25 + Math.random() * 45) * (0.6 + r.d.skill * 0.8);
+          // usually it only runs wide; now and then it spins, and once in a while it crashes
+          const luck = Math.random();
+          if (r.upsets < 2 && r.v > 14 && luck < 0.05) { r.upsets++; upset(r, 'crash', laps > 1 && Math.random() < 0.4 && rivals.filter((o) => o.out).length < 1); }
+          else if (r.upsets < 2 && r.v > 12 && luck < 0.16) { r.upsets++; upset(r, 'spin'); }
+          else r.wide = 2.6;
+          if (r.trouble) { pose(r); continue; }
+        }
       }
       // Defend: with you close behind and alongside-ish, cover the side you are going for.
       const back = (r.prog - meCar.prog) * ds;
       if (back > 2 && back < 13 && !r.passing && r.wide <= 0 && Math.abs(meCar.lat - r.lat) > 1.2 && meCar.v > r.v - 2) want += (meCar.lat - want) * 0.5;
+      else if (back > 2 && back < 26 && !r.passing && r.wide <= 0 && !r.done && Math.abs(info.curv[Math.floor(r.u) % N]) < 1 / 300) {
+        // with a bend coming up and you close behind, it takes the inside early and makes you go the long way round
+        const bend = info.curv[(Math.floor(r.u) + Math.round(45 / ds)) % N];
+        if (Math.abs(bend) > 1 / 120) want = Math.sign(bend) * 1.9;
+      }
       // once it has pulled out to pass a car it stays out until it is clear, instead of weaving
       if (r.passing) {
         const gap = lapGap(r.passing.prog - r.prog) * ds;
@@ -246,7 +316,9 @@ export function createRace(scene, track, info, envMap) {
       for (const o of everyone) {
         if (o === r) continue;
         const gap = lapGap(o.prog - r.prog) * ds;              // metres the other car is ahead, whatever lap it is on
-        if (gap <= 0 || gap > 16) continue;
+        // in the slipstream of the car in front it is a little quicker
+        if (gap > 6 && gap < 26 && o.v > 25 && Math.abs(o.lat - r.lat) < 1.3) target *= 1.025;
+        if (gap <= 0 || gap > 16 + Math.max(0, r.v - o.v - 4) * 1.7) continue;      // a stopped car is seen from further away
         if (Math.abs(o.lat - r.lat) < 2.2) {
           if (!r.passing) { r.passing = o; r.passSide = o.lat > 0 ? -1 : 1; } // pass on the emptier side
           if (gap < 7) target = Math.min(target, o.v * 0.98);   // no room yet: sit behind
@@ -276,23 +348,25 @@ export function createRace(scene, track, info, envMap) {
       if (!r.done) { r.time = clock; if (r.lap >= laps) r.done = true; }
       pose(r);
       for (const w of r.built.wheels) w.rotation.x += (r.v / r.wheelR) * dt;
-      out.impact = Math.max(out.impact, touch(car, r));
+      const knocked = touch(car, r);
+      out.impact = Math.max(out.impact, knocked);
+      if (knocked > 5 && r.v > 10 && Math.random() < 0.5) upset(r, 'spin');      // a hard shove can turn it round
     }
     return out;
   }
 
   // Everyone in race order: finishers by time, then the rest by distance covered.
   function standings() {
-    const all = [{ name: 'You', you: true, prog: me.prog, done: me.done, time: me.time + me.pen, penalty: me.pen }, ...rivals.map((r) => ({ name: r.name, car: r.car, prog: r.prog, done: r.done, time: r.time, v: r.v }))];
-    all.sort((a, b) => (a.done && b.done ? a.time - b.time : a.done ? -1 : b.done ? 1 : b.prog - a.prog));
+    const all = [{ name: 'You', you: true, prog: me.prog, done: me.done, time: me.time + me.pen, penalty: me.pen }, ...rivals.map((r) => ({ name: r.name, car: r.car, prog: r.prog, done: r.done, time: r.time, v: r.v, dnf: r.out && !r.done }))];
+    all.sort((a, b) => (!!a.dnf !== !!b.dnf ? (a.dnf ? 1 : -1) : a.done && b.done ? a.time - b.time : a.done ? -1 : b.done ? 1 : b.prog - a.prog));
     return all;
   }
   function finish() {
     // rivals still on the road get a predicted time from the distance they have left;
     // the order is by time, so a penalty can cost you a place
     results = standings()
-      .map((e) => ({ ...e, time: e.done ? e.time : clock + ((laps * N - e.prog) * ds) / Math.max(18, e.v || 18), predicted: !e.done }))
-      .sort((a, b) => a.time - b.time)
+      .map((e) => ({ ...e, time: e.dnf ? Infinity : e.done ? e.time : clock + ((laps * N - e.prog) * ds) / Math.max(18, e.v || 18), predicted: !e.done }))
+      .sort((a, b) => (a.time === b.time ? b.prog - a.prog : a.time - b.time))
       .map((e, i) => ({ ...e, place: i + 1 }));
   }
 
@@ -300,7 +374,7 @@ export function createRace(scene, track, info, envMap) {
     people: null,
     // the people models arrive a moment after the page: cars already on the grid get their drivers then
     setPeople(p) { api.people = p; rivals.forEach((r, i) => { if (!r.hasDriver) r.hasDriver = seatDriver(r.built, r.spec, i); }); },
-    start, stop, update, standings, setLights, setGrip,
+    start, stop, update, standings, upset, setLights, setGrip,
     repose() { for (const r of rivals) pose(r, true); },
     present(a) { for (const r of rivals) presentPose(r, a); },
     get state() { return state; },
