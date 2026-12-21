@@ -1,12 +1,28 @@
 {
   "name": "ridgeline-run",
+  "version": "1.0.0",
   "private": true,
-  "version": "0.1.0",
+  "description": "An original 3D driving game for the browser, with real Indian roads.",
+  "homepage": "https://varun-e-r.github.io/ridgeline-run/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/varun-e-r/ridgeline-run.git"
+  },
   "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "node --test \"tests/unit/*.test.js\"",
+    "test:e2e": "playwright test",
+    "check": "npm run lint && npm run format:check && npm test",
+    "deploy": "bash scripts/deploy.sh"
   },
   "dependencies": {
     "peerjs": "^1.5.5",
@@ -14,6 +30,12 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
     "vite": "^8.4.4"
   }
 }
