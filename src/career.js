@@ -8,7 +8,7 @@ export const UPGRADES = [
 ];
 export const PRICE = [700, 1600, 3200], TOP = PRICE.length;
 
-// route: 0 Ridgeline, 1 Lakeside, 2 Skerry Coast. time: 0 day, 1 evening, 2 night, 3 dusk falls. weather: 0 clear, 1 rain, 2 fog, 4 snow
+// route: 0 Ridgeline, 1 Lakeside, 2 Skerry Coast ... 6 Kovalam, 7 Thiruvananthapuram, 9 Marine Drive, 10 Chennai Marina, 11 Panaji, 12 Fort Kochi, 13 Munnar. story: what the event is about, shown in the menu. time: 0 day, 1 evening, 2 night, 3 dusk falls. weather: 0 clear, 1 rain, 2 fog, 4 snow
 // place: the worst finishing place that still counts as passing
 export const EVENTS = [
   { name: 'First start', route: 0, time: 0, weather: 0, laps: 1, level: 0, place: 3, pay: 600 },
@@ -27,6 +27,16 @@ export const EVENTS = [
   { name: 'City lights', route: 5, time: 2, weather: 0, laps: 2, level: 2, place: 1, rivals: 7, battle: true, pay: 3400 },
   // Vesper has never been beaten, and brings two friends
   { name: 'Vesper', route: 5, time: 2, weather: 0, laps: 2, level: 2, place: 1, rivals: 3, boss: { name: 'Vesper', skill: 1.08, car: 1, paint: 8, looks: [2, 2, 1, 5, 3] }, pay: 6000 },
+  // the India chapter: real roads, and the people you drive for
+  { name: 'The last ferry', route: 12, time: 3, weather: 0, laps: 1, level: 1, place: 1, rivals: 3, pay: 2400, story: 'Meera has to be on the last ferry from Fort Kochi, and three other drivers are racing for the same jetty. Win, past the fishing nets, before the light goes.' },
+  { name: 'Tea before the rain', route: 13, time: 0, weather: 5, laps: 1, level: 1, place: 2, rivals: 3, pay: 2600, story: "Raju's fresh tea leaves must reach the factory in Munnar before they spoil. The monsoon has just broken. Finish second or better." },
+  { name: 'Lighthouse road', route: 6, time: 1, weather: 0, chase: true, pay: 2800, story: 'A misunderstanding at Kovalam: the police think you are someone else. Get away along the beach road and sort it out tomorrow.' },
+  { name: 'Queen\'s Necklace', route: 9, time: 2, weather: 0, laps: 2, level: 2, place: 1, rivals: 5, pay: 3200, story: 'Midnight on Marine Drive, the lights curving round the bay like a necklace. Anil has never lost here. Win it.' },
+  { name: 'Marina in a downpour', route: 10, time: 0, weather: 5, laps: 1, level: 2, place: 2, rivals: 5, pay: 3200, story: 'Chepauk needs its match ball, and the Marina is under water. Finish second or better without drowning the engine.' },
+  { name: 'Carnival night', route: 11, time: 2, weather: 0, laps: 2, level: 2, place: 1, rivals: 5, battle: true, pay: 3600, story: "It is carnival night in Panaji and nobody is driving gently. A battle race: win it." },
+  { name: 'Napier Museum dash', route: 7, time: 1, weather: 1, laps: 2, level: 2, place: 1, rivals: 5, pay: 3800, story: "Thiruvananthapuram in the evening rain. Lakshmi's photographs must reach the gallery before it shuts. Win." },
+  // the champion of Kerala, waiting at the end
+  { name: 'Kaveri', route: 7, time: 2, weather: 0, laps: 3, level: 2, place: 1, rivals: 3, boss: { name: 'Kaveri', skill: 1.1, car: 2, paint: 3, looks: [1, 3, 7, 3, 4, 2] }, pay: 8000, story: 'Kaveri is the fastest driver in Kerala and has heard about you. Three laps of the capital at night. Beat her.' },
 ];
 
 // e: { kind: 'race' | 'chase', place, dnf, level, laps, weather, time, battle, hits, taken, damage, drift, near, away, secs, pursuit, online }
@@ -49,7 +59,8 @@ export const GOALS = [
   { id: 'last', text: 'Be the last car running', pay: 800, ok: (e) => e.rule === 'last' && e.place === 1 },
   { id: 'crowd', text: 'Win against seven rivals', pay: 1000, ok: (e) => won(e) && e.rivals >= 7 },
   { id: 'cop', text: 'As the police, bust every racer', pay: 900, ok: (e) => e.rule === 'hunt' && e.place === 1 },
-  { id: 'boss', text: 'Beat Vesper', pay: 3000, ok: (e) => e.boss && e.place === 1 },
+  { id: 'boss', text: 'Beat Vesper', pay: 3000, ok: (e) => e.boss === 'Vesper' && e.place === 1 },
+  { id: 'kaveri', text: 'Beat Kaveri, the champion of Kerala', pay: 4000, ok: (e) => e.boss === 'Kaveri' && e.place === 1 },
   { id: 'friend', text: 'Finish an online race', pay: 400, ok: (e) => e.online && e.place > 0 && !e.dnf },
 ];
 

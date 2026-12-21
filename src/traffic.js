@@ -6,6 +6,7 @@ import { ROAD_LIFT } from './car.js';
 import { touchCars, setPose, presentPose } from './race.js';
 import { THEME, REAL, URBAN } from './track.js';
 import { makeAuto, makeBus, makeCart, makeWalker, makeScooter, makeCow } from './indian.js';
+import { makeParade } from './festival.js';
 
 const LANE = 2.25; // metres from the centre line, on the side the traffic keeps to, in the car's own direction of travel
 
@@ -17,7 +18,7 @@ export function createTraffic(scene, track, info, envMap) {
   const INDIA = THEME === 'kerala' && !!REAL, SIDE = INDIA ? -1 : 1;
   let on = false, lit = false, envLevel = 1, run = 0, clock = 0;
   const walkers = [];
-  let gates = [], humps = [];                            // level crossings: traffic waits at the barriers                        // people hailing an auto, or walking off after a ride
+  let gates = [], humps = [], parade = false;                            // level crossings: traffic waits at the barriers                        // people hailing an auto, or walking off after a ride
 
   const slope = (i) => (py[(i + 1) % N] - py[(i - 1 + N) % N]) / (2 * ds);
   function pose(c, snap) {
@@ -42,7 +43,7 @@ export function createTraffic(scene, track, info, envMap) {
     for (let i = 0; i < count; i++) {
       // on an Indian route, every third is an autorickshaw, every sixth a bus, and scooters and motorbikes in between
       // and away from the city, now and then a bullock cart
-      const local = INDIA ? (!URBAN && i % 8 === 6 ? makeCart(i) : i % 6 === 4 ? makeBus(i) : i % 3 === 1 ? makeAuto(i) : i % 4 === 2 || i % 5 === 0 ? makeScooter(i) : null) : null;
+      const local = INDIA ? (parade && i === 3 ? makeParade(i) : !URBAN && i % 8 === 6 ? makeCart(i) : i % 6 === 4 ? makeBus(i) : i % 3 === 1 ? makeAuto(i) : i % 4 === 2 || i % 5 === 0 ? makeScooter(i) : null) : null;
       const built = local ?? buildFromTemplate(templates[i % templates.length]);
       const mesh = new THREE.Group();
       mesh.rotation.order = 'YXZ';
@@ -51,7 +52,7 @@ export function createTraffic(scene, track, info, envMap) {
       // spread round the loop, but not on top of the start line
       let u = ((i + 0.5) / count) * N;
       if (Math.abs(u - avoidIdx) < 40 || Math.abs(u - avoidIdx) > N - 40) u += 80;
-      const c = { mesh, built, u, dir: i % 2 ? -1 : 1, lat: LANE * SIDE, cruise: local?.cruise ?? 13 + (i * 37 % 7), v: 0, wheelR: local?.wheelR ?? 0.33, extra: { bus: 3.2, cart: 0.8 }[local?.kind] ?? 0, kind: local?.kind ?? 'car' };
+      const c = { mesh, built, u, dir: i % 2 ? -1 : 1, lat: LANE * SIDE, cruise: local?.cruise ?? 13 + (i * 37 % 7), v: 0, wheelR: local?.wheelR ?? 0.33, extra: local?.parade ? 7.2 : { bus: 3.2, cart: 0.8 }[local?.kind] ?? 0, kind: local?.kind ?? 'car' };
       c.v = c.cruise;
       Object.assign(c, { latRate: 0, yieldT: 0, hurtT: 0, stopIn: c.kind === 'auto' ? 6 + Math.random() * 25 : c.kind === 'cart' ? 1e9 : 15 + Math.random() * 90, pass: null, fare: false, park: null, outT: 0, hornT: 0, stuck: 0, round: 0, honked: false, braking: false, phase: Math.random() });
       addIndicators(c, local?.dims ?? templates[i % templates.length].dims);
@@ -175,14 +176,14 @@ export function createTraffic(scene, track, info, envMap) {
       if (!c.pass && bo && c.kind !== 'cart' && bo.dir === c.dir && bo.v < c.cruise - 3 && block < 20 && !c.park && !(c.yieldT > 0) && !(c.hurtT > 0) && (bo.v < 4 ? straight(c.u, c.dir, c.slowT > 20 ? 80 : 110, c.slowT > 20 ? 45 : 70) : straight(c.u, c.dir, 170))) {
         const youAhead = along(c, s.idx);
         const reach = bo.v < 4 ? (c.slowT > 20 ? 120 : 160) : 230;
-        const clear = !cars.some((o) => o !== c && o.dir !== c.dir && along(c, o.u) > -5 && along(c, o.u) < reach) && !(youAhead > -10 && youAhead < reach + 10 && dYouPre(c, s) < reach + 20);
+        const clear = !cars.some((o) => o !== c && o.dir !== c.dir && !(o.kind === 'cow' && o.mode !== 'cross') && along(c, o.u) > -5 && along(c, o.u) < reach) && !(youAhead > -10 && youAhead < reach + 10 && dYouPre(c, s) < reach + 20);
         if (clear) c.pass = { o: bo, t: 16 };
       }
       c.slowT = bo && bo.v < 4 && block < 20 ? (c.slowT || 0) + dt : 0;      // how long it has been stuck behind something slow
       if (c.pass) {
         const P = c.pass, behind = along(c, P.o.u);
         P.t -= dt;
-        const oncoming = cars.some((o) => o !== c && o.dir !== c.dir && along(c, o.u) > 0 && along(c, o.u) < 70);
+        const oncoming = cars.some((o) => o !== c && o.dir !== c.dir && !(o.kind === 'cow' && o.mode !== 'cross') && along(c, o.u) > 0 && along(c, o.u) < 70);
         if (behind < -(7 + P.o.extra + c.extra) || P.t < 0 || !cars.includes(P.o) || (oncoming && behind > 4)) c.pass = null;
         else { want = -LANE + 0.25; if (c.lat > 0.6 && behind - c.extra - P.o.extra < 9) target = Math.min(target, P.o.v + 2.5); else target = Math.min(target, c.cruise + 2); lamp = c.lat > 0.6 ? -1 : 0; }
       }
@@ -313,5 +314,5 @@ export function createTraffic(scene, track, info, envMap) {
     return out;
   }
 
-  return { get walkers() { return walkers; }, setGates(g) { gates = g || []; }, setBumps(b) { humps = b || []; }, start, stop, update, setLights, present(a) { for (const c of cars) presentPose(c, a); }, get cars() { return cars; }, get active() { return on; } };
+  return { get walkers() { return walkers; }, setGates(g) { gates = g || []; }, setBumps(b) { humps = b || []; }, setParade(on) { parade = !!on; }, start, stop, update, setLights, present(a) { for (const c of cars) presentPose(c, a); }, get cars() { return cars; }, get active() { return on; } };
 }

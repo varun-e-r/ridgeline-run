@@ -423,6 +423,21 @@ export function createAudio() {
       else if (kind === 'score') { tone('triangle', 780, 780, 0.09, 0.2); tone('triangle', 1170, 1170, 0.16, 0.2, 0.1); }
     },
     // a crackle from the exhaust on a gear change or when lifting off
+    // a firework far off: a dull thump, then crackling (vol 0..1)
+    boom(vol = 0.5) {
+      if (!ctx || !on || vol < 0.03) return;
+      const t = ctx.currentTime + 0.05;
+      const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+      src.buffer = noiseBuf; f.type = 'lowpass'; f.frequency.value = 160;
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.5 * vol, t + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+      src.connect(f).connect(g).connect(master); src.start(t, Math.random()); src.stop(t + 1);
+      for (let k = 0; k < 14; k++) {
+        const at = t + 0.25 + Math.random() * 1.1, s2 = ctx.createBufferSource(), f2 = ctx.createBiquadFilter(), g2 = ctx.createGain();
+        s2.buffer = noiseBuf; f2.type = 'highpass'; f2.frequency.value = 2500;
+        g2.gain.setValueAtTime(0.09 * vol, at); g2.gain.exponentialRampToValueAtTime(0.001, at + 0.04);
+        s2.connect(f2).connect(g2).connect(master); s2.start(at, Math.random()); s2.stop(at + 0.06);
+      }
+    },
     pop() {
       if (!ctx || !level()) return;
       const t = ctx.currentTime;

@@ -329,12 +329,13 @@
       <h2>Car</h2>
       <div class="row" id="carRow"></div>
       <div class="row" id="paintRow" style="margin-top:8px;grid-auto-flow:row;grid-template-columns:1.6fr repeat(8,1fr)"></div>
-      <details id="lookBox"><summary>Looks <small>stripes, number, wheels, nitro flame</small></summary>
+      <details id="lookBox"><summary>Looks <small>stripes, number, wheels, nitro flame, sticker</small></summary>
         <small>Stripes</small><div class="row" id="stripeRow" style="grid-auto-flow:row;grid-template-columns:repeat(3,1fr)"></div>
         <div class="row" id="tintRow" style="margin-top:6px"></div>
         <label>Race number <input id="numBox" type="number" min="0" max="99" inputmode="numeric" placeholder="none"></label>
         <small>Wheels</small><div class="row" id="rimRow" style="grid-template-columns:1.6fr repeat(5,1fr);grid-auto-flow:row"></div>
         <small>Nitro flame</small><div class="row" id="flameRow"></div>
+        <small>Bonnet sticker</small><div class="row" id="stickRow" style="grid-template-columns:repeat(4,1fr);grid-auto-flow:row"></div>
       </details>
       <h2>Event</h2>
       <div class="row" id="modeRow" style="grid-auto-flow:row;grid-template-columns:1fr 1fr">
@@ -425,11 +426,16 @@
       <div class="row" id="weatherRow" style="margin-top:8px">
         <button data-v="0">Clear</button><button data-v="1">Rain<small>Puddles, thunder</small></button><button data-v="2">Fog</button><button data-v="3">Changeable</button><button data-v="4">Snow<small>Slippery</small></button><button data-v="5">Monsoon<small>Downpour, floods</small></button>
       </div>
+      <div class="row" id="festRow" style="margin-top:8px;grid-template-columns:repeat(5,1fr);grid-auto-flow:row">
+        <button data-v="0">No festival</button><button data-v="1">Diwali<small>Lamps, fireworks</small></button><button data-v="2">Onam<small>Flower carpets</small></button><button data-v="3">Holi<small>Colours</small></button><button data-v="4">Pooram<small>Elephants</small></button>
+      </div>
       </div>
       <h2>Graphics</h2>
       <div class="row" id="qualityRow">
         <button data-v="0">Low<small>Fastest</small></button><button data-v="1">Medium<small>Balanced</small></button><button data-v="2">High<small>Sharp</small></button><button data-v="3">Ultra<small>Glow, reflections · slower</small></button>
       </div>
+      <h2>Language</h2>
+      <div class="row" id="langRow"></div>
       <button id="go">Drive</button>
       <button id="go2">Start again</button>
       <div class="row" id="chRow" style="margin-top:8px;display:none"><button id="chSend">Send a challenge<small>Your best lap and ghost, as a link</small></button><button id="chDrop">Stop the challenge<small>Back to your own ghost</small></button></div>
