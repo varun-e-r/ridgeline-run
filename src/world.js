@@ -130,6 +130,7 @@ function buildTerrain(track, assets) {
     if (THEME === 'city') col.setRGB(0.95, 0.95, 0.97).multiplyScalar(0.85 + 0.15 * Math.sin(x * 0.05) * Math.sin(z * 0.043));
     col.lerp(sand, 1 - smoothstep(WATER_Y + 0.3, WATER_Y + (COAST || THEME === 'kerala' ? 3.6 : 2.2), h));
     col.lerp(THEME === 'kerala' ? C2.setRGB(1.25, 0.7, 0.5) : verge, 0.6 * (1 - smoothstep(ROAD_HALF + 1, ROAD_HALF + 7, n.d)));      // in Kerala the verges are red earth
+    if (URBAN) col.lerp(C2.setRGB(0.95, 0.88, 0.78), 0.72 * smoothstep(-0.2, 0.35, Math.sin(x * 0.013 + 2) * Math.cos(z * 0.011) + 0.6));      // a city: dusty built-up ground, with a few green patches
     if (URBAN) col.lerp(C2.setRGB(0.78, 0.76, 0.72), 0.9 * (1 - smoothstep(ROAD_HALF + 4.5, ROAD_HALF + 6.5, n.d)));     // city: a paved footpath along both sides
     colors[i * 3] = col.r; colors[i * 3 + 1] = col.g; colors[i * 3 + 2] = col.b;
   }
@@ -765,7 +766,7 @@ function buildTrees(track, photo, colliders) {
     const h = track.heightFrom(n, x, z);
     if (n.i < 0 && FOREST && rnd() < 0.6) continue;     // in the hills, most of the forest is seen along the road
     if (h < WATER_Y + 1.2 || (THEME !== 'kerala' && h - LIFT > 100)) continue;
-    if (THEME === 'desert' || (THEME === 'city' && rnd() < 0.9)) continue;      // hardly a tree in the desert or the city
+    if (THEME === 'desert' || (THEME === 'city' && rnd() < 0.9) || (URBAN && rnd() < 0.5)) continue;      // hardly a tree in the desert or the city
     if (THEME === 'kerala' && rnd() < (FOREST ? 0.12 : 0.72)) {         // Kerala: mostly coconut palms, thickest near the sea
       const k = 0.8 + rnd() * 0.5, kind = kinds[n.d < NEAR ? 7 : 8];
       p.set(x, h - 0.2, z); q.setFromAxisAngle(up, rnd() * Math.PI * 2); s.set(k, k * (0.85 + rnd() * 0.35), k);

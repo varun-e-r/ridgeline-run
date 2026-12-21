@@ -26,6 +26,10 @@ export const ROUTES = [
   { name: 'Thiruvananthapuram', blurb: 'Real city streets past the Napier Museum', theme: 'kerala', real: 'city', urban: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
   // a hill climb: the real ghat road up to Ponmudi, from the bottom to the top, timed one way
   { name: 'Ponmudi Hairpins', blurb: 'A real hill climb in the Western Ghats', theme: 'kerala', real: 'ponmudi', forest: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
+  // more real places in India: Marine Drive in Mumbai, the Marina in Chennai
+  { name: 'Marine Drive', blurb: 'Real roads by the sea in Mumbai', theme: 'kerala', real: 'mumbai', urban: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
+  { name: 'Chennai Marina', blurb: 'Real roads along Marina Beach', theme: 'kerala', real: 'chennai', urban: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
+  { name: 'Panaji', blurb: 'Real streets of Goa by the Mandovi river', theme: 'kerala', real: 'goa', urban: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
 ];
 let SHAPE = ROUTES[0];
 export let COAST = false;       // is this the island route?

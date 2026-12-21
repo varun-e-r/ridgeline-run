@@ -1,7 +1,7 @@
 // Kerala: the buildings of a real-map route, built from their outlines on the map, houses in the
 // Kerala style where the map has none, hotel name boards, place-name signs, and the coconut palm.
 import * as THREE from 'three';
-import { ROAD_HALF, WATER_Y, REAL, FOREST } from './track.js';
+import { ROAD_HALF, WATER_Y, REAL, FOREST, URBAN } from './track.js';
 import { makeRng } from './scenery.js';
 
 // walls: whitewash, cream and the soft colours Kerala houses are painted in. roofs: clay tile or plain concrete
@@ -119,6 +119,14 @@ export function buildKerala(track, info, colliders) {
     return true;
   }
 
+  // every metre or two along every wall, not just the corners, must stand clear of the road
+  const clear = (pts, gap = ROAD_HALF + 3.5) => {
+    for (let k = 0; k < pts.length; k++) {
+      const [ax, az] = pts[k], [bx, bz] = pts[(k + 1) % pts.length], L = Math.hypot(bx - ax, bz - az);
+      for (let s = 0; s <= L; s += 1.5) { track.nearest(ax + (bx - ax) * s / L, az + (bz - az) * s / L, -1, n); if (n.i >= 0 && n.d < gap) return false; }
+    }
+    return true;
+  };
   // ---- the buildings on the map
   const got = [];
   let real = 0;
@@ -126,14 +134,16 @@ export function buildKerala(track, info, colliders) {
     const pts = b.p;
     let cx = 0, cz = 0; for (const [x, z] of pts) { cx += x; cz += z; } cx /= pts.length; cz /= pts.length;
     track.nearest(cx, cz, -1, n);
-    if (pts.some(([x, z]) => { track.nearest(x, z, -1, n); return n.d < ROAD_HALF + 3.5; })) continue;
+    if (!clear(pts)) continue;
     if (colliders.blocked(cx, cz)) continue;        // the grandstands and pits at the start come first
     let area = 0; for (let k = 0; k < pts.length; k++) { const a = pts[k], q = pts[(k + 1) % pts.length]; area += a[0] * q[1] - q[0] * a[1]; }
     area = Math.abs(area / 2);
-    const tiled = b.l === 1 && area < 220 && rnd() < 0.65;
+    // storeys from the map, or a guess from the size: a city's blocks stand taller
+    const lv = b.l || (URBAN ? (area > 900 ? 5 + Math.floor(rnd() * 4) : area > 300 ? 3 + Math.floor(rnd() * 3) : area > 100 ? 2 + Math.floor(rnd() * 2) : 1) : b.k === 'hotel' || b.k === 'apartments' || area > 600 ? 3 : area > 140 ? 2 : 1);
+    const tiled = lv === 1 && area < 220 && rnd() < (URBAN ? 0.3 : 0.65);
     const wall = b.k === 'mosque' ? '#f4f4f0' : b.k === 'hotel' ? WALLS[Math.floor(rnd() * 3)] : WALLS[Math.floor(rnd() * WALLS.length)];
     track.nearest(cx, cz, -1, n);
-    if (house(pts, b.l, tiled, wall, n.d < 30)) { real++; got.push([cx, cz]); if (b.n) named.push({ cx, cz, name: tidy(b.n), pts }); }
+    if (house(pts, lv, tiled, wall, n.d < 30)) { real++; got.push([cx, cz]); if (b.n) named.push({ cx, cz, name: tidy(b.n), pts }); }
   }
   // a quick lookup: is there a building from the map near here?
   const near = new Map(), key = (x, z) => `${Math.floor(x / 40)},${Math.floor(z / 40)}`;
@@ -146,17 +156,18 @@ export function buildKerala(track, info, colliders) {
   for (let i = 40; i < N - 40; i += step) {
     if (track.off?.(i) || FOREST) continue;          // no houses on the hidden way back, nor in the hill forest
     for (const side of [-1, 1]) {
-      if (rnd() < 0.42) continue;
-      const fx = info.fx[i], fz = info.fz[i], off = side * (ROAD_HALF + 11 + rnd() * 16);
+      if (rnd() < (URBAN ? 0.12 : 0.42)) continue;
+      const fx = info.fx[i], fz = info.fz[i], off = side * (URBAN ? ROAD_HALF + 9 + rnd() * 6 : ROAD_HALF + 11 + rnd() * 16);
+      if ([30, 70, 120].some((d) => track.groundHeight(px[i] - fz * side * d, pz[i] + fx * side * d) < WATER_Y + 0.6)) continue;      // the sea front stays open
       const x = px[i] - fz * off, z = pz[i] + fx * off;
       if (crowded(x, z) || colliders.blocked(x, z)) continue;
       track.nearest(x, z, -1, n); if (n.d < ROAD_HALF + 9) continue;
-      const w = 7 + rnd() * 5, d = 6 + rnd() * 4, yaw = Math.atan2(fx, fz) + (rnd() - 0.5) * 0.25;
+      const w = URBAN ? 10 + rnd() * 9 : 7 + rnd() * 5, d = URBAN ? 9 + rnd() * 8 : 6 + rnd() * 4, yaw = Math.atan2(fx, fz) + (rnd() - 0.5) * 0.25;
       const ca = Math.cos(yaw), sa = Math.sin(yaw);
       const pts = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([a, b]) => [x + a * ca + b * sa, z - a * sa + b * ca]);
-      if (pts.some(([a, b]) => colliders.blocked(a, b))) continue;
-      const levels = rnd() < 0.55 ? 1 : 2;
-      if (house(pts, levels, levels === 1 ? rnd() < 0.7 : rnd() < 0.25, WALLS[Math.floor(rnd() * WALLS.length)], n.d < 30)) filler++;
+      if (pts.some(([a, b]) => colliders.blocked(a, b)) || !clear(pts, ROAD_HALF + 4.5)) continue;
+      const levels = URBAN ? 3 + Math.floor(rnd() * 5) : rnd() < 0.55 ? 1 : 2;
+      if (house(pts, levels, URBAN ? false : levels === 1 ? rnd() < 0.7 : rnd() < 0.25, WALLS[Math.floor(rnd() * WALLS.length)], n.d < 30)) filler++;
     }
   }
   const mesh = (o, mat, uv) => {
