@@ -2,7 +2,6 @@
 // The sky photo and the road / grass / rock textures are CC0 files from Poly Haven
 // (see public/assets/CREDITS.md).
 import * as THREE from 'three';
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   ROAD_HALF,
@@ -29,6 +28,7 @@ import { buildPlaces } from './places.js';
 import { loadPhotos } from './photo.js';
 import { buildVillages } from './village.js';
 import { createSky } from './sky.js';
+import { HORIZON, loadSky, sunDirection } from './skyPhoto.js';
 import { racingLine } from '../track/line.js';
 import { buildRoadside } from './roadside.js';
 import {
@@ -47,8 +47,7 @@ import {
 
 const ASSETS = 'assets/textures/'; // relative, so the game also works from a sub-folder of a website
 
-// Loads the sky photo and all textures, and works out where the sun is in the photo
-// so the game's sunlight and shadows line up with the sky you see.
+// Loads the sky photo and all textures.
 async function loadAssets(renderer) {
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   const loader = new THREE.TextureLoader();
@@ -61,51 +60,21 @@ async function loadAssets(renderer) {
   };
   const set = async (id) => {
     const [map, normalMap, arm] = await Promise.all([
-      tex(`${id}_diff_1k.jpg`, true),
-      tex(`${id}_nor_gl_1k.jpg`),
-      tex(`${id}_arm_1k.jpg`),
+      tex(`${id}_diff_1k.webp`, true),
+      tex(`${id}_nor_gl_1k.webp`),
+      tex(`${id}_arm_1k.webp`),
     ]);
     return { map, normalMap, arm };
   };
   const [sky, asphalt, grass, rock, photo] = await Promise.all([
-    new HDRLoader().loadAsync(ASSETS + 'kloofendal_48d_partly_cloudy_puresky_2k.hdr'),
+    loadSky(renderer),
     set('asphalt_track'),
     set('aerial_grass_rock'),
     set('rock_face_03'),
     loadPhotos(maxAniso),
   ]);
-  sky.mapping = THREE.EquirectangularReflectionMapping;
-
-  // --- read the sky image: brightest pixel = the sun, and the colour just above the horizon
-  const { data, width: W, height: H } = sky.image;
-  const half = sky.type === THREE.HalfFloatType;
-  const px = (i) => (half ? THREE.DataUtils.fromHalfFloat(data[i]) : data[i]);
-  let best = -1,
-    bestI = 0;
-  for (let i = 0; i < W * H; i++) {
-    const l = px(i * 4) + px(i * 4 + 1) + px(i * 4 + 2);
-    if (l > best) {
-      best = l;
-      bestI = i;
-    }
-  }
-  const sunRow = Math.floor(bestI / W),
-    sunCol = bestI % W;
-  const topFirst = sunRow < H / 2; // the sun is above the horizon, which tells us which way up the rows are stored
-  const v = topFirst ? 1 - (sunRow + 0.5) / H : (sunRow + 0.5) / H;
-  const phi = ((sunCol + 0.5) / W - 0.5) * Math.PI * 2,
-    theta = (v - 0.5) * Math.PI;
-  const sunDir = new THREE.Vector3(Math.cos(theta) * Math.cos(phi), Math.sin(theta), Math.cos(theta) * Math.sin(phi));
-
-  const hRow = Math.floor((topFirst ? 1 - 0.53 : 0.53) * H);
-  const horizon = new THREE.Color(0, 0, 0);
-  for (let c = 0; c < W; c += 8) {
-    const i = (hRow * W + c) * 4;
-    horizon.r += Math.min(3, px(i));
-    horizon.g += Math.min(3, px(i + 1));
-    horizon.b += Math.min(3, px(i + 2));
-  }
-  horizon.multiplyScalar(8 / W);
+  const sunDir = sunDirection(),
+    horizon = new THREE.Color(...HORIZON);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envMap = pmrem.fromEquirectangular(sky).texture; // blurred copies of the sky for lighting and reflections

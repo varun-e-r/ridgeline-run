@@ -7,10 +7,10 @@ No attribution is required; it is given here as a courtesy.
 
 | File(s) | Asset | Authors |
 |---|---|---|
-| `kloofendal_48d_partly_cloudy_puresky_2k.hdr` | Kloofendal 48d Partly Cloudy (Pure Sky) | Greg Zaal, Jarod Guest |
-| `asphalt_track_*_1k.jpg` | Asphalt Track | Dimitrios Savva |
-| `aerial_grass_rock_*_1k.jpg` | Aerial Grass Rock | Rob Tuytel |
-| `rock_face_03_*_1k.jpg` | Rock Face 03 | Dario Barresi, Rico Cilliers |
+| `kloofendal_sky.webp`, `kloofendal_sky_sun.bin` (made smaller from the original HDR) | Kloofendal 48d Partly Cloudy (Pure Sky) | Greg Zaal, Jarod Guest |
+| `asphalt_track_*_1k.webp` | Asphalt Track | Dimitrios Savva |
+| `aerial_grass_rock_*_1k.webp` | Aerial Grass Rock | Rob Tuytel |
+| `rock_face_03_*_1k.webp` | Rock Face 03 | Dario Barresi, Rico Cilliers |
 
 ## Plant, wall and roof photographs (`photo/*.webp`)
 

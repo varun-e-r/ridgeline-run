@@ -82,12 +82,33 @@ const unb64 = (s) => {
   return Uint8Array.from(t, (c) => c.charCodeAt(0));
 };
 
+const MOST_BYTES = 2e6;
 async function squash(bytes, back) {
   if (typeof CompressionStream === 'undefined') return bytes;
   const s = new Blob([bytes])
     .stream()
     .pipeThrough(back ? new DecompressionStream('deflate-raw') : new CompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(s).arrayBuffer());
+  // a few letters can be made to unpack into hundreds of megabytes: no real lap is anywhere near this big
+  const parts = [],
+    r = s.getReader();
+  let size = 0;
+  for (;;) {
+    const { done, value } = await r.read();
+    if (done) break;
+    size += value.length;
+    if (size > MOST_BYTES) {
+      r.cancel().catch(() => {});
+      throw new Error('too big');
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
 }
 
 // ghost samples come as a flat list: x, y, z, heading, road index, x, y, z, ...
@@ -223,7 +244,8 @@ export async function unpackChallenge(code) {
 
 function check(c) {
   const { data, time } = c;
-  if (!data || data.length < 250 || !(time > 5 && time < 3600) || data.some((v) => !Number.isFinite(v))) return null;
+  if (!data || data.length < 250 || !(time > 5 && time < 3600)) return null;
+  if (data.some((v) => !Number.isFinite(v) || Math.abs(v) > 1e6)) return null;
   return c;
 }
 

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { deflateRawSync } from 'node:zlib';
 import { packChallenge, toDigits, unpackChallenge } from '../../src/gameplay/challenge.js';
 
 // a ghost: x, y, z, heading and road index, ten times a second
@@ -32,4 +33,11 @@ test('the QR form of a link opens the same challenge', async () => {
 
 test('a damaged link is refused, not opened', async () => {
   for (const bad of ['', 'rubbish', 'n123', '%%%']) assert.equal((await unpackChallenge(bad)) ?? null, null);
+});
+
+test('a small link that unpacks into a huge one is refused quickly', async () => {
+  const bomb = 'z' + deflateRawSync(Buffer.alloc(100e6)).toString('base64url');
+  const before = Date.now();
+  assert.equal(await unpackChallenge(bomb), null);
+  assert.ok(Date.now() - before < 2000);
 });

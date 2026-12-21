@@ -1211,6 +1211,16 @@ body.touch #style {
   opacity: 0.75;
   padding: 6px 0;
 }
+/* fingers need more room than a mouse */
+@media (pointer: coarse) {
+  #lookBox summary,
+  #upBox summary,
+  #goalBox summary,
+  #padBox summary,
+  #setupBox summary {
+    padding: 15px 0;
+  }
+}
 #lookBox summary small,
 #upBox summary small,
 #goalBox summary small,

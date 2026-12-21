@@ -42,8 +42,41 @@ function offlineList() {
   };
 }
 
+// The published page may only run its own code and only talk to its own site and the service that introduces
+// online players to each other. If anything harmful ever got into the page, the browser would refuse to run it.
+function securityPolicy() {
+  return {
+    name: 'security-policy',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        const own = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+          ([, code]) => `'sha256-${createHash('sha256').update(code).digest('base64')}'`,
+        );
+        const policy = [
+          "default-src 'self'",
+          `script-src 'self' 'wasm-unsafe-eval' ${own.join(' ')}`, // wasm: unpacks the car models
+          "style-src 'self' 'unsafe-inline'",
+          "img-src 'self' data: blob:",
+          "media-src 'self' data: blob:",
+          "connect-src 'self' data: blob: https://0.peerjs.com wss://0.peerjs.com",
+          "worker-src 'self' blob:",
+          "object-src 'none'",
+          "base-uri 'none'",
+          "form-action 'none'",
+        ].join('; ');
+        return html.replace(
+          /<meta charset="[^"]*"\s*\/?>/i,
+          (tag) => `${tag}\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`,
+        );
+      },
+    },
+  };
+}
+
 export default defineConfig({
   base: './', // so the built game works from any folder on a web host
   server: { port: 5173, strictPort: true },
-  plugins: [offlineList()],
+  plugins: [securityPolicy(), offlineList()],
 });
