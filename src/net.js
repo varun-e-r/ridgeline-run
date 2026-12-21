@@ -35,7 +35,7 @@ export function createNet(limits, on) {
   let tries = 0, deadline = 0, retry = 0, life = 0, busy = false;       // life: goes up each time we leave or connect afresh
 
   const now = () => performance.now() + (host ? 0 : offset);
-  const cleanSettings = (s = {}) => ({ route: int(s.route, 0, limits.routes - 1), time: int(s.time, 0, 3), weather: int(s.weather, 0, 4), laps: int(s.laps, 1, 8), same: s.same !== false, battle: s.battle === true, teams: s.teams === true });
+  const cleanSettings = (s = {}) => ({ route: int(s.route, 0, limits.routes - 1), time: int(s.time, 0, 3), weather: int(s.weather, 0, 5), laps: int(s.laps, 1, 8), same: s.same !== false, battle: s.battle === true, teams: s.teams === true });
   const look = (p = {}) => ({ name: cleanName(p.name) || 'Driver', car: int(p.car, 0, limits.cars - 1), paint: int(p.paint, 0, limits.paints - 1), looks: cleanLooks(p.looks) });
 
   async function load() { if (!Peer) ({ Peer } = await import('peerjs')); }

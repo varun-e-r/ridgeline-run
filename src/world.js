@@ -7,6 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, THEME, URBAN, FOREST, smoothstep } from './track.js';
 import { buildCity } from './city.js';
 import { buildKerala, palmParts } from './kerala.js';
+import { buildLandmarks } from './landmarks.js';
 const LIFT = THEME === 'snow' ? 60 : 0;          // how much higher the snowy pass is than the other routes
 import { buildCoast } from './coast.js';
 import { buildPlaces } from './places.js';
@@ -377,7 +378,7 @@ function roadSnowTexture(maxAniso) {
 
 // Snow settles on whatever faces the sky: the same few lines are added to every material in the scenery.
 const snowC = { value: new THREE.Color(0.80, 0.85, 0.92) };      // the snow's colour: less bright in sunshine than under falling snow
-const snow = { value: 0 }, wetRoadU = { value: 0 }, dryLineU = { value: 0 };
+const snow = { value: 0 }, wetRoadU = { value: 0 }, dryLineU = { value: 0 }, puddleMask = { value: 0 };
 function snowy(mat) {
   const before = mat.onBeforeCompile, key = mat.customProgramCacheKey.call(mat), most = mat.alphaTest > 0 ? '0.82' : '1.0';
   mat.onBeforeCompile = function (shader, r) {
@@ -529,6 +530,12 @@ function buildRoad(track, assets, maxAniso, line) {
   }));
   puddles.visible = false;
   puddles.receiveShadow = true;
+  // puddleMask above 0 spreads the water: bigger pools, and a thin sheet over the whole road
+  puddles.material.onBeforeCompile = (shader) => {
+    shader.uniforms.uMask = puddleMask;
+    shader.fragmentShader = 'uniform float uMask;\n' + shader.fragmentShader.replace('#include <alphamap_fragment>',
+      'float pm = texture2D( alphaMap, vAlphaMapUv ).g;\n diffuseColor.a *= clamp( pm * ( 1.0 + uMask * 4.0 ) + uMask * 0.5, 0.0, 1.0 );');
+  };
   const g = new THREE.Group();
   const cover = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
     name: 'roadsnow', color: '#cfd8e2', alphaMap: roadSnowTexture(maxAniso), transparent: true, opacity: 0, depthWrite: false, roughness: 0.8,
@@ -1063,6 +1070,8 @@ export async function buildWorld(scene, track, renderer) {
   scene.add(roadside);
   const city = THEME === 'city' ? buildCity(track, info, colliders) : null;
   if (city) scene.add(city);
+  const landmarks = THEME === 'kerala' ? buildLandmarks(track, info, colliders) : null;     // first, so map buildings make way for them
+  if (landmarks) scene.add(landmarks);
   const kerala = THEME === 'kerala' ? buildKerala(track, info, colliders) : null;       // the buildings of a real-map route
   if (kerala) scene.add(kerala);
   const grass = THEME === 'city' || THEME === 'desert' || URBAN ? new THREE.Group() : buildGrass(track, colliders, assets.photo);
@@ -1124,26 +1133,28 @@ export async function buildWorld(scene, track, renderer) {
     // t: 0 day .. 1 evening .. 2 night, any value between. weather: 0 clear, 2 fog.
     // rain: 0..1 how hard it is raining. wetRoad: 0..1 how wet the tarmac is.
     // snowing: 0 or 1. dryLine: 0..1 how far the racing line has dried.
-    setLook(t, weather, rain = weather === 1 ? 1 : 0, wetRoad = rain, snowing = 0, dryLine = 0) {
+    setLook(t, weather, rain = weather === 1 ? 1 : 0, wetRoad = rain, snowing = 0, dryLine = 0, monsoon = 0) {
       const fog = weather === 2;
       const i = Math.min(1, Math.floor(t)), f = Math.min(1, Math.max(0, t - i));
       const mix = (arr) => arr[i] + (arr[i + 1] - arr[i]) * f;
-      const dim = fog ? 0.7 : 1 - 0.55 * rain - 0.12 * snowing;                           // cloud cover
+      const dim = fog ? 0.7 : 1 - 0.55 * rain - 0.12 * snowing - 0.17 * monsoon;            // cloud cover
       const night = Math.min(1, t);
       baseSky = mix([1, 0.06, 0.025]) * dim; scene.backgroundIntensity = baseSky;
       scene.environmentIntensity = mix([0.8, 0.11, 0.06]) * (fog ? 0.85 : 1 - 0.15 * rain);
-      sun.intensity = mix([3.6, 0.3, 0.13]) * (fog ? 0.4 : 1 - 0.75 * rain - 0.62 * snowing);
+      sun.intensity = mix([3.6, 0.3, 0.13]) * (fog ? 0.4 : Math.max(0.08, 1 - 0.75 * rain - 0.62 * snowing - 0.15 * monsoon));
       sun.color.set(fog || rain > 0.5 || snowing ? '#e4e8ee' : '#fff0dc').lerp(new THREE.Color('#9db6ee'), night);
       scene.fog.color.copy(assets.horizon).multiplyScalar(mix([1, 0.06, 0.025]) * dim);
       if (snowing) scene.fog.color.lerp(new THREE.Color('#d5dce6').multiplyScalar(mix([0.8, 0.06, 0.025])), 0.7);
       scene.fog.near = fog ? 12 : 200 - 140 * rain - 165 * snowing;
       scene.fog.far = fog ? 190 : 1500 - 850 * rain - 950 * snowing;
+      if (monsoon) { scene.fog.near = 25; scene.fog.far = 360; scene.fog.color.lerp(new THREE.Color('#8f9a94').multiplyScalar(mix([0.75, 0.06, 0.025])), 0.5); }   // grey-green monsoon mist
       for (const m of villages.userData.wallMats) m.emissiveIntensity = 2.2 * Math.min(1, Math.max(0, (t - 0.35) * 3));
       places.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
       if (coast) coast.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
       roadside.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
       if (city) city.userData.setNight(Math.min(1, Math.max(0, (t - 0.25) * 2.5)));
       if (kerala) kerala.userData.setNight(Math.min(1, Math.max(0, (t - 0.3) * 2.5)));
+      if (landmarks) landmarks.userData.setNight(Math.min(1, Math.max(0, (t - 0.3) * 2.5)));
       if (THEME === 'desert') scene.fog.color.lerp(new THREE.Color('#e9cfa6').multiplyScalar(mix([1, 0.08, 0.03]) * dim), 0.45);
       if (THEME === 'city') scene.fog.color.lerp(new THREE.Color(night > 0.5 ? '#3b2c22' : '#c9ccd2').multiplyScalar(mix([1, 0.12, 0.06]) * dim), 0.4);
       const clear = fog || snowing ? 0 : 1 - Math.min(1, rain * 1.4);
@@ -1157,6 +1168,7 @@ export async function buildWorld(scene, track, renderer) {
       // puddles fill once the road is properly wet, and are the last thing to dry
       puddles.visible = wetRoad > 0.12;
       puddles.material.opacity = Math.min(1, Math.max(0, (wetRoad - 0.12) * 1.6));
+      puddleMask.value = monsoon ? 0.42 : 0;     // in a monsoon the water spreads well beyond the usual pools
     },
     // keep the shadow area centred on the car
     // q: 0 Low .. 3 Ultra
@@ -1169,6 +1181,7 @@ export async function buildWorld(scene, track, renderer) {
     follow(p) {
       wind.value = performance.now() / 1000;
       sky.update(wind.value, p);
+      if (landmarks) landmarks.userData.update(wind.value);
       scene.backgroundRotation.y = 0.06 * Math.sin(wind.value / 150);   // the clouds drift, too slowly to part from the sun
       if (smoke.visible) smoke.userData.update(wind.value);
       const far = Math.min(reach.all, scene.fog.far);

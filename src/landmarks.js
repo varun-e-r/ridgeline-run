@@ -1,0 +1,193 @@
+// Landmarks of the real-map routes, each where it really stands: the Kovalam lighthouse, the Napier
+// Museum, the cricket grounds at Wankhede and Chepauk, Chepauk Palace and the Immaculate Conception
+// church in Panaji. Simple shapes in their own colours, big enough to know from the road.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { ROAD_HALF, REAL } from './track.js';
+
+// [latitude, longitude, kind, size: [width, depth] in metres]
+const LANDMARKS = [
+  [8.38289, 76.97965, 'lighthouse', [7, 7]],
+  [8.50893, 76.95513, 'napier', [52, 30]],
+  [18.93855, 72.82573, 'stadium', [190, 165]],
+  [13.06279, 80.27925, 'stadium', [200, 185]],
+  [13.06417, 80.28159, 'palace', [70, 24]],
+  [15.49858, 73.82972, 'church', [30, 17]],
+];
+
+function canvasTex(w, h, draw, repeat = false) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+const std = (o) => new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0, ...o });
+function mesh(geo, mat, shadow = true) { const m = new THREE.Mesh(geo, mat); m.castShadow = shadow; m.receiveShadow = true; return m; }
+
+// ---- the lighthouse: a tapering tower in red and white bands, a gallery and a lantern that turns at night
+function lighthouse(night) {
+  const g = new THREE.Group(), H = 36;
+  const bands = canvasTex(64, 256, (c, w, h) => { for (let k = 0; k < 8; k++) { c.fillStyle = k % 2 ? '#c8281e' : '#f4f1ea'; c.fillRect(0, (k * h) / 8, w, h / 8); } });
+  g.add(mesh(new THREE.CylinderGeometry(2.2, 3.3, H, 24, 1).translate(0, H / 2, 0), std({ map: bands })));
+  g.add(mesh(new THREE.CylinderGeometry(3.1, 3.1, 0.35, 24).translate(0, H + 0.2, 0), std({ color: '#2b2f33' })));
+  const rail = new THREE.TorusGeometry(3.0, 0.05, 4, 32).rotateX(Math.PI / 2);
+  g.add(mesh(rail.clone().translate(0, H + 1.2, 0), std({ color: '#2b2f33' }), false));
+  const glass = std({ color: '#9fc3d6', metalness: 0.2, roughness: 0.1, emissive: '#ffe9a8', emissiveIntensity: 0, transparent: true, opacity: 0.85 });
+  g.add(mesh(new THREE.CylinderGeometry(1.5, 1.5, 2.6, 16).translate(0, H + 1.7, 0), glass, false));
+  g.add(mesh(new THREE.SphereGeometry(1.6, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, H + 3.0, 0), std({ color: '#c8281e' })));
+  g.add(mesh(new THREE.BoxGeometry(2.6, 3.2, 3.6).translate(0, 1.6, 3.6), std({ color: '#f4f1ea' })));      // the keeper's room at the foot
+  // the beam: two long faint cones that sweep round after dark
+  const beamMat = new THREE.MeshBasicMaterial({ color: '#fff2c4', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  const beam = new THREE.Group(); beam.position.y = H + 1.7;
+  for (const s of [1, -1]) { const c = new THREE.Mesh(new THREE.ConeGeometry(9, 320, 16, 1, true).translate(0, -160, 0).rotateZ((s * Math.PI) / 2), beamMat); beam.add(c); }
+  g.add(beam);
+  night.push((k, t) => { glass.emissiveIntensity = 3 * k; beamMat.opacity = 0.09 * k; beam.visible = k > 0.02; beam.rotation.y = t * 0.9; });
+  return { g, r: 4.5 };
+}
+
+// ---- the Napier Museum: a long hall with banded walls of red, white and ochre and steep Kerala roofs
+function napier([W, D]) {
+  const g = new THREE.Group();
+  const banded = canvasTex(256, 256, (c, w, h) => {
+    const cols = ['#b3402a', '#efe6d2', '#c98a3c', '#efe6d2'];
+    for (let k = 0; k < 16; k++) { c.fillStyle = cols[k % 4]; c.fillRect(0, (k * h) / 16, w, h / 16); }
+    c.fillStyle = 'rgba(40,25,15,0.85)';
+    for (let x = 20; x < w; x += 64) { c.beginPath(); c.moveTo(x, h); c.lineTo(x, h * 0.45); c.arc(x + 12, h * 0.45, 12, Math.PI, 0); c.lineTo(x + 24, h); c.fill(); }        // pointed arches
+  }, true);
+  banded.repeat.set(W / 12, 1);
+  const wall = std({ map: banded });
+  const roof = std({ color: '#7a2f1c', roughness: 0.8 });
+  const hall = (w, d, h, x, z, ridge) => {
+    const b = mesh(new THREE.BoxGeometry(w, h, d).translate(x, h / 2, z), wall); g.add(b);
+    // a steep gabled roof with deep eaves, ridge along the length
+    const shape = new THREE.Shape([new THREE.Vector2(-d / 2 - 1.2, 0), new THREE.Vector2(d / 2 + 1.2, 0), new THREE.Vector2(0, ridge)]);
+    const r = new THREE.ExtrudeGeometry(shape, { depth: w + 2, bevelEnabled: false }).translate(0, 0, -(w + 2) / 2).rotateY(Math.PI / 2).translate(x, h, z);
+    g.add(mesh(r, roof));
+  };
+  hall(W, D * 0.55, 9, 0, 0, 7.5);
+  hall(D * 0.42, D, 11, -W * 0.3, 0, 8);
+  hall(D * 0.42, D, 11, W * 0.3, 0, 8);
+  for (const x of [-W * 0.45, W * 0.45]) {          // little towers with pointed roofs at the ends
+    g.add(mesh(new THREE.BoxGeometry(5, 15, 5).translate(x, 7.5, D * 0.28), wall));
+    g.add(mesh(new THREE.ConeGeometry(4.2, 6, 4).rotateY(Math.PI / 4).translate(x, 18, D * 0.28), roof));
+  }
+  return { g, r: Math.hypot(W, D) / 2 };
+}
+
+// ---- a cricket ground: tiered stands round an oval, a white roof edge, and floodlight towers
+function stadium([W, D], night) {
+  const g = new THREE.Group(), seg = 72, rx = W / 2, rz = D / 2;
+  const pos = [], col = [], idx = [];
+  const seat = new THREE.Color(), tiers = ['#1f5fa8', '#e0e0e0', '#c8281e', '#f2c230', '#2e8b57'];
+  for (let i = 0; i <= seg; i++) {
+    const a = (i / seg) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+    seat.set(tiers[Math.floor((i / seg) * 10) % tiers.length]);
+    // inner foot of the stand, top of the stand, top of the outer wall, foot of the outer wall
+    for (const [k, h, sh] of [[0.78, 3, 1], [1, 24, 1], [1, 24, 0.55], [1, 0, 0.55]]) {
+      pos.push(c * rx * k, h, s * rz * k); const m = sh; col.push(seat.r * m + (1 - m) * 0.72, seat.g * m + (1 - m) * 0.7, seat.b * m + (1 - m) * 0.66);
+    }
+    if (i < seg) { const o = i * 4; for (const q of [0, 2]) idx.push(o + q, o + q + 4, o + q + 1, o + q + 1, o + q + 4, o + q + 5); }
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+  g.add(mesh(geo, std({ vertexColors: true, side: THREE.DoubleSide })));
+  g.add(mesh(new THREE.CircleGeometry(1, 48).scale(rx * 0.8, rz * 0.8, 1).rotateX(-Math.PI / 2).translate(0, 0.25, 0), std({ color: '#3f8f3a' }), false));      // the outfield
+  g.add(mesh(new THREE.PlaneGeometry(3, 22).rotateX(-Math.PI / 2).translate(0, 0.3, 0), std({ color: '#c9b48a' }), false));                                     // the pitch
+  const lamp = std({ color: '#ffffff', emissive: '#fff6dc', emissiveIntensity: 0.2 }), steel = std({ color: '#8a8f94', metalness: 0.6, roughness: 0.4 });
+  const towers = [];
+  for (const a of [0.6, 2.2, 3.75, 5.35]) {
+    const x = Math.cos(a) * rx * 1.04, z = Math.sin(a) * rz * 1.04;
+    towers.push(new THREE.CylinderGeometry(0.6, 1.1, 50, 8).translate(x, 25, z));
+    const head = mesh(new THREE.BoxGeometry(9, 5, 1).translate(0, 0, 0), lamp, false); head.position.set(x, 50, z); head.lookAt(0, 0, 0); g.add(head);
+  }
+  g.add(mesh(mergeGeometries(towers), steel));
+  night.push((k) => { lamp.emissiveIntensity = 0.2 + 5 * k; });
+  return { g, r: Math.max(rx, rz) * 1.05, ring: [rx, rz] };
+}
+
+// ---- Chepauk Palace: red and white, with arcades, and domes on its towers
+function palace([W, D]) {
+  const g = new THREE.Group();
+  const face = canvasTex(256, 128, (c, w, h) => {
+    c.fillStyle = '#b5452f'; c.fillRect(0, 0, w, h);
+    c.fillStyle = '#f2ead8'; c.fillRect(0, h * 0.47, w, 6); c.fillRect(0, 0, w, 6);
+    c.fillStyle = 'rgba(30,20,15,0.9)';
+    for (let y of [h * 0.1, h * 0.58]) for (let x = 10; x < w; x += 42) { c.beginPath(); c.moveTo(x, y + 40); c.lineTo(x, y + 14); c.arc(x + 12, y + 14, 12, Math.PI, 0); c.lineTo(x + 24, y + 40); c.fill(); }
+  }, true);
+  face.repeat.set(W / 18, 1);
+  const wall = std({ map: face }), white = std({ color: '#f2ead8' });
+  g.add(mesh(new THREE.BoxGeometry(W, 13, D).translate(0, 6.5, 0), wall));
+  for (const x of [-W / 2, -W / 6, W / 6, W / 2]) {
+    const big = x === -W / 6 || x === W / 6 ? 1.3 : 1;
+    g.add(mesh(new THREE.BoxGeometry(6 * big, 17, 6 * big).translate(x, 8.5, D / 2 - 2), wall));
+    g.add(mesh(new THREE.SphereGeometry(3.4 * big, 16, 10).scale(1, 1.25, 1).translate(x, 17 + 2.6 * big, D / 2 - 2), white));
+    g.add(mesh(new THREE.ConeGeometry(0.3, 2.2, 6).translate(x, 17 + 6.4 * big, D / 2 - 2), white, false));
+  }
+  return { g, r: Math.hypot(W, D) / 2 };
+}
+
+// ---- the Immaculate Conception church: a white baroque front with two bell towers, on a terrace of steps
+function church([W, D]) {
+  const g = new THREE.Group();
+  const front = canvasTex(256, 256, (c, w, h) => {
+    c.fillStyle = '#f7f5ef'; c.fillRect(0, 0, w, h);
+    c.strokeStyle = '#d9d4c6'; c.lineWidth = 3; for (let y = 64; y < h; y += 64) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+    c.fillStyle = '#2f4a63';
+    c.fillRect(w * 0.42, h * 0.62, w * 0.16, h * 0.38); c.beginPath(); c.arc(w * 0.5, h * 0.62, w * 0.08, Math.PI, 0); c.fill();     // the door
+    for (const x of [0.2, 0.8]) { c.fillRect(w * x - 9, h * 0.3, 18, 34); c.beginPath(); c.arc(w * x, h * 0.3, 9, Math.PI, 0); c.fill(); }
+    c.beginPath(); c.arc(w * 0.5, h * 0.33, 16, 0, Math.PI * 2); c.fill();          // the round window
+  });
+  const plaster = std({ color: '#f7f5ef' }), dark = std({ color: '#2f4a63' });
+  const tw = 6, body = W - 2 * tw;
+  g.add(mesh(new THREE.BoxGeometry(body, 17, D).translate(0, 8.5 + 5, -D / 2), [plaster, plaster, plaster, plaster, std({ map: front }), plaster]));
+  const gable = new THREE.Shape([new THREE.Vector2(-body / 2, 0), new THREE.Vector2(body / 2, 0), new THREE.Vector2(0, 6)]);
+  g.add(mesh(new THREE.ExtrudeGeometry(gable, { depth: 1, bevelEnabled: false }).translate(0, 22, -0.6), plaster));
+  g.add(mesh(new THREE.BoxGeometry(1.2, 2.6, 0.3).translate(0, 29.2, 0), dark, false), mesh(new THREE.BoxGeometry(0.3, 1.2, 0.3).translate(0, 29.4, 0.1).rotateZ(0), dark, false));   // the cross
+  g.add(mesh(new THREE.BoxGeometry(0.35, 1.0, 0.31).rotateZ(Math.PI / 2).translate(0, 29.4, 0), dark, false));
+  for (const x of [-(body / 2 + tw / 2), body / 2 + tw / 2]) {
+    g.add(mesh(new THREE.BoxGeometry(tw, 25, tw).translate(x, 12.5 + 5, -tw / 2), plaster));
+    g.add(mesh(new THREE.BoxGeometry(2, 3.4, tw + 0.1).translate(x, 25, -tw / 2), dark, false));           // the bell openings
+    g.add(mesh(new THREE.BoxGeometry(tw + 0.1, 3.4, 2).translate(x, 25, -tw / 2), dark, false));
+    g.add(mesh(new THREE.SphereGeometry(tw * 0.42, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(x, 30, -tw / 2), plaster));
+  }
+  // the terrace and its flights of steps
+  g.add(mesh(new THREE.BoxGeometry(W + 6, 5, 14).translate(0, 2.5, 6), plaster));
+  for (let k = 0; k < 10; k++) g.add(mesh(new THREE.BoxGeometry(12, 0.5, 0.9).translate(0, 0.25 + k * 0.5, 13 + 0.9 * 10 - k * 0.9 - 0.45 + 0.45), plaster, false));
+  return { g, r: Math.hypot(W, D + 14) / 2 + 2 };
+}
+
+const BUILD = { lighthouse, napier, stadium, palace, church };
+
+// track: for heights and the road. Returns a group, with setNight(k) and update(t) in userData.
+export function buildLandmarks(track, info, colliders) {
+  const group = new THREE.Group(), night = [];
+  group.userData = { setNight() {}, update() {}, count: 0 };
+  if (!REAL) return group;
+  const [la0, lo0] = REAL.centre, KX = 111320 * Math.cos((la0 * Math.PI) / 180), KZ = 110574, n = {};
+  let nightK = 0;
+  for (const [la, lo, kind, size] of LANDMARKS) {
+    let x = (lo - lo0) * KX, z = -(la - la0) * KZ;
+    if (Math.hypot(x, z) > REAL.radius + 300) continue;          // another route's
+    const L = BUILD[kind](size, night);
+    // keep it off the road: move it straight back from the road until it clears
+    track.nearestExact(x, z, n);
+    const need = L.r + ROAD_HALF + 4;
+    if (n.d < need) { const k = (need - n.d) / Math.max(1e-3, n.d); x += (x - n.x) * k; z += (z - n.z) * k; track.nearestExact(x, z, n); }
+    let low = Infinity; for (let a = 0; a < 8; a++) low = Math.min(low, track.groundHeight(x + Math.cos(a) * L.r * 0.6, z + Math.sin(a) * L.r * 0.6));
+    L.g.position.set(x, low - 0.4, z);
+    L.g.rotation.y = Math.atan2(n.x - x, n.z - z);                 // its front to the road
+    group.add(L.g);
+    colliders.addZone(x, z, L.r + 2);
+    // solid where the road passes close
+    const ring = L.ring ?? [L.r * 0.8, L.r * 0.8];
+    for (let a = 0; a < Math.PI * 2; a += 0.06) {
+      const c = Math.cos(a) * ring[0], s = Math.sin(a) * ring[1], yaw = L.g.rotation.y;
+      const px = x + c * Math.cos(yaw) + s * Math.sin(yaw), pz = z - c * Math.sin(yaw) + s * Math.cos(yaw);
+      track.nearest(px, pz, -1, n); if (n.i >= 0 && n.d < 40) colliders.addCircle(px, pz, 2);
+    }
+    group.userData.count++;
+  }
+  group.userData.setNight = (k) => { nightK = k; for (const f of night) f(k, 0); };
+  group.userData.update = (t) => { for (const f of night) f(nightK, t); };
+  return group;
+}

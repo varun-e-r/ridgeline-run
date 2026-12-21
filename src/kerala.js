@@ -59,17 +59,19 @@ function board(text, w, h, bg, fg, sub = '') {
   const size = Math.min(c.height * (sub ? 0.36 : 0.5), 90);
   g.font = `700 ${size}px ui-sans-serif, system-ui, sans-serif`;
   g.fillText(text, c.width / 2, c.height * (sub ? 0.4 : 0.5), c.width - 40);
-  if (sub) { g.font = `600 ${size * 0.55}px ui-sans-serif, system-ui, sans-serif`; g.fillText(sub, c.width / 2, c.height * 0.74, c.width - 40); }
+  if (sub) { g.font = `600 ${size * 0.55}px ${SCRIPTS}`; g.fillText(sub, c.width / 2, c.height * 0.74, c.width - 40); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }
 
+// type faces that have the Indian scripts, on phones and computers alike
+const SCRIPTS = '"Noto Sans Malayalam", "Noto Sans Tamil", "Noto Sans Devanagari", "Malayalam Sangam MN", "Tamil Sangam MN", "Kohinoor Devanagari", "Devanagari Sangam MN", "Nirmala UI", sans-serif';
 // names as the map gives them, with its few spelling slips put right
 const SLIPS = { resue: 'Rescue', Costal: 'Coastal', Asain: 'Asian', Depratment: 'Department', fire: 'Fire', and: 'and', station: 'Station', good: 'Good' };
 const tidy = (s) => s.split(' ').map((w) => SLIPS[w] ?? w).join(' ').replace(/^./, (c) => c.toUpperCase());
 
 export function buildKerala(track, info, colliders) {
-  const group = new THREE.Group(), named = [];
+  const group = new THREE.Group(), named = [], fronts = [];
   if (!REAL) return group;
   const rnd = makeRng(1947), n = {};
   const wallMat = new THREE.MeshStandardMaterial({ map: wallTexture(), vertexColors: true, roughness: 0.88, metalness: 0, emissiveMap: litTexture(), emissive: '#ffffff', emissiveIntensity: 0 });
@@ -116,6 +118,7 @@ export function buildKerala(track, info, colliders) {
       for (let s = 0; s <= L; s += 2.4) colliders.addCircle(ax + (bx - ax) * s / L, az + (bz - az) * s / L, 1.3);
     }
     colliders.addZone(cx, cz, Math.sqrt(Math.abs(area) / Math.PI) + 2.5);
+    if (solid && !FOREST) fronts.push({ pts, cx, cz, levels });
     return true;
   }
 
@@ -218,7 +221,8 @@ export function buildKerala(track, info, colliders) {
     group.add(sign); colliders.addCircle(x, z, 1);
   }
   if (track.climb) climbDressing(track, info, colliders, group, n);
-  group.userData = { counts: { real, filler, boards }, setNight(k) { wallMat.emissiveIntensity = 1.6 * k; } };
+  const shopLit = shops(track, fronts, group, n);
+  group.userData = { ...group.userData, counts: { real, filler, boards }, setNight(k) { wallMat.emissiveIntensity = 1.6 * k; shopLit(k); } };
   return group;
 }
 
@@ -266,6 +270,90 @@ function climbDressing(track, info, colliders, group, n) {
     face.position.y = 2.3; s.add(p, face); s.position.set(x, y, z); s.rotation.y = Math.atan2(-info.fx[j], -info.fz[j]); group.add(s);
     colliders.addCircle(x, z, 0.3);
   }
+}
+
+// ---------- shops on the ground floor ----------
+// Names are made up, of the usual kinds of shop, in English and the local script.
+const SHOPS = {
+  ml: [['Sree Durga Stores', 'ശ്രീ ദുർഗ സ്റ്റോഴ്സ്'], ['Hotel Annapoorna', 'ഹോട്ടൽ അന്നപൂർണ'], ['Kerala Bakery', 'കേരള ബേക്കറി'], ['Nila Textiles', 'നിള ടെക്സ്റ്റൈൽസ്'], ['City Medicals', 'സിറ്റി മെഡിക്കൽസ്'], ['Tea Stall', 'ചായക്കട'], ['Mobile World', 'മൊബൈൽ വേൾഡ്'], ['Sree Krishna Jewellers', 'ശ്രീ കൃഷ്ണ ജ്വല്ലേഴ്സ്'], ['Fresh Juice', 'ഫ്രഷ് ജ്യൂസ്'], ['Ayurveda Pharmacy', 'ആയുർവേദ ഫാർമസി'], ['Lottery Agency', 'ലോട്ടറി ഏജൻസി'], ['Fancy Store', 'ഫാൻസി സ്റ്റോർ'], ['Book Stall', 'പുസ്തകശാല'], ['Hardware', 'ഹാർഡ്‌വെയർ'], ['Fish Market', 'മീൻ ചന്ത'], ['Tailoring', 'തയ്യൽ കട']],
+  ta: [['Murugan Stores', 'முருகன் ஸ்டோர்ஸ்'], ['Sri Lakshmi Tiffin Centre', 'ஸ்ரீ லட்சுமி டிபன் சென்டர்'], ['Kaveri Silks', 'காவேரி சில்க்ஸ்'], ['Marina Medicals', 'மெரினா மெடிக்கல்ஸ்'], ['Filter Coffee', 'ஃபில்டர் காபி'], ['Mobile Point', 'மொபைல் பாயிண்ட்'], ['Anna Bakery', 'அண்ணா பேக்கரி'], ['Flower Shop', 'பூக்கடை'], ['Sri Ganesh Jewellers', 'ஸ்ரீ கணேஷ் ஜுவல்லர்ஸ்'], ['Book Centre', 'புத்தக நிலையம்'], ['Fancy Store', 'ஃபேன்சி ஸ்டோர்'], ['Tea Stall', 'டீ கடை'], ['Hardware', 'ஹார்டுவேர்'], ['Fruit Stall', 'பழக்கடை'], ['Tailor', 'தையல் கடை'], ['Sweets', 'இனிப்பகம்']],
+  mr: [['Shree Ganesh Stores', 'श्री गणेश स्टोअर्स'], ['Vada Pav Centre', 'वडा पाव सेंटर'], ['Irani Cafe', 'इराणी कॅफे'], ['Sea View Medical', 'सी व्ह्यू मेडिकल'], ['Sai Mobile', 'साई मोबाईल'], ['Kulfi House', 'कुल्फी हाऊस'], ['Laxmi Jewellers', 'लक्ष्मी ज्वेलर्स'], ['Tailor', 'टेलर'], ['Cutting Chai', 'कटिंग चहा'], ['Book Depot', 'बुक डेपो'], ['Sweet Mart', 'स्वीट मार्ट'], ['Juice Centre', 'ज्यूस सेंटर'], ['Hardware', 'हार्डवेअर'], ['Fruit Stall', 'फळांचे दुकान'], ['Pav Bhaji', 'पाव भाजी'], ['General Stores', 'जनरल स्टोअर्स']],
+  kok: [['Panjim Bakery', 'पणजी बेकरी'], ['Fish Thali', 'फिश थाळी'], ['Cashew House', 'काजू घर'], ['Bar & Restaurant', 'बार आनी रेस्टॉरंट'], ['Medical Stores', 'मेडिकल स्टोअर्स'], ['Mobile Shop', 'मोबाईल शॉप'], ['Bicycle Rent', 'सायकल भाडें'], ['Souvenirs', 'सुवेनिर्स'], ['Tailor', 'शिंपी'], ['General Store', 'जनरल स्टोअर'], ['Tea & Snacks', 'चा आनी फराळ'], ['Book Shop', 'पुस्तकांचें दुकान'], ['Fruit Stall', 'फळां'], ['Sweets', 'गोड'], ['Hardware', 'हार्डवेअर'], ['Bakery', 'बेकरी']],
+};
+function region() {
+  const [la, lo] = REAL.centre;
+  return lo > 79 ? 'ta' : la > 17 ? 'mr' : la > 14 ? 'kok' : 'ml';
+}
+function shopAtlas(list) {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 2048;
+  const g = c.getContext('2d'), rnd = makeRng(55);
+  const bgs = ['#b3261e', '#1f5fa8', '#1d6b3a', '#f2c230', '#5b2a86', '#e86a17', '#0f7c80', '#222222'];
+  list.forEach(([en, loc], k) => {
+    const y = k * 128, bg = bgs[k % bgs.length], fg = bg === '#f2c230' ? '#1a1a1a' : '#ffffff';
+    g.fillStyle = bg; g.fillRect(0, y, 1024, 128);
+    g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(0, y, 1024, 10);
+    g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = '800 54px ui-sans-serif, system-ui, sans-serif'; g.fillText(en.toUpperCase(), 512, y + 44, 980);
+    g.font = `600 38px ${SCRIPTS}`; g.fillText(loc, 512, y + 98, 980);
+  });
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+// the shop front itself: four kinds, open with goods on show, a shutter down, glass, or cloth hanging
+function frontAtlas() {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+  const g = c.getContext('2d'), rnd = makeRng(77);
+  const cell = (k, draw) => { g.save(); g.translate((k % 2) * 256, Math.floor(k / 2) * 256); draw(); g.restore(); };
+  cell(0, () => { g.fillStyle = '#2a2420'; g.fillRect(0, 0, 256, 256); for (let y = 30; y < 230; y += 50) { g.fillStyle = '#6b4a2f'; g.fillRect(10, y + 36, 236, 6); for (let x = 14; x < 240; x += 14) { g.fillStyle = `hsl(${rnd() * 360},60%,${45 + rnd() * 20}%)`; g.fillRect(x, y + 10 + rnd() * 8, 10, 26 - rnd() * 8); } } });
+  cell(1, () => { g.fillStyle = '#9a9a96'; g.fillRect(0, 0, 256, 256); for (let y = 0; y < 256; y += 8) { g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, y, 256, 2); } g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(118, 236, 20, 8); });
+  cell(2, () => { g.fillStyle = '#33464f'; g.fillRect(0, 0, 256, 256); g.fillStyle = 'rgba(200,230,255,0.25)'; g.fillRect(0, 0, 100, 256); g.fillStyle = '#ddd'; g.fillRect(124, 0, 8, 256); g.fillRect(0, 0, 256, 8); });
+  cell(3, () => { g.fillStyle = '#2a2420'; g.fillRect(0, 0, 256, 256); for (let x = 6; x < 256; x += 22) { g.fillStyle = `hsl(${rnd() * 360},70%,50%)`; g.beginPath(); g.moveTo(x, 20); g.lineTo(x + 18, 20); g.lineTo(x + 14 + rnd() * 6, 200 + rnd() * 40); g.lineTo(x + 2, 210 + rnd() * 30); g.fill(); } });
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+function shops(track, fronts, group, n) {
+  if (!fronts.length) return () => {};
+  const list = SHOPS[region()], rnd = makeRng(4242);
+  const bp = [], bu = [], fp = [], fu = [];
+  const quad = (P, U, x0, z0, x1, z1, y0, y1, nx, nz, u0, v0, u1, v1, out) => {
+    const ox = nx * out, oz = nz * out;
+    P.push(x0 + ox, y0, z0 + oz, x1 + ox, y0, z1 + oz, x1 + ox, y1, z1 + oz, x0 + ox, y0, z0 + oz, x1 + ox, y1, z1 + oz, x0 + ox, y1, z0 + oz);
+    U.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
+  };
+  for (const f of fronts) {
+    const P = f.pts;
+    for (let k = 0; k < P.length; k++) {
+      const [ax, az] = P[k], [bx, bz] = P[(k + 1) % P.length], L = Math.hypot(bx - ax, bz - az);
+      if (L < 4.5) continue;
+      let nx = (bz - az) / L, nz = -(bx - ax) / L;
+      const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+      if (nx * (mx - f.cx) + nz * (mz - f.cz) < 0) { nx = -nx; nz = -nz; }
+      track.nearest(mx, mz, -1, n); if (n.i < 0 || n.d > 26) continue;
+      const tx = n.x - mx, tz = n.z - mz, tl = Math.hypot(tx, tz) || 1;
+      if ((nx * tx + nz * tz) / tl < 0.75) continue;                 // only the walls that face the road
+      // one shop, or two side by side on a long wall
+      const parts = L > 14 ? 2 : 1;
+      for (let s = 0; s < parts; s++) {
+        const t0 = s / parts + 0.06, t1 = (s + 1) / parts - 0.06;
+        const x0 = ax + (bx - ax) * t0, z0 = az + (bz - az) * t0, x1 = ax + (bx - ax) * t1, z1 = az + (bz - az) * t1;     // in the wall's own order, so it faces out
+        const y = Math.max(track.groundHeight(x0, z0), track.groundHeight(x1, z1));
+        const sh = Math.floor(rnd() * list.length), v0 = 1 - (sh + 1) / 16, v1 = 1 - sh / 16;
+        quad(bp, bu, x0, z0, x1, z1, y + 2.75, y + 3.65, nx, nz, 0, v0, 1, v1, 0.18);
+        const fk = rnd() < 0.25 ? 1 : rnd() < 0.5 ? 0 : rnd() < 0.6 ? 2 : 3, fu0 = (fk % 2) * 0.5, fv0 = fk < 2 ? 0.5 : 0;
+        quad(fp, fu, x0, z0, x1, z1, y - 0.3, y + 2.7, nx, nz, fu0, fv0, fu0 + 0.5, fv0 + 0.5, 0.06);
+      }
+      break;
+    }
+  }
+  const make = (P, U, mat) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.computeVertexNormals(); const m = new THREE.Mesh(g, mat); m.receiveShadow = true; group.add(m); };
+  const atlas = shopAtlas(list);
+  const boardMat = new THREE.MeshStandardMaterial({ map: atlas, emissiveMap: atlas, emissive: '#ffffff', emissiveIntensity: 0, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 });
+  const frontTex = frontAtlas();
+  const frontMat = new THREE.MeshStandardMaterial({ map: frontTex, emissiveMap: frontTex, emissive: '#ffd9a0', emissiveIntensity: 0, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -1 });
+  if (bp.length) make(bp, bu, boardMat);
+  if (fp.length) make(fp, fu, frontMat);
+  group.userData.shops = bp.length / 18;
+  return (k) => { boardMat.emissiveIntensity = 0.9 * k; frontMat.emissiveIntensity = 0.5 * k; };
 }
 
 // ---------- the coconut palm ----------

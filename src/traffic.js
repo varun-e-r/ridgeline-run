@@ -4,13 +4,17 @@ import { buildFromTemplate, disposeCar, glowTexture } from './carModel.js';
 import { loadTraffic } from './carAssets.js';
 import { ROAD_LIFT } from './car.js';
 import { touchCars, setPose, presentPose } from './race.js';
+import { THEME, REAL } from './track.js';
+import { makeAuto, makeBus } from './indian.js';
 
-const LANE = 2.25; // metres right of the centre line, in the car's own direction of travel
+const LANE = 2.25; // metres from the centre line, on the side the traffic keeps to, in the car's own direction of travel
 
 export function createTraffic(scene, track, info, envMap) {
   const { N, px, py, pz } = track;
   const ds = track.spacing;
   const cars = [];
+  // India keeps to the left. The driving below is worked out as if on the right, then mirrored.
+  const INDIA = THEME === 'kerala' && !!REAL, SIDE = INDIA ? -1 : 1;
   let on = false, lit = false, envLevel = 1, run = 0, clock = 0;
 
   const slope = (i) => (py[(i + 1) % N] - py[(i - 1 + N) % N]) / (2 * ds);
@@ -34,7 +38,9 @@ export function createTraffic(scene, track, info, envMap) {
     if (mine !== run) return;
     if (!templates.length) { on = false; return; }
     for (let i = 0; i < count; i++) {
-      const built = buildFromTemplate(templates[i % templates.length]);
+      // on an Indian route, every third is an autorickshaw and every sixth a bus
+      const local = INDIA ? (i % 6 === 4 ? makeBus(i) : i % 3 === 1 ? makeAuto(i) : null) : null;
+      const built = local ?? buildFromTemplate(templates[i % templates.length]);
       const mesh = new THREE.Group();
       mesh.rotation.order = 'YXZ';
       mesh.add(built.car);
@@ -42,10 +48,10 @@ export function createTraffic(scene, track, info, envMap) {
       // spread round the loop, but not on top of the start line
       let u = ((i + 0.5) / count) * N;
       if (Math.abs(u - avoidIdx) < 40 || Math.abs(u - avoidIdx) > N - 40) u += 80;
-      const c = { mesh, built, u, dir: i % 2 ? -1 : 1, lat: LANE, cruise: 13 + (i * 37 % 7), v: 0, wheelR: 0.33 };
+      const c = { mesh, built, u, dir: i % 2 ? -1 : 1, lat: LANE * SIDE, cruise: local?.cruise ?? 13 + (i * 37 % 7), v: 0, wheelR: local?.wheelR ?? 0.33, extra: local?.kind === 'bus' ? 3.2 : 0, kind: local?.kind ?? 'car' };
       c.v = c.cruise;
       Object.assign(c, { latRate: 0, yieldT: 0, hurtT: 0, stopIn: 15 + Math.random() * 90, park: null, outT: 0, hornT: 0, stuck: 0, round: 0, honked: false, braking: false, phase: Math.random() });
-      addIndicators(c, templates[i % templates.length].dims);
+      addIndicators(c, local?.dims ?? templates[i % templates.length].dims);
       cars.push(c);
       pose(c, true);
     }
@@ -78,10 +84,11 @@ export function createTraffic(scene, track, info, envMap) {
     const s = car.state;
     clock += dt;
     for (const c of cars) {
+      c.lat *= SIDE; c.latRate *= SIDE;              // as if keeping right, until it is posed
       const i = Math.floor(((c.u % N) + N) % N);
       let target = Math.min(c.cruise, Math.sqrt(5 / Math.max(1e-4, Math.abs(info.curv[i]))));
       let want = LANE, lamp = 0, blockedByYou = false;
-      const ahead = (x, z) => { const dx = x - c.x, dz = z - c.z; const f = dx * c.fx + dz * c.fz, side = Math.abs(dx * -c.fz + dz * c.fx); return side < 1.9 && f > 0 && f < 9 + c.v * 1.2 ? f : -1; };
+      const ahead = (x, z) => { const dx = x - c.x, dz = z - c.z; const f = dx * c.fx + dz * c.fz - c.extra, side = Math.abs(dx * -c.fz + dz * c.fx); return side < 1.9 && f > 0 && f < 9 + c.v * 1.2 ? f : -1; };
       const you = ahead(s.x, s.z);
       let block = you;
       // the other cars, measured along the road: one stopped at the edge is passed with a little room,
@@ -89,9 +96,9 @@ export function createTraffic(scene, track, info, envMap) {
       let ease = LANE;
       for (const o of cars) {
         if (o === c) continue;
-        const f = along(c, o.u);
+        const f = along(c, o.u) - c.extra - o.extra;
         if (f <= 0 || f > 16 + c.v * 2) continue;
-        const oLat = o.lat * o.dir * c.dir;
+        const oLat = o.lat * o.dir * c.dir * SIDE;
         if (o.v < 3 && oLat > 3.1) ease = Math.min(ease, oLat - 2.35);
         if (Math.abs(oLat - c.lat) < 1.85 && f < 9 + c.v * 1.2 && (block < 0 || f < block)) block = f;
       }
@@ -102,7 +109,7 @@ export function createTraffic(scene, track, info, envMap) {
       if (patrol) {
         for (const p of patrol) {
           const d = along(c, p.u), f = ahead(p.x, p.z);
-          if (Math.abs(p.lat * p.dir - c.lat * c.dir) < 2 && f > 0 && (block < 0 || f < block)) block = f;
+          if (Math.abs(p.lat * p.dir - c.lat * SIDE * c.dir) < 2 && f > 0 && (block < 0 || f < block)) block = f;
           if (d > -150 && d < 110) c.yieldT = 2.5;
         }
       }
@@ -149,7 +156,7 @@ export function createTraffic(scene, track, info, envMap) {
       // hopelessly blocked, and nobody is looking: it carries on somewhere else on the loop
       if (c.stuck > 20 && dYou > 160) {
         const u = (c.u + N * 0.37) % N;
-        if (Math.hypot(px[Math.floor(u)] - s.x, pz[Math.floor(u)] - s.z) > 160 && !cars.some((o) => o !== c && Math.abs(along(o, u)) < 25)) { c.u = u; c.stuck = 0; c.round = 0; c.lat = LANE; c.latRate = 0; c.v = 8; pose(c, true); continue; }
+        if (Math.hypot(px[Math.floor(u)] - s.x, pz[Math.floor(u)] - s.z) > 160 && !cars.some((o) => o !== c && Math.abs(along(o, u)) < 25)) { c.u = u; c.stuck = 0; c.round = 0; c.lat = LANE * SIDE; c.latRate = 0; c.v = 8; pose(c, true); continue; }
       }
       if (block > 0) target = Math.min(target, Math.max(0, (block - 7) * 1.2));
       if (c.back) target = -1.8;
@@ -162,14 +169,18 @@ export function createTraffic(scene, track, info, envMap) {
       c.lat += c.latRate * dt;
       if (Math.abs(c.lat) > 4.3) c.lat = Math.sign(c.lat) * 4.3;
       c.u += (c.dir * c.v * dt) / ds;
+      c.lat *= SIDE; c.latRate *= SIDE;
       pose(c);
       const lit2 = (clock * 1.5 + c.phase) % 1 < 0.55;
       c.lamp = lamp;
       for (const k of [0, 1]) { const on2 = lit2 && (lamp === 2 || lamp === (k ? -1 : 1)); c.blink[k].visible = on2; c.blinkMats[k].opacity = on2 ? 0.95 : 0; }
       for (const w of c.built.wheels) w.rotation.x += (c.v / c.wheelR) * dt;
       if (c.hornT > 0) { if (!c.horning) { c.horning = true; out.horn = Math.max(out.horn, Math.max(0, 1 - dYou / 120)); } c.hornT -= dt; } else c.horning = false;
-      if (dYou < 11) {
-        const hit = touchCars(car, c);
+      if (dYou < 11 + c.extra * 2) {
+        // a bus is long: it is touched at its front, middle and back
+        let hit = 0;
+        if (c.extra) for (const o of [-c.extra - 1, 0, c.extra + 1]) { const p = { x: c.x + c.fx * o, z: c.z + c.fz * o, fx: c.fx, fz: c.fz, lat: c.lat, v: c.v }; hit = Math.max(hit, touchCars(car, p)); c.lat += (p.lat - c.lat) * 0.3; c.v = Math.min(c.v, p.v); }
+        else hit = touchCars(car, c);
         out.impact = Math.max(out.impact, hit);
         if (hit > 3) c.hurtT = 5;
       }

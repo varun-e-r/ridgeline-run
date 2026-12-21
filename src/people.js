@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { THEME, REAL } from './track.js';
 
 const DIR = './assets/people/';
 const CROWD = ['Female_Adult_01', 'Female_Adult_05', 'Female_Adult_07', 'Female_Adult_13', 'Female_Adult_17',
@@ -16,9 +17,45 @@ const skins = {};
 function skin(name, flip) {
   const key = name + flip;
   return (skins[key] ??= textures.loadAsync(`${DIR}${name}.webp`).then((t) => {
+    if (THEME === 'kerala' && REAL) t = localLook(t, name, flip);
     t.colorSpace = THREE.SRGBColorSpace; t.flipY = flip; t.anisotropy = 4;
     return new THREE.MeshStandardMaterial({ map: t, roughness: 0.82, metalness: 0, alphaTest: 0.45, side: THREE.DoubleSide });
   }).catch((e) => { delete skins[key]; throw e; }));
+}
+
+// On the Indian routes: South Asian skin, and the clothes in the colours you see there, bright sari
+// colours on the women, white and cream (a mundu, a shirt) or a light kurta on most of the men.
+// The figure's own picture is repainted pixel by pixel: skin is told apart from cloth by its colour.
+const SARI = [[0.98, 0.0], [0.08, 0.05], [0.92, 0.1], [0.33, 0.0], [0.55, 0.05], [0.13, 0.0], [0.78, 0.05], [0.02, 0.15]];   // [hue, how much darker]
+function localLook(t, name, flip) {
+  const img = t.image, w = img.width, h = img.height;
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, w, h), p = d.data;
+  let seed = 0; for (const ch of name) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+  const female = name.startsWith('Female'), cream = !female && seed % 4 !== 0, sari = SARI[seed % SARI.length];
+  const tone = 0.5 + ((seed >> 3) % 5) * 0.045;                       // how deep the skin is, figure by figure
+  const hsl = { h: 0, s: 0, l: 0 }, c = new THREE.Color();
+  for (let i = 0; i < p.length; i += 4) {
+    if (p[i + 3] < 40) continue;
+    const r = p[i], gg = p[i + 1], b = p[i + 2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+    const skinny = r > 95 && gg > 40 && b > 20 && mx - mn > 15 && r > gg && r > b && r - gg > 15 && r - b < 150 && gg - b > -5;
+    if (skinny) {                                                        // warmer and deeper
+      p[i] = r * tone + 18; p[i + 1] = gg * tone * 0.9 + 6; p[i + 2] = b * tone * 0.8;
+      continue;
+    }
+    const l = (mx + mn) / 510;
+    if (l < 0.13 || l > 0.97) continue;                                   // hair, shoes, and the brightest highlights stay
+    c.setRGB(r / 255, gg / 255, b / 255); c.getHSL(hsl);
+    if (female) c.setHSL(sari[0], 0.72, Math.min(0.62, Math.max(0.22, hsl.l * (1 - sari[1]) * 1.05)));
+    else if (cream) c.setHSL(0.12, 0.18, Math.min(0.93, 0.62 + hsl.l * 0.34));
+    else c.setHSL((0.55 + (seed % 7) * 0.13) % 1, 0.35, Math.min(0.8, 0.35 + hsl.l * 0.5));
+    p[i] = c.r * 255; p[i + 1] = c.g * 255; p[i + 2] = c.b * 255;
+  }
+  g.putImageData(d, 0, 0);
+  const out = new THREE.CanvasTexture(cv); out.flipY = flip;
+  t.dispose();
+  return out;
 }
 
 // A file of moving crowd shapes: a short description, then the numbers.

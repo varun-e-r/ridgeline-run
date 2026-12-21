@@ -758,7 +758,7 @@ let showAngle = 0;
 
 // ---------- settings: time of day, weather and graphics quality ----------
 let time = savedInt('ridgeline-run.time', 0, 3, 0);        // 0 day, 1 evening, 2 night
-let weather = savedInt('ridgeline-run.weather', 0, 4, 0);  // 0 clear, 1 rain, 2 fog
+let weather = savedInt('ridgeline-run.weather', 0, 5, 0);  // 0 clear, 1 rain, 2 fog, 3 changeable, 4 snow, 5 monsoon
 let look = { time: 0, weather: 0 };  // what is on screen now (a championship round can differ from your settings)
 // weather 4: snow
 // t: 0 day .. 2 night (3 = starts by day and gets dark as you drive). w: 0 clear, 1 rain, 2 fog,
@@ -776,30 +776,32 @@ function setSetup(part) {
   Object.assign(setup, part);
   localStorage.setItem(SETUP_KEY, JSON.stringify(setup));
   car.setSetup(setup);
-  applyLook(look.t ?? time, look.snow ? 4 : look.weather === 2 ? 2 : 0, look.rain ?? 0, look.wetRoad ?? 0, look.dryLine ?? 0);
+  applyLook(look.t ?? time, look.monsoon ? 5 : look.snow ? 4 : look.weather === 2 ? 2 : 0, look.rain ?? 0, look.wetRoad ?? 0, look.dryLine ?? 0);
   syncMenu();
 }
-function applyLook(t, w, rain = w === 1 ? 1 : 0, wetRoad = rain, dryLine = 0) {
+function applyLook(t, w, rain = w === 1 || w === 5 ? 1 : 0, wetRoad = rain, dryLine = 0) {
   if (t === 3) t = 0;
   if (w === 3) w = 0;
+  const monsoon = w === 5 ? 1 : 0;           // a downpour: twice the rain, mist close in, the road under water
+  if (monsoon) w = 1;
   const night = Math.min(1, t), late = Math.max(0, t - 1);
   const snow = w === 4 ? 1 : 0;
-  look = { time: Math.round(t), weather: rain > 0.35 ? 1 : w === 2 ? 2 : 0, t, rain, wetRoad, snow, dryLine };
-  world.setLook(t, w, rain, wetRoad, snow, dryLine);
+  look = { time: Math.round(t), weather: rain > 0.35 ? 1 : w === 2 ? 2 : 0, t, rain, wetRoad, snow, dryLine, monsoon };
+  world.setLook(t, w, rain, wetRoad, snow, dryLine, monsoon);
   renderer.toneMappingExposure = lerp(lerp(0.85, 1.3, night), 1.5, late);
   const dark = t > 0.45 || rain > 0.3 || w === 2 || snow > 0;
   if (dark !== lookDark) { lookDark = dark; car.headlights = dark; }
   car.beamPower = lerp(500, 1700, night);
   car.envLevel = lerp(lerp(1, 0.1, night), 0.05, late) * (rain > 0.3 || w === 2 || snow ? 0.7 : 1);
   car.tyres.kind = setup.tyres; car.wetRoad = wetRoad;
-  car.mods.wetLoss = 0.22 * wetRoad * TYRE_WET[setup.tyres];
+  car.mods.wetLoss = (0.22 + 0.08 * monsoon) * wetRoad * TYRE_WET[setup.tyres];
   car.mods.grip = TYRE_DRY[setup.tyres] * (1 - car.mods.wetLoss) * (1 - 0.3 * snow * TYRE_SNOW[setup.tyres]); // a wet or snowy road has less grip
   car.waterAt = wetRoad > 0.12 ? world.puddleAt : null; car.lineDry = dryLine; car.lineLat = world.line;
   const others = (1 - 0.2 * wetRoad * (1 - dryLine * 0.8)) * (1 - 0.28 * snow);
   race.setGrip(others); police.setGrip(others);
   race.setLights(dark, car.envLevel);
   traffic.setLights(dark, car.envLevel); police.setLights(dark, car.envLevel);
-  rainFx.set(rain, lerp(1, 0.35, night)); snowFx.set(snow > 0, lerp(0.95, 0.3, night));
+  rainFx.set(rain * (1 + monsoon), lerp(1, 0.35, night)); snowFx.set(snow > 0, lerp(0.95, 0.3, night));
 }
 let lookDark = null;
 // Weather and daylight that change while you drive.
@@ -822,7 +824,7 @@ function updateSky(dt) {
   const t = R.time === 3 ? Math.min(2, sky.clock / 110) : R.time;          // dark after about three and a half minutes
   if (sky.clock - sky.sent < 0.2) return;                                    // five updates a second is plenty
   sky.sent = sky.clock;
-  applyLook(t, R.weather === 2 || R.weather === 4 ? R.weather : 0, rainNow, wet, R.weather === 3 ? sky.line : 0);
+  applyLook(t, R.weather === 2 || R.weather === 4 || R.weather === 5 ? R.weather : 0, R.weather === 5 ? 1 : rainNow, R.weather === 5 ? 1 : wet, R.weather === 3 ? sky.line : 0);
 }
 // A championship round sets its own time and weather while it is being driven.
 const roundFixed = () => !!cond || mode === 1 && started && !dirty && race.state !== 'off';
@@ -1092,7 +1094,7 @@ function dailyLap(t) {
 }
 function dailyText() {
   const D = dailyFor(today()), b = dailyBook(), best = b.days[D.day], s = dailyStreak(b);
-  return `${ROUTES[D.route].name} in the ${CARS[D.car].name}, ${['day', 'evening', 'night'][D.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow'][D.weather]}. Set your best lap of the day with no upgrades. ${best ? `Your best today: ${fmt(best)}.` : 'No lap yet today.'}${s > 1 ? ` ${s} days in a row.` : ''} A new one comes at midnight.`;
+  return `${ROUTES[D.route].name} in the ${CARS[D.car].name}, ${['day', 'evening', 'night'][D.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow', 'monsoon'][D.weather]}. Set your best lap of the day with no upgrades. ${best ? `Your best today: ${fmt(best)}.` : 'No lap yet today.'}${s > 1 ? ` ${s} days in a row.` : ''} A new one comes at midnight.`;
 }
 function aimCareer() { if (careerOn) mode = career.event.chase ? 4 : 0; }
 aimCareer();
@@ -1241,7 +1243,7 @@ function startSession(on = null) {
 const nth = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
 let resultsOpen = false;
 // ---------- online races ----------
-const ORD = ['Day', 'Evening', 'Night', 'Dusk falls'], WEA = ['Clear', 'Rain', 'Fog', 'Changeable', 'Snow'];
+const ORD = ['Day', 'Evening', 'Night', 'Dusk falls'], WEA = ['Clear', 'Rain', 'Fog', 'Changeable', 'Snow', 'Monsoon'];
 const online = createOnline({
   route, limits: { routes: ROUTES.length, cars: CARS.length, paints: PAINTS.length, minLap: track.length / 95 },
   names: { routes: ROUTES.map((q) => q.name), cars: CARS.map((q) => q.name), paints: PAINTS, times: ORD, weathers: WEA },
@@ -1518,7 +1520,7 @@ function syncMenu() {
   if (ob) { el('onGo').textContent = ob.text || ''; el('onGo').disabled = !!ob.off; }
   el('go2').style.display = fresh || mode === 5 ? 'none' : 'block';
   const km = ROUTE_KM.toFixed(1);
-  el('menuSub').textContent = mode === 5 ? 'Race real people, live. Create a room and send the link, or join with a code.' : fresh ? careerOn ? `${E.name}: ${ROUTES[E.route].name}, ${['day', 'evening', 'night', 'dusk'][E.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow'][E.weather]}. ${E.chase ? 'Get away from the police.' : `${E.rule === 'knockout' ? 'Knockout: last place goes out every 30 seconds' : E.rule === 'last' ? 'Four hits and you are out' : `${E.boss ? `Race ${E.boss.name}, who has never been beaten, ` : E.battle ? 'A battle race, ' : ''}${E.laps} lap${E.laps > 1 ? 's' : ''}`}. ${E.place === 1 ? 'Win' : `Finish ${nth(E.place)} or better`} to move on.`} Pays ${E.pay} credits.` : [
+  el('menuSub').textContent = mode === 5 ? 'Race real people, live. Create a room and send the link, or join with a code.' : fresh ? careerOn ? `${E.name}: ${ROUTES[E.route].name}, ${['day', 'evening', 'night', 'dusk'][E.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow', 'monsoon'][E.weather]}. ${E.chase ? 'Get away from the police.' : `${E.rule === 'knockout' ? 'Knockout: last place goes out every 30 seconds' : E.rule === 'last' ? 'Four hits and you are out' : `${E.boss ? `Race ${E.boss.name}, who has never been beaten, ` : E.battle ? 'A battle race, ' : ''}${E.laps} lap${E.laps > 1 ? 's' : ''}`}. ${E.place === 1 ? 'Win' : `Finish ${nth(E.place)} or better`} to move on.`} Pays ${E.pay} credits.` : [
     rule === 'hunt' ? `${ROUTES[route].name}. You are the police. Street racers have a head start: stay right on each one until it pulls over, before it gets away. Four minutes.` : rule === 'knockout' ? `${ROUTES[route].name}. Every 30 seconds the car in last place goes out. Powers are allowed. Be the one who is left.` : rule === 'last' ? `${ROUTES[route].name}. Every car can take four hits. Collect powers, ram, and be the last car running.` : battleOn ? `${ROUTES[route].name}, ${km} km. Drive through the glowing crates for a power, then use it on your rivals. Ram with the nitro on to spin them.` : `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
     `Four rounds on the first three routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
     twoOn ? `${ROUTES[route].name}, ${km} km. Two players, one screen: first home after ${raceLaps} lap${raceLaps > 1 ? 's' : ''} wins.` : dailyOn ? `Today: ${dailyText()}` : `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
