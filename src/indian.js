@@ -2,17 +2,13 @@
 // they wear in each city. Built from simple shapes, they drive in the ordinary traffic like any car:
 // each gives a body, wheels that turn, lamps that light, and its size.
 import * as THREE from 'three';
-import { REAL } from './track.js';
+import { REAL, regionOf, busBoards } from './track.js';
 
-function region() {
-  if (!REAL) return 'ml';
-  const [la, lo] = REAL.centre;
-  return lo > 79 ? 'ta' : la > 17 ? 'mr' : la > 14 ? 'kok' : 'ml';
-}
+const region = () => regionOf();
 // [body, canopy] for the autos; [lower, upper, stripe] for the buses
-const AUTO = { ml: [['#1b1b1b', '#f2c230'], ['#f4f1ea', '#1b1b1b']], ta: [['#f2c230', '#f2c230'], ['#f2c230', '#1b1b1b']], mr: [['#2e7d32', '#f2c230'], ['#1b1b1b', '#f2c230']], kok: [['#1b1b1b', '#f2c230'], ['#2b4ea0', '#f2c230']] };
-const BUS = { ml: [['#b3261e', '#f2e6c8', '#f2c230'], ['#2b6cb0', '#f4f1ea', '#e86a17']], ta: [['#2f6db5', '#e9eef2', '#d9332b'], ['#7b2a8c', '#f2c230', '#ffffff']], mr: [['#c8281e', '#c8281e', '#f4f1ea']], kok: [['#2e7d32', '#f4f1ea', '#f2c230'], ['#c8281e', '#f4f1ea', '#1b1b1b']] };
-const BOARD = { ml: ['THAMPANOOR', 'KOVALAM', 'VIZHINJAM', 'EAST FORT', 'KAZHAKOOTTAM'], ta: ['BROADWAY', 'T. NAGAR', 'ADYAR', 'MYLAPORE', 'TAMBARAM'], mr: ['COLABA', 'CHURCHGATE', 'DADAR', 'BANDRA', 'SION'], kok: ['MAPUSA', 'MARGAO', 'CALANGUTE', 'MIRAMAR', 'OLD GOA'] };
+const AUTO = { ml: [['#1b1b1b', '#f2c230'], ['#f4f1ea', '#1b1b1b']], ta: [['#f2c230', '#f2c230'], ['#f2c230', '#1b1b1b']], mr: [['#2e7d32', '#f2c230'], ['#1b1b1b', '#f2c230']], kok: [['#1b1b1b', '#f2c230'], ['#2b4ea0', '#f2c230']], hi: [['#2e8b3a', '#f2c230'], ['#2e8b3a', '#2e8b3a']], kn: [['#2e7d32', '#f2c230'], ['#1b1b1b', '#f2c230']] };
+const BUS = { ml: [['#b3261e', '#f2e6c8', '#f2c230'], ['#2b6cb0', '#f4f1ea', '#e86a17']], ta: [['#2f6db5', '#e9eef2', '#d9332b'], ['#7b2a8c', '#f2c230', '#ffffff']], mr: [['#c8281e', '#c8281e', '#f4f1ea']], kok: [['#2e7d32', '#f4f1ea', '#f2c230'], ['#c8281e', '#f4f1ea', '#1b1b1b']], hi: [['#c8281e', '#c8281e', '#f4f1ea'], ['#2e7d32', '#2e7d32', '#f2c230'], ['#e86a17', '#f4f1ea', '#1b1b1b']], kn: [['#1f4fa0', '#f4f1ea', '#f2c230'], ['#c8281e', '#c8281e', '#f4f1ea'], ['#2e7d32', '#f4f1ea', '#f2c230']] };
+const BOARD = { ml: ['THAMPANOOR', 'KOVALAM', 'VIZHINJAM', 'EAST FORT', 'KAZHAKOOTTAM'], ta: ['BROADWAY', 'T. NAGAR', 'ADYAR', 'MYLAPORE', 'TAMBARAM'], mr: ['COLABA', 'CHURCHGATE', 'DADAR', 'BANDRA', 'SION'], kok: ['MAPUSA', 'MARGAO', 'CALANGUTE', 'MIRAMAR', 'OLD GOA'], hi: ['SINDHI CAMP', 'CHANDPOLE', 'AMER', 'SANGANER', 'MALVIYA NAGAR'], kn: ['MAJESTIC', 'SHIVAJINAGAR', 'JAYANAGAR', 'WHITEFIELD', 'K.R. MARKET'] };
 
 const std = (o) => new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.05, ...o });
 const own = (m) => { m.userData.own = true; return m; };
@@ -87,7 +83,7 @@ export function makeBus(k) {
   add(new THREE.BoxGeometry(W + 0.02, 0.14, L + 0.02).translate(0, 1.5, 0), std({ color: stripe }), false);
   add(new THREE.BoxGeometry(W - 0.1, 0.14, L - 0.2).translate(0, 3.02, 0), std({ color: '#d9d9d4' }));        // the roof
   add(new THREE.PlaneGeometry(W - 0.25, 1.1).translate(0, 2.25, L / 2 + 0.01), std({ color: '#22303a', metalness: 0.3, roughness: 0.15 }), false);   // the windscreen
-  const b = add(new THREE.PlaneGeometry(1.7, 0.32).translate(0, 2.92, L / 2 + 0.02), new THREE.MeshBasicMaterial({ map: boardTex(BOARD[R][k % BOARD[R].length]) }), false);
+  const b = add(new THREE.PlaneGeometry(1.7, 0.32).translate(0, 2.92, L / 2 + 0.02), new THREE.MeshBasicMaterial({ map: boardTex((busBoards() ?? BOARD[R])[k % (busBoards() ?? BOARD[R]).length]) }), false);
   b.material.userData.own = true;
   add(new THREE.PlaneGeometry(W - 0.25, 0.9).rotateY(Math.PI).translate(0, 2.3, -L / 2 - 0.01), std({ color: '#22303a', metalness: 0.3, roughness: 0.15 }), false);
   for (const z of [3.4, -1.0]) add(new THREE.BoxGeometry(0.04, 2.1, 0.9).translate(W / 2 + 0.01, 1.45, z), std({ color: '#3a3f44' }), false);       // the doors, on the left (kerb) side

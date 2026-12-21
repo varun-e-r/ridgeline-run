@@ -32,6 +32,11 @@ export const ROUTES = [
   { name: 'Panaji', blurb: 'Real streets of Goa by the Mandovi river', theme: 'kerala', real: 'goa', urban: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
   { name: 'Fort Kochi', blurb: 'Real streets of old Kochi past the Chinese fishing nets', theme: 'kerala', real: 'kochi', urban: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
   { name: 'Munnar Tea Hills', blurb: 'Real roads through the tea gardens of Munnar', theme: 'kerala', real: 'munnar', tea: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
+  { name: 'Varkala Cliffs', blurb: 'Real roads along the red cliffs of Varkala', theme: 'kerala', real: 'varkala', region: 'ml', r0: 1300, r3: 0, r7: 0, r11: 0 },
+  { name: 'Kanyakumari', blurb: 'Real roads at the southern tip of India', theme: 'kerala', real: 'kanyakumari', region: 'ta', palms: 0.45, r0: 1300, r3: 0, r7: 0, r11: 0 },
+  { name: 'Ooty Hills', blurb: 'Real roads round the hill station of Ooty', theme: 'kerala', real: 'ooty', region: 'ta', forest: true, cool: true, palms: 0, r0: 1300, r3: 0, r7: 0, r11: 0 },
+  { name: 'Jaipur Pink City', blurb: 'Real streets of the Pink City past the Hawa Mahal', theme: 'kerala', real: 'jaipur', region: 'hi', urban: true, dry: true, palms: 0, walls: ['#e39a7e', '#d98a6a', '#e8a48a', '#dc9172', '#eeb39a', '#d4836a'], boards: ['SINDHI CAMP', 'CHANDPOLE', 'AMER', 'SANGANER', 'MALVIYA NAGAR'], r0: 1300, r3: 0, r7: 0, r11: 0 },
+  { name: 'Alappuzha', blurb: 'Real streets of Alappuzha to the lighthouse and the beach', theme: 'kerala', real: 'alappuzha', region: 'ml', r0: 1300, r3: 0, r7: 0, r11: 0 },
 ];
 let SHAPE = ROUTES[0];
 export let COAST = false;       // is this the island route?
@@ -40,6 +45,19 @@ export let TEA = false;         // tea gardens on the hills (Munnar)
 export let FOREST = false;      // a real road through hill forest: no houses along it       // a real city route: paved sides, no grass tufts
 export let THEME = 'green';     // green, coast, desert, snow or city
 export let WORLD_RADIUS = 1020; // furthest the road gets from the centre (set when the route is built)
+// which state's language and colours a real route has: ml Kerala, ta Tamil Nadu, mr Maharashtra, kok Goa, hi Rajasthan and Delhi, kn Karnataka
+export function regionOf() {
+  if (!REAL) return 'ml';
+  if (SHAPE.region) return SHAPE.region;
+  const [la, lo] = REAL.centre;
+  return lo > 79 ? 'ta' : la > 17 ? 'mr' : la > 14 ? 'kok' : 'ml';
+}
+// how many of the trees are coconut palms (a share of 0 to 1) on an Indian route
+export const wallColours = () => SHAPE.walls ?? null;
+export const busBoards = () => SHAPE.boards ?? null;
+export const palmShare = () => SHAPE.palms ?? (FOREST ? 0.12 : TEA ? 0.04 : 0.72);
+export let COOL = false;        // a cool hill station: pines and eucalyptus, no palms (Ooty)
+export let DRY = false;         // north Indian plains: dusty, pale ground, neem and few trees
 export let REAL = null;         // a route from the real map: its points, ground heights and buildings
 
 // the real ground: heights on a square grid, read between the grid points
@@ -106,7 +124,7 @@ export function buildTrack(route = 0, real = null) {
   SHAPE = ROUTES[route] || ROUTES[0];
   if (SHAPE.real && !real) SHAPE = ROUTES[0];       // the file could not be loaded: the first route instead
   REAL = SHAPE.real ? real : null;
-  URBAN = !!SHAPE.urban; FOREST = !!SHAPE.forest; TEA = !!SHAPE.tea; COAST = !!SHAPE.coast; THEME = SHAPE.theme ?? (COAST ? 'coast' : 'green');
+  URBAN = !!SHAPE.urban; FOREST = !!SHAPE.forest; TEA = !!SHAPE.tea; COOL = !!SHAPE.cool; DRY = !!SHAPE.dry; COAST = !!SHAPE.coast; THEME = SHAPE.theme ?? (COAST ? 'coast' : 'green');
   WORLD_RADIUS = REAL ? REAL.radius + 40 : SHAPE.r0 + SHAPE.r3 + SHAPE.r7 + SHAPE.r11;
   const pts = [];
   const S = SHAPE;

@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, THEME, URBAN, FOREST, TEA, smoothstep } from './track.js';
+import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, THEME, URBAN, FOREST, TEA, COOL, DRY, palmShare, smoothstep } from './track.js';
 import { buildCity } from './city.js';
 import { buildKerala, palmParts } from './kerala.js';
 import { buildLandmarks } from './landmarks.js';
@@ -797,7 +797,8 @@ function buildTrees(track, photo, colliders) {
     if (n.i < 0 && FOREST && rnd() < 0.6) continue;     // in the hills, most of the forest is seen along the road
     if (h < WATER_Y + 1.2 || (THEME !== 'kerala' && h - LIFT > 100)) continue;
     if (THEME === 'desert' || (THEME === 'city' && rnd() < 0.9) || (URBAN && rnd() < 0.5)) continue;      // hardly a tree in the desert or the city
-    if (THEME === 'kerala' && rnd() < (FOREST ? 0.12 : TEA ? 0.04 : 0.72)) {         // Kerala: mostly coconut palms, thickest near the sea
+    if (DRY && rnd() < 0.55) continue;                   // the dry plains of the north: fewer trees
+    if (THEME === 'kerala' && rnd() < palmShare()) {         // Kerala: mostly coconut palms, thickest near the sea
       const k = 0.8 + rnd() * 0.5, kind = kinds[n.d < NEAR ? 7 : 8];
       p.set(x, h - 0.2, z); q.setFromAxisAngle(up, rnd() * Math.PI * 2); s.set(k, k * (0.85 + rnd() * 0.35), k);
       c.setHSL(0.2 + rnd() * 0.06, 0.35 + rnd() * 0.2, 0.5 + rnd() * 0.2, THREE.SRGBColorSpace);
@@ -808,8 +809,8 @@ function buildTrees(track, photo, colliders) {
     if (COAST && (h < WATER_Y + 4 || rnd() < (n.lat < 0 ? 0.965 : 0.4))) continue;
     // trees grow in stands: broadleaf woods low down, firs taking over higher up
     const stand = Math.sin(x * 0.006 + 1.7) + Math.sin(z * 0.0045 + 0.3) + Math.sin((x + z) * 0.011);
-    const leafyHere = THEME === 'kerala' || (THEME !== 'snow' && rnd() < Math.max(0.06, Math.min(0.9, 0.42 + stand * 0.3 - Math.max(0, h - 35) * 0.02)));
-    const species = leafyHere ? (rnd() < 0.22 && THEME !== 'kerala' ? 4 : 2) : 0;
+    const leafyHere = (THEME === 'kerala' && !COOL) || (THEME !== 'snow' && rnd() < Math.max(0.06, Math.min(0.9, 0.42 + stand * 0.3 - Math.max(0, h - 35) * 0.02)));
+    const species = leafyHere ? (rnd() < (COOL ? 0.5 : 0.22) && (THEME !== 'kerala' || COOL) ? 4 : 2) : 0;   // on Ooty's hills the pale-trunked ones stand for eucalyptus
     const kind = kinds[species + (n.d < NEAR ? 0 : 1)];
     const k = leafyHere ? 0.7 + rnd() * 0.7 : 0.75 + rnd() * 0.85;   // firs 7.5 m to 16 m tall, the others 7 m to 14 m
     p.set(x, h - 0.25, z);

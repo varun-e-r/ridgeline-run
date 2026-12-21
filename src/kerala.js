@@ -1,11 +1,12 @@
 // Kerala: the buildings of a real-map route, built from their outlines on the map, houses in the
 // Kerala style where the map has none, hotel name boards, place-name signs, and the coconut palm.
 import * as THREE from 'three';
-import { ROAD_HALF, WATER_Y, REAL, FOREST, URBAN } from './track.js';
+import { ROAD_HALF, WATER_Y, REAL, FOREST, URBAN, regionOf, wallColours } from './track.js';
 import { makeRng } from './scenery.js';
 
 // walls: whitewash, cream and the soft colours Kerala houses are painted in. roofs: clay tile or plain concrete
-const WALLS = ['#f2efe6', '#efe6cf', '#f3e2a8', '#cfe3c4', '#f1c9b4', '#c9dcea', '#e8d2e6', '#f6f1dc', '#e9d9b8', '#d8ead9'];
+const walls = () => wallColours() ?? WALLS0;
+const WALLS0 = ['#f2efe6', '#efe6cf', '#f3e2a8', '#cfe3c4', '#f1c9b4', '#c9dcea', '#e8d2e6', '#f6f1dc', '#e9d9b8', '#d8ead9'];
 const TILE = ['#9c4127', '#a8502f', '#8a3a24', '#b05a37'];
 const CONCRETE = ['#bdb8ad', '#a9a49a', '#c9c3b5'];
 
@@ -65,7 +66,7 @@ function board(text, w, h, bg, fg, sub = '') {
 }
 
 // type faces that have the Indian scripts, on phones and computers alike
-const SCRIPTS = '"Noto Sans Malayalam", "Noto Sans Tamil", "Noto Sans Devanagari", "Malayalam Sangam MN", "Tamil Sangam MN", "Kohinoor Devanagari", "Devanagari Sangam MN", "Nirmala UI", sans-serif';
+const SCRIPTS = '"Noto Sans Malayalam", "Noto Sans Tamil", "Noto Sans Devanagari", "Noto Sans Kannada", "Kannada Sangam MN", "Malayalam Sangam MN", "Tamil Sangam MN", "Kohinoor Devanagari", "Devanagari Sangam MN", "Nirmala UI", sans-serif';
 // names as the map gives them, with its few spelling slips put right
 const SLIPS = { resue: 'Rescue', Costal: 'Coastal', Asain: 'Asian', Depratment: 'Department', fire: 'Fire', and: 'and', station: 'Station', good: 'Good' };
 const tidy = (s) => s.split(' ').map((w) => SLIPS[w] ?? w).join(' ').replace(/^./, (c) => c.toUpperCase());
@@ -144,7 +145,7 @@ export function buildKerala(track, info, colliders) {
     // storeys from the map, or a guess from the size: a city's blocks stand taller
     const lv = b.l || (URBAN ? (area > 900 ? 5 + Math.floor(rnd() * 4) : area > 300 ? 3 + Math.floor(rnd() * 3) : area > 100 ? 2 + Math.floor(rnd() * 2) : 1) : b.k === 'hotel' || b.k === 'apartments' || area > 600 ? 3 : area > 140 ? 2 : 1);
     const tiled = lv === 1 && area < 220 && rnd() < (URBAN ? 0.3 : 0.65);
-    const wall = b.k === 'mosque' ? '#f4f4f0' : b.k === 'hotel' ? WALLS[Math.floor(rnd() * 3)] : WALLS[Math.floor(rnd() * WALLS.length)];
+    const wall = b.k === 'mosque' ? '#f4f4f0' : b.k === 'hotel' ? walls()[Math.floor(rnd() * 3)] : walls()[Math.floor(rnd() * walls().length)];
     track.nearest(cx, cz, -1, n);
     if (house(pts, lv, tiled, wall, n.d < 30)) { real++; got.push([cx, cz]); if (b.n) named.push({ cx, cz, name: tidy(b.n), pts }); }
   }
@@ -170,7 +171,7 @@ export function buildKerala(track, info, colliders) {
       const pts = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([a, b]) => [x + a * ca + b * sa, z - a * sa + b * ca]);
       if (pts.some(([a, b]) => colliders.blocked(a, b)) || !clear(pts, ROAD_HALF + 4.5)) continue;
       const levels = URBAN ? 3 + Math.floor(rnd() * 5) : rnd() < 0.55 ? 1 : 2;
-      if (house(pts, levels, URBAN ? false : levels === 1 ? rnd() < 0.7 : rnd() < 0.25, WALLS[Math.floor(rnd() * WALLS.length)], n.d < 30)) filler++;
+      if (house(pts, levels, URBAN ? false : levels === 1 ? rnd() < 0.7 : rnd() < 0.25, walls()[Math.floor(rnd() * walls().length)], n.d < 30)) filler++;
     }
   }
   const mesh = (o, mat, uv) => {
@@ -278,12 +279,11 @@ const SHOPS = {
   ml: [['Sree Durga Stores', 'ശ്രീ ദുർഗ സ്റ്റോഴ്സ്'], ['Hotel Annapoorna', 'ഹോട്ടൽ അന്നപൂർണ'], ['Kerala Bakery', 'കേരള ബേക്കറി'], ['Nila Textiles', 'നിള ടെക്സ്റ്റൈൽസ്'], ['City Medicals', 'സിറ്റി മെഡിക്കൽസ്'], ['Tea Stall', 'ചായക്കട'], ['Mobile World', 'മൊബൈൽ വേൾഡ്'], ['Sree Krishna Jewellers', 'ശ്രീ കൃഷ്ണ ജ്വല്ലേഴ്സ്'], ['Fresh Juice', 'ഫ്രഷ് ജ്യൂസ്'], ['Ayurveda Pharmacy', 'ആയുർവേദ ഫാർമസി'], ['Lottery Agency', 'ലോട്ടറി ഏജൻസി'], ['Fancy Store', 'ഫാൻസി സ്റ്റോർ'], ['Book Stall', 'പുസ്തകശാല'], ['Hardware', 'ഹാർഡ്‌വെയർ'], ['Fish Market', 'മീൻ ചന്ത'], ['Tailoring', 'തയ്യൽ കട']],
   ta: [['Murugan Stores', 'முருகன் ஸ்டோர்ஸ்'], ['Sri Lakshmi Tiffin Centre', 'ஸ்ரீ லட்சுமி டிபன் சென்டர்'], ['Kaveri Silks', 'காவேரி சில்க்ஸ்'], ['Marina Medicals', 'மெரினா மெடிக்கல்ஸ்'], ['Filter Coffee', 'ஃபில்டர் காபி'], ['Mobile Point', 'மொபைல் பாயிண்ட்'], ['Anna Bakery', 'அண்ணா பேக்கரி'], ['Flower Shop', 'பூக்கடை'], ['Sri Ganesh Jewellers', 'ஸ்ரீ கணேஷ் ஜுவல்லர்ஸ்'], ['Book Centre', 'புத்தக நிலையம்'], ['Fancy Store', 'ஃபேன்சி ஸ்டோர்'], ['Tea Stall', 'டீ கடை'], ['Hardware', 'ஹார்டுவேர்'], ['Fruit Stall', 'பழக்கடை'], ['Tailor', 'தையல் கடை'], ['Sweets', 'இனிப்பகம்']],
   mr: [['Shree Ganesh Stores', 'श्री गणेश स्टोअर्स'], ['Vada Pav Centre', 'वडा पाव सेंटर'], ['Irani Cafe', 'इराणी कॅफे'], ['Sea View Medical', 'सी व्ह्यू मेडिकल'], ['Sai Mobile', 'साई मोबाईल'], ['Kulfi House', 'कुल्फी हाऊस'], ['Laxmi Jewellers', 'लक्ष्मी ज्वेलर्स'], ['Tailor', 'टेलर'], ['Cutting Chai', 'कटिंग चहा'], ['Book Depot', 'बुक डेपो'], ['Sweet Mart', 'स्वीट मार्ट'], ['Juice Centre', 'ज्यूस सेंटर'], ['Hardware', 'हार्डवेअर'], ['Fruit Stall', 'फळांचे दुकान'], ['Pav Bhaji', 'पाव भाजी'], ['General Stores', 'जनरल स्टोअर्स']],
+  hi: [['Sharma Mishthan Bhandar', 'शर्मा मिष्ठान्न भंडार'], ['Chai Stall', 'चाय की दुकान'], ['Agarwal General Store', 'अग्रवाल जनरल स्टोर'], ['Lassi Wala', 'लस्सी वाला'], ['Medical Store', 'मेडिकल स्टोर'], ['Mobile Shop', 'मोबाइल शॉप'], ['Kapda Bhandar', 'कपड़ा भंडार'], ['Gupta Jewellers', 'गुप्ता ज्वेलर्स'], ['Kachori Corner', 'कचौरी कॉर्नर'], ['Book Depot', 'बुक डिपो'], ['Tailor', 'दर्ज़ी'], ['Hardware', 'हार्डवेयर'], ['Fruit Stall', 'फल की दुकान'], ['Paan Shop', 'पान की दुकान'], ['Dhaba', 'ढाबा'], ['Juice Centre', 'जूस सेंटर']],
+  kn: [['Sri Raghavendra Stores', 'ಶ್ರೀ ರಾಘವೇಂದ್ರ ಸ್ಟೋರ್ಸ್'], ['Darshini', 'ದರ್ಶಿನಿ'], ['Filter Coffee', 'ಫಿಲ್ಟರ್ ಕಾಫಿ'], ['Iyengar Bakery', 'ಅಯ್ಯಂಗಾರ್ ಬೇಕರಿ'], ['Medicals', 'ಮೆಡಿಕಲ್ಸ್'], ['Mobile Centre', 'ಮೊಬೈಲ್ ಸೆಂಟರ್'], ['Mysore Silks', 'ಮೈಸೂರು ಸಿಲ್ಕ್ಸ್'], ['Flower Stall', 'ಹೂವಿನ ಅಂಗಡಿ'], ['Book House', 'ಪುಸ್ತಕ ಮನೆ'], ['Tea Stall', 'ಟೀ ಅಂಗಡಿ'], ['Hardware', 'ಹಾರ್ಡ್‌ವೇರ್'], ['Fruit Stall', 'ಹಣ್ಣಿನ ಅಂಗಡಿ'], ['Tailor', 'ದರ್ಜಿ'], ['Sweets', 'ಸಿಹಿ ತಿಂಡಿ'], ['Lakshmi Jewellers', 'ಲಕ್ಷ್ಮಿ ಜ್ಯುವೆಲ್ಲರ್ಸ್'], ['General Stores', 'ಜನರಲ್ ಸ್ಟೋರ್ಸ್']],
   kok: [['Panjim Bakery', 'पणजी बेकरी'], ['Fish Thali', 'फिश थाळी'], ['Cashew House', 'काजू घर'], ['Bar & Restaurant', 'बार आनी रेस्टॉरंट'], ['Medical Stores', 'मेडिकल स्टोअर्स'], ['Mobile Shop', 'मोबाईल शॉप'], ['Bicycle Rent', 'सायकल भाडें'], ['Souvenirs', 'सुवेनिर्स'], ['Tailor', 'शिंपी'], ['General Store', 'जनरल स्टोअर'], ['Tea & Snacks', 'चा आनी फराळ'], ['Book Shop', 'पुस्तकांचें दुकान'], ['Fruit Stall', 'फळां'], ['Sweets', 'गोड'], ['Hardware', 'हार्डवेअर'], ['Bakery', 'बेकरी']],
 };
-function region() {
-  const [la, lo] = REAL.centre;
-  return lo > 79 ? 'ta' : la > 17 ? 'mr' : la > 14 ? 'kok' : 'ml';
-}
+const region = () => regionOf();
 function shopAtlas(list) {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 2048;
   const g = c.getContext('2d'), rnd = makeRng(55);

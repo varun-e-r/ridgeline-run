@@ -1,6 +1,6 @@
-// Landmarks of the real-map routes, each where it really stands: the Kovalam lighthouse, the Napier
+// Landmarks of the real-map routes, each where it really stands: the Kovalam and Alappuzha lighthouses, the Napier
 // Museum, the cricket grounds at Wankhede and Chepauk, Chepauk Palace and the Immaculate Conception
-// church in Panaji, the Chinese fishing nets and the old churches of Fort Kochi. Simple shapes in their own colours, big enough to know from the road.
+// church in Panaji, the Chinese fishing nets and the old churches of Fort Kochi, Hawa Mahal in Jaipur, India Gate, Vidhana Soudha in Bengaluru, and the rock memorial and Thiruvalluvar statue off Kanyakumari. Simple shapes in their own colours, big enough to know from the road.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROAD_HALF, REAL, WATER_Y } from './track.js';
@@ -15,6 +15,12 @@ const LANDMARKS = [
   [15.49858, 73.82972, 'church', [30, 17]],
   [9.96815, 76.24205, 'nets', [60, 14]],
   [9.96585, 76.24253, 'chapel', [16, 36]],
+  [26.92393, 75.82674, 'hawa', [50, 14]],
+  [28.61291, 77.22951, 'gate', [30, 10]],
+  [12.97960, 77.59070, 'soudha', [150, 70]],
+  [8.07803, 77.55543, 'memorial', [60, 40]],
+  [8.07756, 77.55405, 'statue', [22, 22]],
+  [9.49380, 76.32150, 'lighthouse', [7, 7]],
 ];
 
 function canvasTex(w, h, draw, repeat = false) {
@@ -28,7 +34,7 @@ const std = (o) => new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 
 function mesh(geo, mat, shadow = true) { const m = new THREE.Mesh(geo, mat); m.castShadow = shadow; m.receiveShadow = true; return m; }
 
 // ---- the lighthouse: a tapering tower in red and white bands, a gallery and a lantern that turns at night
-function lighthouse(night) {
+function lighthouse(_size, night) {
   const g = new THREE.Group(), H = 36;
   const bands = canvasTex(64, 256, (c, w, h) => { for (let k = 0; k < 8; k++) { c.fillStyle = k % 2 ? '#c8281e' : '#f4f1ea'; c.fillRect(0, (k * h) / 8, w, h / 8); } });
   g.add(mesh(new THREE.CylinderGeometry(2.2, 3.3, H, 24, 1).translate(0, H / 2, 0), std({ map: bands })));
@@ -210,7 +216,105 @@ function chapel([W, D]) {
   return { g, r: Math.hypot(W, D) / 2 };
 }
 
-const BUILD = { lighthouse, napier, stadium, palace, church, nets, chapel };
+// ---- Hawa Mahal, Jaipur: a tall, thin front of pink sandstone, five storeys of little latticed windows rising to a pyramid
+function hawa([W, D]) {
+  const g = new THREE.Group();
+  const front = canvasTex(256, 256, (c, w, h) => {
+    c.fillStyle = '#d98a6a'; c.fillRect(0, 0, w, h);
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 6; x++) {
+      const X = x * 42 + 6, Y = y * 64 + 8;
+      c.fillStyle = '#f0d0b8'; c.fillRect(X - 2, Y - 2, 36, 54);
+      c.fillStyle = '#4a2c24'; c.beginPath(); c.moveTo(X, Y + 50); c.lineTo(X, Y + 14); c.arc(X + 16, Y + 14, 16, Math.PI, 0); c.lineTo(X + 32, Y + 50); c.fill();
+      c.strokeStyle = 'rgba(240,208,184,0.7)'; c.lineWidth = 1; for (let k = 4; k < 32; k += 6) { c.beginPath(); c.moveTo(X + k, Y + 6); c.lineTo(X + k, Y + 50); c.stroke(); }
+      c.fillStyle = '#c86f50'; c.fillRect(X - 4, Y + 52, 40, 6);
+    }
+  }, true);
+  const wall = std({ map: front }), plain = std({ color: '#d98a6a' }), white = std({ color: '#f2e3d2' });
+  const steps = 7;
+  for (let k = 0; k < steps; k++) {              // the front steps up to a peak in the middle
+    const w = W / steps, x = (k - (steps - 1) / 2) * w, tall = 14 + (3 - Math.abs(k - 3)) * 2.2;
+    const t = front.clone(); t.needsUpdate = true; t.repeat.set(1, tall / 12);
+    const bay = mesh(new THREE.BoxGeometry(w * 0.96, tall, D * 0.35).translate(x, tall / 2, D * 0.3), std({ map: t }));
+    g.add(bay);
+    // each bay bulges out in rounded windows (jharokhas) with little domes on top
+    for (let y = 3; y < tall - 1; y += 2.6) g.add(mesh(new THREE.CylinderGeometry(w * 0.32, w * 0.32, 2.2, 10, 1, false, -Math.PI / 2, Math.PI).translate(x, y, D * 0.48), wall, false));
+    g.add(mesh(new THREE.SphereGeometry(w * 0.3, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2).translate(x, tall, D * 0.3), white, false));
+  }
+  g.add(mesh(new THREE.BoxGeometry(W, 9, D * 0.7).translate(0, 4.5, -D * 0.1), plain));
+  return { g, r: Math.hypot(W, D) / 2 };
+}
+// ---- India Gate, New Delhi: a great arch of pale sandstone with a shallow dome bowl on top
+function gate([W, D]) {
+  const g = new THREE.Group(), stone = std({ color: '#d7c3a0', roughness: 0.9 }), dark = std({ color: '#b9a07c' });
+  const H = 42, leg = W * 0.3, open = W - 2 * leg;
+  for (const s of [-1, 1]) {
+    g.add(mesh(new THREE.BoxGeometry(leg, H * 0.72, D).translate(s * (open / 2 + leg / 2), H * 0.36, 0), stone));
+    for (let y = 6; y < H * 0.7; y += 7) g.add(mesh(new THREE.BoxGeometry(leg + 0.4, 0.5, D + 0.4).translate(s * (open / 2 + leg / 2), y, 0), dark, false));
+  }
+  // the arch: a half ring over the opening, then the solid attic above it
+  g.add(mesh(new THREE.CylinderGeometry(open / 2 + 0.01, open / 2 + 0.01, D, 24, 1, true, -Math.PI / 2, Math.PI).rotateX(Math.PI / 2).rotateZ(Math.PI / 2).translate(0, H * 0.72 - open / 2, 0), dark));
+  const sh = new THREE.Shape(); sh.moveTo(-open / 2, 0); sh.lineTo(-open / 2, open / 2 + 1); sh.lineTo(open / 2, open / 2 + 1); sh.lineTo(open / 2, 0); sh.absarc(0, 0, open / 2, 0, Math.PI, false);
+  g.add(mesh(new THREE.ExtrudeGeometry(sh, { depth: D, bevelEnabled: false }).translate(0, H * 0.72 - open / 2, -D / 2), stone));
+  g.add(mesh(new THREE.BoxGeometry(W, H * 0.16, D).translate(0, H * 0.8, 0), stone));
+  g.add(mesh(new THREE.BoxGeometry(W * 0.8, H * 0.06, D * 0.9).translate(0, H * 0.91, 0), stone));
+  g.add(mesh(new THREE.CylinderGeometry(D * 0.6, D * 0.42, H * 0.06, 20).translate(0, H * 0.97, 0), dark));
+  return { g, r: Math.hypot(W, D) / 2 + 2, ring: [W / 2, D / 2] };
+}
+// ---- Vidhana Soudha, Bengaluru: a long granite front with a colonnade and a great dome in the middle
+function soudha([W, D]) {
+  const g = new THREE.Group(), granite = std({ color: '#c9c3b5', roughness: 0.9 }), shade = std({ color: '#8f897d' });
+  g.add(mesh(new THREE.BoxGeometry(W, 4, D).translate(0, 2, 0), shade));
+  g.add(mesh(new THREE.BoxGeometry(W, 22, D * 0.8).translate(0, 15, -D * 0.05), granite));
+  for (let y = 7; y < 26; y += 4.5) g.add(mesh(new THREE.BoxGeometry(W + 0.3, 0.35, D * 0.8 + 0.3).translate(0, y, -D * 0.05), shade, false));
+  // the porch: twelve columns under a pediment
+  const pw = W * 0.28;
+  for (let k = 0; k < 12; k++) g.add(mesh(new THREE.CylinderGeometry(0.9, 1, 16, 10).translate(-pw / 2 + (k / 11) * pw, 12, D * 0.42), granite));
+  g.add(mesh(new THREE.BoxGeometry(pw + 4, 3, 6).translate(0, 21.5, D * 0.42), granite));
+  const tri = new THREE.Shape([new THREE.Vector2(-pw / 2 - 2, 0), new THREE.Vector2(pw / 2 + 2, 0), new THREE.Vector2(0, 6)]);
+  g.add(mesh(new THREE.ExtrudeGeometry(tri, { depth: 5, bevelEnabled: false }).translate(0, 23, D * 0.42 - 2.5), granite));
+  g.add(mesh(new THREE.CylinderGeometry(11, 12, 10, 24).translate(0, 31, 0), granite));
+  g.add(mesh(new THREE.SphereGeometry(11, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 36, 0), granite));
+  g.add(mesh(new THREE.ConeGeometry(1.2, 6, 10).translate(0, 50, 0), std({ color: '#b08a3a', metalness: 0.6, roughness: 0.4 })));
+  for (const s of [-1, 1]) {
+    g.add(mesh(new THREE.CylinderGeometry(4, 4.5, 6, 16).translate(s * W * 0.38, 29, 0), granite));
+    g.add(mesh(new THREE.SphereGeometry(4, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(s * W * 0.38, 32, 0), granite));
+  }
+  return { g, r: Math.hypot(W, D) / 2 };
+}
+// ---- on two rocks off Kanyakumari: the Vivekananda Rock Memorial, and the Thiruvalluvar statue
+function rock(W, D, h) {
+  const geo = new THREE.SphereGeometry(1, 18, 10).scale(W / 2, h, D / 2);
+  const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setY(i, Math.max(-1.5, y) + Math.sin(p.getX(i) * 0.7) * Math.cos(p.getZ(i) * 0.6) * 0.8); }
+  geo.computeVertexNormals(); return mesh(geo, std({ color: '#4d4843', roughness: 1 }));
+}
+function memorial([W, D]) {
+  const g = new THREE.Group(), red = std({ color: '#b57a5a', roughness: 0.85 }), pale = std({ color: '#d8c2a3' });
+  g.add(rock(W, D, 7));
+  g.add(mesh(new THREE.BoxGeometry(W * 0.45, 2, D * 0.45).translate(0, 7, 0), pale));
+  g.add(mesh(new THREE.BoxGeometry(16, 11, 14).translate(0, 13.5, 0), red));
+  // the mandapam's stepped tower over the hall
+  for (let k = 0; k < 4; k++) g.add(mesh(new THREE.BoxGeometry(13 - k * 3, 2.2, 11 - k * 2.4).translate(0, 20 + k * 2.2, 0), k % 2 ? pale : red, false));
+  g.add(mesh(new THREE.SphereGeometry(2.2, 12, 8).translate(0, 29, 0), red, false));
+  g.add(mesh(new THREE.BoxGeometry(8, 6, 8).translate(-12, 11, -3), red));
+  g.add(mesh(new THREE.ConeGeometry(4.5, 5, 4).rotateY(Math.PI / 4).translate(-12, 16.5, -3), pale));
+  return { g, r: Math.hypot(W, D) / 2, island: true };
+}
+function statue([W, D]) {
+  const g = new THREE.Group(), stone = std({ color: '#9a9590', roughness: 0.95 });
+  g.add(rock(W * 1.6, D * 1.6, 6));
+  g.add(mesh(new THREE.BoxGeometry(W * 0.7, 11, D * 0.7).translate(0, 11, 0), stone));     // the 38-foot pedestal
+  // the poet, standing: robe, shoulders, head with a knot of hair, one arm raised
+  const body = new THREE.Group(); body.position.y = 16.5; g.add(body);
+  body.add(mesh(new THREE.CylinderGeometry(2.6, 3.4, 18, 14).translate(0, 9, 0), stone));
+  body.add(mesh(new THREE.SphereGeometry(3.1, 14, 10).scale(1.1, 0.6, 0.8).translate(0, 18, 0), stone));
+  body.add(mesh(new THREE.SphereGeometry(1.7, 14, 12).translate(0, 21.5, 0), stone));
+  body.add(mesh(new THREE.SphereGeometry(0.9, 10, 8).translate(0, 23.4, -0.4), stone));
+  body.add(mesh(new THREE.CylinderGeometry(0.55, 0.65, 7, 8).rotateZ(0.5).translate(2.6, 17, 1.2), stone));
+  body.add(mesh(new THREE.CylinderGeometry(0.55, 0.65, 8, 8).rotateZ(-0.12).translate(-3, 13.5, 0.4), stone));
+  return { g, r: W, island: true };
+}
+
+const BUILD = { lighthouse, napier, stadium, palace, church, nets, chapel, hawa, gate, soudha, memorial, statue };
 
 // track: for heights and the road. Returns a group, with setNight(k) and update(t) in userData.
 export function buildLandmarks(track, info, colliders) {
@@ -223,6 +327,16 @@ export function buildLandmarks(track, info, colliders) {
     let x = (lo - lo0) * KX, z = -(la - la0) * KZ;
     if (Math.hypot(x, z) > REAL.radius + 300) continue;          // another route's
     const L = BUILD[kind](size, night);
+    if (L.island) {                                   // out on a rock in the sea: left where it is, if it is really in the water
+      // just past the edge of the map: brought in along the same line until it is over open water
+      const r0 = Math.hypot(x, z); let r = r0;
+      const wet = (r) => { const cx = (x / r0) * r, cz = (z / r0) * r; for (let a = 0; a < 12; a++) for (const d of [0, L.r * 0.7, L.r * 1.3]) if (track.groundHeight(cx + Math.cos(a / 1.91) * d, cz + Math.sin(a / 1.91) * d) > WATER_Y - 1) return false; return true; };
+      while (r > r0 - 450 && !wet(r)) r -= 10;
+      if (r <= r0 - 450) continue;
+      x = (x / r0) * r; z = (z / r0) * r;
+      L.g.position.set(x, WATER_Y - 0.5, z); L.g.rotation.y = Math.atan2(-x, -z); L.g.name = kind;
+      group.add(L.g); group.userData.count++; continue;
+    }
     // keep it off the road: move it straight back from the road until it clears
     track.nearestExact(x, z, n);
     const need = L.r + ROAD_HALF + 4;
