@@ -99,6 +99,7 @@ export function createRace(scene, track, info, envMap) {
   const { N, px, py, pz } = track;
   const ds = track.spacing;
   const rivals = [];
+  const cast = []; // every car that started, in the same order all race, for the replay
   // a hill climb: everyone starts at the bottom, the climb's length before the line, and it is over at the line (no laps)
   const CB = track.climb ? track.climb.samples : 0;
   const slot = (k) => {
@@ -157,8 +158,8 @@ export function createRace(scene, track, info, envMap) {
     disposeCar(r.mesh);
   }
   function clear() {
-    for (const r of rivals) scrap(r);
-    rivals.length = 0;
+    for (const r of cast) scrap(r);
+    rivals.length = cast.length = 0;
     lost.length = 0;
     online = null;
     rule = null;
@@ -270,6 +271,7 @@ export function createRace(scene, track, info, envMap) {
         d: { home: 0, skill: 1 },
       };
       rivals.push(r);
+      cast.push(r);
       pose(r, true);
     });
     online = { time };
@@ -399,7 +401,7 @@ export function createRace(scene, track, info, envMap) {
         r.time = t;
       }
       if (R.out.includes(r.n)) {
-        scrap(r);
+        r.mesh.visible = false; // gone from the road, but kept for the replay
         rivals.splice(k, 1);
         lost.push({ name: r.name, car: r.car, prog: r.prog, done: false, time: 0, v: 0, dnf: true });
       }
@@ -583,6 +585,7 @@ export function createRace(scene, track, info, envMap) {
         wheelR: spec.wheelR,
       };
       rivals.push(r);
+      cast.push(r);
       if (rule === 'hunt') {
         const k = (70 + i * 35) / ds;
         r.u = (r.u + k) % N;
@@ -1175,6 +1178,9 @@ export function createRace(scene, track, info, envMap) {
     },
     get rivals() {
       return rivals;
+    },
+    get cast() {
+      return cast;
     },
     get time() {
       return state === 'racing' || state === 'finished' ? Math.max(0, me.time) : 0;

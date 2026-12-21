@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2 – 2026-12-22
+
+- Replays of online races show every car on its own path, also when a player left before the end.
+
 ## 1.0.1 – 2026-12-22
 
 - Starts faster: the sky and ground pictures are 11 MB smaller and look the same.
