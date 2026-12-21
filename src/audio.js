@@ -1,16 +1,12 @@
 // Sound. Real recordings (public/assets/sounds) do most of the work; a few quiet generated tones fill in
 // underneath, and take over if a recording cannot be loaded.
 
+import { ENGINE_LOOPS, engineVoice, revsAt } from './engine.js';
+
 // Seconds in each loop. The files carry a little extra at both ends, so the loop is seamless in every browser.
-const LOOPS = { v8_low: 1.13664, v8_high: 1.21664, lotus_low: 1.28522, lotus_high: 1.05993, race_low: 0.86408, race_mid: 0.68256, race_high: 0.62957,
-  squeal: 0.99406, skid: 0.98596, gravel: 4.93694, siren: 5.04696, crowd: 8.9971, rain: 8.93946, birds: 15.89315, heli: 2.25941 };
+const LOOPS = { squeal: 0.99406, skid: 0.98596, gravel: 4.93694, siren: 5.04696, crowd: 8.9971, rain: 8.93946, birds: 15.89315, heli: 2.25941 };
 const SHOTS = ['crash_big', 'crash_glass', 'crash_small', 'glass', 'cheer', 'wheelgun', 'shift', 'thunder1', 'thunder2'];
-// Each car's engine: recordings made at different revs, blended into one another as the revs climb.
-const ENGINES = [
-  [['race_low', 1800], ['race_mid', 2720], ['race_high', 3250]],
-  [['v8_low', 1000], ['v8_high', 2900]],
-  [['lotus_low', 1000], ['lotus_high', 3700]],
-];
+const ENGINE_VOL = 1;                          // how loud your own engine is against everything else
 export function createAudio() {
   let ctx = null, master, on = true, paused = false;
   let trainGain = null;
@@ -21,9 +17,7 @@ export function createAudio() {
   let chopGain = null;
   let surfGain = null, surfFilter = null, hissGain = null;
   const bank = {}, loops = {};                // the recordings, and the ones now playing round and round
-  let engBus = null, engTone = null;          // the recorded engine passes through these
-  const layers = {};
-  let two = null;                             // player 2's engine, in split screen: its own recordings, filter and level
+  let engine = null, other = null, two = null; // your engine, the nearest other car's, and player 2's in split screen (see engine.js)
   function loopOf(name, to = master) {
     if (loops[name]) return loops[name];
     const buf = bank[name];
@@ -134,10 +128,8 @@ export function createAudio() {
         [hissGain] = noiseLoop('highpass', 2400, 0.3);
         [rainGain] = noiseLoop('highpass', 3200, 0.3);
 
-        engTone = ctx.createBiquadFilter(); engTone.type = 'lowpass'; engTone.frequency.value = 1500;
-        engBus = ctx.createGain(); engBus.gain.value = 0;
-        engTone.connect(engBus).connect(master);
-        for (const n of [...Object.keys(LOOPS), ...SHOTS]) {
+        engine = engineVoice(ctx, bank, master); other = engineVoice(ctx, bank, master);
+        for (const n of [...Object.keys(ENGINE_LOOPS), ...Object.keys(LOOPS), ...SHOTS]) {
           const get = () => fetch(`./assets/sounds/${n}.mp3`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
           get().catch(() => new Promise((r) => setTimeout(r, 1500)).then(get))            // one dropped connection: ask once more
             .then((b) => ctx.decodeAudioData(b)).then((buf) => { bank[n] = buf; }).catch((e) => console.warn('Sound not loaded:', n, e));
@@ -171,11 +163,11 @@ export function createAudio() {
     hidden(h) { if (ctx) (h ? ctx.suspend() : ctx.resume()).catch(() => {}); },
     setPaused(p) { paused = p; if (ctx) master.gain.setTargetAtTime(level(), ctx.currentTime, 0.03); },
     // voice: how high this car's engine sings (1 = normal). near: the closest other car { dist, v, closing }.
-    update({ rpm, throttle, speed, slip, offRoad, rain = false, kerb = 0, limiter = false, spin = 0, lateral = 0, voice = 1, car = 0, near = null, boost = false, inside = false, crowd = 0, sea = 0, calm = 0 }) {
+    update({ rpm, throttle, speed, slip, offRoad, rain = false, kerb = 0, limiter = false, shifting = false, spin = 0, lateral = 0, voice = 1, car = 0, near = null, boost = false, inside = false, crowd = 0, sea = 0, calm = 0 }) {
       if (!ctx) return;
       const t = ctx.currentTime, f = (rpm / 28) * voice, v = Math.abs(speed);
       whine.frequency.setTargetAtTime(300 + v * 26, t, 0.05);
-      whineGain.gain.setTargetAtTime(Math.min(0.012, v * 0.0003) * (0.4 + throttle * 0.6), t, 0.1);
+      whineGain.gain.setTargetAtTime(Math.min(0.004, v * 0.0001) * (0.4 + throttle * 0.6), t, 0.1);
       kerbOsc.frequency.setTargetAtTime(Math.max(12, v * 1.1), t, 0.03);    // one thump per ridge
       kerbGain.gain.setTargetAtTime(kerb * 0.16, t, 0.03);
       // tyres hum and scrub as they load up in a corner, well before they slide
@@ -184,17 +176,16 @@ export function createAudio() {
       if (near && near.dist < 90) {
         // pitch rises as a car closes on you and falls as it pulls away
         const shift = 1 + Math.max(-0.12, Math.min(0.12, near.closing / 340)), vol = 1 / (1 + (near.dist * near.dist) / 110);
-        if (!play('race_mid', 0.5 * vol, (0.75 + (near.v % 17) / 17 * 0.75 + near.v * 0.008) * shift)) {
+        // near.car: which engine it has; near.ease: an ordinary car on the road, not one being raced
+        if (!other.set({ rpm: near.ease ? 1500 + near.v * 75 : revsAt(near.v, 74), throttle: near.ease ? 0.25 : 0.85, car: near.car ?? 0, vol: (near.ease ? 0.4 : 0.62) * vol, pitch: shift })) {
           otherOsc.frequency.setTargetAtTime((50 + near.v * 2.6) * shift, t, 0.05);
           otherGain.gain.setTargetAtTime(0.11 * vol, t, 0.08);
         } else otherGain.gain.setTargetAtTime(0, t, 0.2);
-      } else { otherGain.gain.setTargetAtTime(0, t, 0.2); play('race_mid', 0, 1, 0.2); }
+      } else { otherGain.gain.setTargetAtTime(0, t, 0.2); other.hush(); }
       sub.frequency.setTargetAtTime(f / 4, t, 0.03);
-      subGain.gain.setTargetAtTime(0.05 + throttle * 0.05, t, 0.08);
       wobble.frequency.setTargetAtTime(f / 6, t, 0.05);              // lumpy at idle, smooth when revved
-      wobbleGain.gain.setTargetAtTime(Math.max(0, 0.02 - rpm * 0.000004), t, 0.1);
       intakeFilter.frequency.setTargetAtTime(500 + rpm * 0.22 + (boost ? 1800 : 0), t, 0.05);
-      intakeGain.gain.setTargetAtTime(throttle * Math.min(0.07, rpm * 0.00001) + (boost ? 0.16 : 0), t, 0.06);   // nitro hisses
+      intakeGain.gain.setTargetAtTime(throttle * Math.min(0.025, rpm * 0.000004) + (boost ? 0.16 : 0), t, 0.06);   // nitro hisses
       rainGain.gain.setTargetAtTime(rain && !bank.rain ? 0.035 : 0, t, 0.5);
       play('rain', rain ? (inside ? 0.5 : 0.32) : 0, 1, 0.5);
       play('crowd', crowd * 0.55, 1, 0.4);
@@ -210,30 +201,11 @@ export function createAudio() {
       osc2.frequency.setTargetAtTime(f / 2, t, 0.03);
       osc3.frequency.setTargetAtTime(f * 1.503, t, 0.03);
       engFilter.frequency.setTargetAtTime(520 + rpm * 0.34 + throttle * 1900, t, 0.05);
-      // on the rev limiter the engine cuts in and out
-      limitT = limiter ? limitT + 1 : 0;
-      const cut = limiter && limitT % 6 < 3 ? 0.35 : 1;
-      // the recorded engine of this car: each recording is loudest near the revs it was made at
-      const set = ENGINES[car] ?? ENGINES[0], have = set.every(([n]) => bank[n]);
-      engGain.gain.setTargetAtTime((0.03 + throttle * 0.04 + rpm * 0.000003) * cut * (have ? 0.12 : 1), t, limiter ? 0.01 : 0.05);
-      subGain.gain.setTargetAtTime((0.05 + throttle * 0.05) * (have ? 0.5 : 1), t, 0.08);
-      if (have) {
-        for (const e of ENGINES) for (const [n] of e) if (layers[n] && e !== set) layers[n].g.gain.setTargetAtTime(0, t, 0.05);
-        set.forEach(([n, at], k) => {
-          if (!layers[n]) {
-            const src = ctx.createBufferSource(); src.buffer = bank[n]; src.loop = true; src.loopStart = 0.2; src.loopEnd = 0.2 + LOOPS[n];
-            const g = ctx.createGain(); g.gain.value = 0;
-            src.connect(g).connect(engTone); src.start(0, 0.2);
-            layers[n] = { src, g };
-          }
-          const x = Math.log(rpm), below = k ? Math.log(set[k - 1][1]) : -1e9, here = Math.log(at), above = k < set.length - 1 ? Math.log(set[k + 1][1]) : 1e9;
-          const share = x < here ? (k ? Math.max(0, (x - below) / (here - below)) : 1) : k < set.length - 1 ? Math.max(0, 1 - (x - here) / (above - here)) : 1;
-          layers[n].g.gain.setTargetAtTime(Math.sin(Math.min(1, share) * Math.PI / 2), t, 0.04);
-          layers[n].src.playbackRate.setTargetAtTime(rpm / at, t, 0.035);
-        });
-        engTone.frequency.setTargetAtTime((900 + rpm * 0.55 + throttle * 6500) * (inside ? 0.45 : 1), t, 0.06);   // muffled off the throttle or from the seat, open on it
-        engBus.gain.setTargetAtTime((0.2 + throttle * 0.3 + rpm * 0.00002) * cut, t, limiter ? 0.01 : 0.05);
-      } else engBus?.gain.setTargetAtTime(0, t, 0.05);
+      const have = engine.set({ rpm, throttle, car, vol: ENGINE_VOL, muffle: inside ? 0.5 : 1, limiter, shifting });
+      // until the recordings have arrived, the generated engine stands in
+      engGain.gain.setTargetAtTime(have ? 0 : 0.03 + throttle * 0.04 + rpm * 0.000003, t, 0.05);
+      subGain.gain.setTargetAtTime(have ? 0 : 0.05 + throttle * 0.05, t, 0.08);
+      wobbleGain.gain.setTargetAtTime(have ? 0 : Math.max(0, 0.02 - rpm * 0.000004), t, 0.1);
       const sl = offRoad ? 0 : Math.min(1, slip);
       const wet = rain ? 0.35 : 1;                                                       // wet tyres hiss more than they squeal
       const real = play('squeal', Math.max(0, sl - 0.25) * 0.5 * wet, 0.85 + v * 0.004, 0.05) && play('skid', Math.min(0.35, sl * 0.4) * wet, 0.9 + v * 0.003, 0.05);
@@ -250,34 +222,11 @@ export function createAudio() {
     // Player 2's engine in split screen. o: { rpm, throttle, car, voice } or null for silence.
     engine2(o) {
       if (!ctx) return;
-      const t = ctx.currentTime;
-      if (!o) { if (two) two.bus.gain.setTargetAtTime(0, t, 0.08); return; }
-      if (!two) {
-        const tone = ctx.createBiquadFilter(); tone.type = 'lowpass'; tone.Q.value = 0.7;
-        const bus = ctx.createGain(); bus.gain.value = 0; tone.connect(bus).connect(master);
-        const osc = ctx.createOscillator(); osc.type = 'sawtooth'; const og = ctx.createGain(); og.gain.value = 0; osc.connect(og).connect(tone); osc.start();
-        two = { tone, bus, osc, og, layers: {} };
-      }
-      const { rpm, throttle } = o, set = ENGINES[o.car] ?? ENGINES[0], have = set.every(([n]) => bank[n]);
-      two.tone.frequency.setTargetAtTime(800 + rpm * 0.5 + throttle * 5200, t, 0.06);
-      two.bus.gain.setTargetAtTime(0.16 + throttle * 0.24 + rpm * 0.000015, t, 0.05);     // a little under player 1's
-      two.osc.frequency.setTargetAtTime((rpm / 28) * (o.voice ?? 1), t, 0.03);
-      two.og.gain.setTargetAtTime(have ? 0 : 0.05 + throttle * 0.05, t, 0.05);
-      if (!have) return;
-      for (const e of ENGINES) for (const [n] of e) if (two.layers[n] && e !== set) two.layers[n].g.gain.setTargetAtTime(0, t, 0.05);
-      set.forEach(([n, at], k) => {
-        if (!two.layers[n]) {
-          const src = ctx.createBufferSource(); src.buffer = bank[n]; src.loop = true; src.loopStart = 0.2; src.loopEnd = 0.2 + LOOPS[n];
-          const g = ctx.createGain(); g.gain.value = 0; src.connect(g).connect(two.tone); src.start(0, 0.2 + LOOPS[n] * 0.5);   // out of step with player 1's
-          two.layers[n] = { src, g };
-        }
-        const x = Math.log(rpm), below = k ? Math.log(set[k - 1][1]) : -1e9, here = Math.log(at), above = k < set.length - 1 ? Math.log(set[k + 1][1]) : 1e9;
-        const share = x < here ? (k ? Math.max(0, (x - below) / (here - below)) : 1) : k < set.length - 1 ? Math.max(0, 1 - (x - here) / (above - here)) : 1;
-        two.layers[n].g.gain.setTargetAtTime(Math.sin(Math.min(1, share) * Math.PI / 2), t, 0.04);
-        two.layers[n].src.playbackRate.setTargetAtTime(rpm / at * (o.voice ?? 1), t, 0.035);
-      });
+      if (!o) { two?.hush(); return; }
+      two ??= engineVoice(ctx, bank, master);
+      two.set({ rpm: o.rpm, throttle: o.throttle, car: o.car, limiter: o.limiter, shifting: o.shifting, vol: ENGINE_VOL * 0.8 });     // a little under player 1's
     },
-    get two() { return two ? { level: two.bus.gain.value, layers: Object.keys(two.layers).length } : null; },
+    get two() { return two ? { level: two.level, layers: two.layers.length } : null; },
     siren(volume, shift = 1) {
       if (!ctx) return;
       if (bank.siren) {
@@ -321,7 +270,7 @@ export function createAudio() {
     },
     // one-off recordings by name: 'cheer', 'glass', 'wheelgun', 'shift', 'thunder1' ...
     shot,
-    get debug() { return { ctx, bank, loops, layers, master }; },
+    get debug() { return { ctx, bank, loops, engine, other, master }; },
     // a short tone: the start countdown and the finish
     // water thrown up by the wheels
     splash(vol = 0.5) {

@@ -211,6 +211,8 @@ function updateFlag(dt) {
   if (flagHold <= 0 && flagKind) { flagKind = ''; el('flag').className = 'hud'; }
 }
 const audio = createAudio();
+// which engine another car has: its own if it is a racer, a V8 for the police, a diesel for buses and lorries, a small four for the rest
+const ENGINE_OF = (r) => { const k = CARS.indexOf(r.spec); return k >= 0 ? k : police.cars.includes(r) ? 4 : ['bus', 'truck', 'lorry'].includes(r.kind) ? 5 : 2; };
 
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
@@ -2144,16 +2146,17 @@ function frame(now) {
     // the nearest other car, for its engine note
     let near = null;
     for (const r of [...race.rivals, ...traffic.cars, ...police.cars]) {
+      if (r.kind === 'cow' || r.kind === 'cart') continue;                        // animals have no engine
       const dx = r.x - cs.x, dz = r.z - cs.z, dist = Math.hypot(dx, dz);
-      if (dist < 90 && (!near || dist < near.dist)) near = { dist, v: r.v, closing: dist > 1 ? ((cs.vx - r.fx * r.v) * dx + (cs.vz - r.fz * r.v) * dz) / dist : 0 };
+      if (dist < 90 && (!near || dist < near.dist)) near = { dist, v: r.v, ease: traffic.cars.includes(r), car: ENGINE_OF(r), closing: dist > 1 ? ((cs.vx - r.fx * r.v) * dx + (cs.vz - r.fz * r.v) * dz) / dist : 0 };
     }
     audio.update({
       rpm: cs.rpm, throttle: cs.thr, speed: cs.speed, slip: cs.slip, offRoad: cs.offRoad, rain: look.weather === 1,
-      boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1, 1.3, 0.78, 0.62][car.index] ?? 1, car: Math.min(car.index, 2), near,
+      boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1, 1.3, 0.78, 0.62][car.index] ?? 1, car: car.index, shifting: cs.shifting, near,
       inside: cameraMode === 2, crowd: crowdNoise(cs), sea: world.seaAt(cs.idx), calm: Math.max(0, 1 - Math.abs(cs.speed) / 14),
     });
     const c2 = duel.on && car2?.mesh.visible ? car2.state : null;          // split screen: player 2's engine too
-    audio.engine2(c2 && !menuOpen && !resultsOpen ? { rpm: c2.rpm, throttle: c2.thr, car: Math.min(car2.index, 2), voice: [1, 1.22, 1.1, 1.3, 0.78, 0.62][car2.index] ?? 1 } : null);
+    audio.engine2(c2 && !menuOpen && !resultsOpen ? { rpm: c2.rpm, throttle: c2.thr, car: car2.index, limiter: c2.limiter, shifting: c2.shifting } : null);
     audio.siren(chase.on && online.live && race.state === 'racing' ? (chase.me ? 0.5 : chase.caught ? 0.5 : Math.max(0, 1 - chase.dist / 170)) : race.rule === 'hunt' && race.state === 'racing' ? 0.5 : police.active && police.state === 'chase' ? Math.max(0.12, 1 - police.nearest / 170) : police.state === 'busted' ? 0.5 : 0, sirenShift(cs));
     updateHeli(dt);
     audio.chopper(heli.active ? Math.max(0.08, 1 - heli.dist / 240) : 0);
