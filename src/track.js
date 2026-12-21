@@ -37,6 +37,8 @@ export const ROUTES = [
   { name: 'Ooty Hills', blurb: 'Real roads round the hill station of Ooty', theme: 'kerala', real: 'ooty', region: 'ta', forest: true, cool: true, palms: 0, r0: 1300, r3: 0, r7: 0, r11: 0 },
   { name: 'Jaipur Pink City', blurb: 'Real streets of the Pink City past the Hawa Mahal', theme: 'kerala', real: 'jaipur', region: 'hi', urban: true, dry: true, palms: 0, walls: ['#e39a7e', '#d98a6a', '#e8a48a', '#dc9172', '#eeb39a', '#d4836a'], boards: ['SINDHI CAMP', 'CHANDPOLE', 'AMER', 'SANGANER', 'MALVIYA NAGAR'], r0: 1300, r3: 0, r7: 0, r11: 0 },
   { name: 'Alappuzha', blurb: 'Real streets of Alappuzha to the lighthouse and the beach', theme: 'kerala', real: 'alappuzha', region: 'ml', r0: 1300, r3: 0, r7: 0, r11: 0 },
+  { name: 'New Delhi', blurb: 'Real roads round India Gate', theme: 'kerala', real: 'delhi', region: 'hi', urban: true, dry: true, palms: 0, boards: ['CONNAUGHT PLACE', 'ISBT KASHMERE GATE', 'NEHRU PLACE', 'DHAULA KUAN', 'ANAND VIHAR'], r0: 1300, r3: 0, r7: 0, r11: 0 },
+  { name: 'Bengaluru', blurb: 'Real roads past Vidhana Soudha and MG Road', theme: 'kerala', real: 'bengaluru', region: 'kn', urban: true, palms: 0.12, boards: ['MAJESTIC', 'SHIVAJINAGAR', 'JAYANAGAR', 'WHITEFIELD', 'K.R. MARKET'], r0: 1300, r3: 0, r7: 0, r11: 0 },
 ];
 let SHAPE = ROUTES[0];
 export let COAST = false;       // is this the island route?

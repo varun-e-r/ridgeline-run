@@ -1013,7 +1013,7 @@ function setQuality(q) {
 
 // ---------- your progress: credits, and the cars and routes you own ----------
 const CAR_PRICE = [0, 6000, 2000, 3500, 5500, 7000];
-const ROUTE_PRICE = [0, 1500, 3000, 2500, 3500, 4000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const ROUTE_PRICE = [0, 1500, 3000, 2500, 3500, 4000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const PROFILE_KEY = 'ridgeline-run.profile';
 const profile = (() => {
   let p = savedJson(PROFILE_KEY);

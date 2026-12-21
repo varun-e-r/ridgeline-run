@@ -252,7 +252,6 @@ function gate([W, D]) {
     for (let y = 6; y < H * 0.7; y += 7) g.add(mesh(new THREE.BoxGeometry(leg + 0.4, 0.5, D + 0.4).translate(s * (open / 2 + leg / 2), y, 0), dark, false));
   }
   // the arch: a half ring over the opening, then the solid attic above it
-  g.add(mesh(new THREE.CylinderGeometry(open / 2 + 0.01, open / 2 + 0.01, D, 24, 1, true, -Math.PI / 2, Math.PI).rotateX(Math.PI / 2).rotateZ(Math.PI / 2).translate(0, H * 0.72 - open / 2, 0), dark));
   const sh = new THREE.Shape(); sh.moveTo(-open / 2, 0); sh.lineTo(-open / 2, open / 2 + 1); sh.lineTo(open / 2, open / 2 + 1); sh.lineTo(open / 2, 0); sh.absarc(0, 0, open / 2, 0, Math.PI, false);
   g.add(mesh(new THREE.ExtrudeGeometry(sh, { depth: D, bevelEnabled: false }).translate(0, H * 0.72 - open / 2, -D / 2), stone));
   g.add(mesh(new THREE.BoxGeometry(W, H * 0.16, D).translate(0, H * 0.8, 0), stone));
