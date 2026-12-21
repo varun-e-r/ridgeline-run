@@ -1,6 +1,8 @@
 # Asset credits
 
-All files in this folder are from Poly Haven (https://polyhaven.com) and are CC0 (public domain).
+## Sky and ground pictures (`textures/`)
+
+These are from Poly Haven (https://polyhaven.com) and are CC0 (public domain).
 No attribution is required; it is given here as a courtesy.
 
 | File(s) | Asset | Authors |

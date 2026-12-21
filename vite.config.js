@@ -11,19 +11,25 @@ function offlineList() {
   return {
     name: 'offline-list',
     apply: 'build',
-    configResolved(c) { out = c.build.outDir; },
+    configResolved(c) {
+      out = c.build.outDir;
+    },
     closeBundle() {
-      const files = [], hash = createHash('sha1');
+      const files = [],
+        hash = createHash('sha1');
       const walk = (dir) => {
         for (const n of readdirSync(dir).sort()) {
-          const p = join(dir, n), s = statSync(p);
+          const p = join(dir, n),
+            s = statSync(p);
           if (s.isDirectory()) walk(p);
           else {
             const rel = relative(out, p).split('\\').join('/');
             if (rel === 'offline.json' || rel === 'sw.js' || rel.startsWith('.') || rel.endsWith('.md')) continue;
-            const data = readFileSync(p), one = createHash('sha1').update(data).digest('hex').slice(0, 10);
+            const data = readFileSync(p),
+              one = createHash('sha1').update(data).digest('hex').slice(0, 10);
             files.push([rel, s.size, one]);
-            hash.update(rel); hash.update(one);
+            hash.update(rel);
+            hash.update(one);
           }
         }
       };
