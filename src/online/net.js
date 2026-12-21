@@ -310,6 +310,7 @@ export function createNet(limits, on) {
     }
     const p = room.players.find((q) => q.n === g.n);
     if (!p) return;
+    if ((m.t === 'me' || m.t === 'ready') && !mayTell(g)) return;
     if (m.t === 'me') {
       const who = look(m.me);
       Object.assign(p, who, { name: unique(who.name, p.n) });
@@ -373,6 +374,15 @@ export function createNet(limits, on) {
   // battle races: [race, kind, ...whole numbers], a few a second at most, from someone in this race
   const goodAct = (a) =>
     Array.isArray(a) && a.length >= 2 && a.length <= 5 && a.every((v) => Number.isInteger(v) && Math.abs(v) < 1e10);
+  // each of these is passed on to everyone, so nobody may send them without end
+  function mayTell(g) {
+    const t = performance.now();
+    g.tells = Math.min(20, (g.tells ?? 20) + (t - (g.tellAt ?? t)) / 200);
+    g.tellAt = t;
+    if (g.tells < 1) return false;
+    g.tells--;
+    return true;
+  }
   function mayAct(g) {
     const t = performance.now();
     g.acts = Math.min(8, (g.acts ?? 8) + (t - (g.actAt ?? t)) / 250);
@@ -517,7 +527,9 @@ export function createNet(limits, on) {
   // ---------- guest ----------
   function cleanRoom(r) {
     const settings = cleanSettings(r?.settings);
+    const real = (p) => p && typeof p === 'object';
     const players = (Array.isArray(r?.players) ? r.players : [])
+      .filter(real)
       .slice(0, MAX_PLAYERS)
       .map((p) => ({ n: int(p.n, 1, 1e6), ...look(p), ready: !!p.ready, host: !!p.host, pts: int(p.pts, 0, 1e6) }));
     let race = null;
@@ -525,6 +537,7 @@ export function createNet(limits, on) {
       const q = r.race,
         done = {};
       const cars = q.cars
+        .filter(real)
         .slice(0, MAX_PLAYERS)
         .map((c) => ({ n: int(c.n, 1, 1e6), ...look(c), team: int(c.team, 0, 1) }));
       for (const c of cars) if (Number.isFinite(q.done?.[c.n])) done[c.n] = q.done[c.n];

@@ -51,7 +51,7 @@ export function setupOffline({ note }) {
       ? state.done >= state.total
         ? 'Plays without internet'
         : `${MB(state.done)} of ${MB(state.total)} saved`
-      : 'About 42 MB';
+      : 'About 36 MB';
   }
 
   installBtn.addEventListener('click', async () => {

@@ -49,6 +49,15 @@ import { createAudio } from './audio/audio.js';
 
 const canvas = document.getElementById('world');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+// A phone short of memory can take the graphics away in the middle of a game. The world cannot be put back
+// piece by piece, so say what happened and offer to open the game again.
+canvas.addEventListener('webglcontextlost', () => {
+  document.getElementById('noStartTitle').textContent = 'The graphics stopped';
+  document.getElementById('noStartWhy').textContent =
+    'Your device stopped the graphics, usually because memory ran low. Closing other tabs or choosing a lower graphics quality helps.';
+  document.getElementById('noStart').style.display = 'grid';
+  window.__game?.audio.setPaused(true);
+});
 let post = null; // glow and speed blur, made when High quality is chosen
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
