@@ -11,6 +11,7 @@ export const MAX_PLAYERS = 6;
 export const EMOJI = ['👍', '😂', '😮', '😡', '🏁', '👋'];      // quick messages: only these, never free text
 const POINTS = [10, 7, 5, 3, 2, 1];
 const CONNECT = { config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] } };   // where a browser asks for its own address
+const BUSTED = 90;                      // the action a runner sends when the police have caught it
 const FINISH_WAIT = 60000;               // how long the others get after the first car is home
 const SILENT = 12000;                    // nothing heard for this long: that player has gone
 
@@ -35,7 +36,7 @@ export function createNet(limits, on) {
   let tries = 0, deadline = 0, retry = 0, life = 0, busy = false;       // life: goes up each time we leave or connect afresh
 
   const now = () => performance.now() + (host ? 0 : offset);
-  const cleanSettings = (s = {}) => ({ route: int(s.route, 0, limits.routes - 1), time: int(s.time, 0, 3), weather: int(s.weather, 0, 5), laps: int(s.laps, 1, 8), same: s.same !== false, battle: s.battle === true, teams: s.teams === true });
+  const cleanSettings = (s = {}) => ({ route: int(s.route, 0, limits.routes - 1), time: int(s.time, 0, 3), weather: int(s.weather, 0, 5), laps: int(s.laps, 1, 8), same: s.same !== false, battle: s.battle === true, teams: s.teams === true, chase: s.chase === true });
   const look = (p = {}) => ({ name: cleanName(p.name) || 'Driver', car: int(p.car, 0, limits.cars - 1), paint: int(p.paint, 0, limits.paints - 1), looks: cleanLooks(p.looks) });
 
   async function load() { if (!Peer) ({ Peer } = await import('peerjs')); }
@@ -67,12 +68,19 @@ export function createNet(limits, on) {
     settle(); tell();
   }
   // is the race over? everyone home or gone, or the waiting time is up
+  // a pursuit: the last car on the grid is the police; a runner it catches is out
+  const policeOf = (R) => (R?.chase && R.cars.length ? R.cars[R.cars.length - 1].n : 0);
+  function bust(n) {
+    const R = room?.race; if (!R || R.final || !R.at || !R.chase || n === policeOf(R) || R.done[n] !== undefined || R.out.includes(n) || !R.cars.some((c) => c.n === n)) return;
+    R.out.push(n); settle(); tell();
+  }
   function settle() {
     const R = room?.race; if (!R || R.final) return false;
     let changed = green();
     for (const [n, t] of away) if (performance.now() - t > 15000) { away.delete(n); if (R.done[n] === undefined && !R.out.includes(n) && R.cars.some((c) => c.n === n)) { R.out.push(n); changed = true; } }
     const left = R.cars.filter((c) => R.done[c.n] === undefined && !R.out.includes(c.n));
-    if (left.length && !(firstHome && performance.now() - firstHome > FINISH_WAIT)) return changed;
+    const chaseOver = R.chase && left.every((c) => c.n === policeOf(R));          // only the police car is still out there
+    if (left.length && !chaseOver && (R.chase || !(firstHome && performance.now() - firstHome > FINISH_WAIT))) return changed;
     for (const c of left) R.out.push(c.n);
     R.final = true;
     const order = R.cars.filter((c) => R.done[c.n] !== undefined).sort((a, b) => R.done[a.n] - R.done[b.n]);
@@ -153,7 +161,8 @@ export function createNet(limits, on) {
   const goodAct = (a) => Array.isArray(a) && a.length >= 2 && a.length <= 5 && a.every((v) => Number.isInteger(v) && Math.abs(v) < 1e10);
   function mayAct(g) { const t = performance.now(); g.acts = Math.min(8, (g.acts ?? 8) + (t - (g.actAt ?? t)) / 250); g.actAt = t; if (g.acts < 1) return false; g.acts--; return true; }
   function pass(g, a) {
-    const R = room?.race; if (!R || R.final || R.id !== a[0] || !R.battle || !R.cars.some((c) => c.n === g.n)) return;
+    const R = room?.race; if (!R || R.final || R.id !== a[0] || !(R.battle || R.chase) || !R.cars.some((c) => c.n === g.n)) return;
+    if (a[1] === BUSTED) { if (!R.chase) return; bust(g.n); }
     on.act(g.n, a);
     for (const o of guests.values()) if (o !== g && o.n) post(o.ctl, { t: 'act', n: g.n, a });
   }
@@ -339,7 +348,7 @@ export function createNet(limits, on) {
       if (host) { for (const g of guests.values()) if (g.n) post(g.fast?.open ? g.fast : g.ctl, { t: 'p', n: 1, p }); } else post(fast?.open ? fast : ctl, { t: 'p', p });
     },
     sendEmo(e) { e = int(e, 0, EMOJI.length - 1, -1); if (e < 0 || !room) return false; if (host) { for (const g of guests.values()) if (g.n) post(g.ctl, { t: 'emo', n: 1, e }); } else post(ctl, { t: 'emo', e }); return true; },
-    sendAct(a) { if (host) { for (const g of guests.values()) if (g.n) post(g.ctl, { t: 'act', n: 1, a }); } else post(ctl, { t: 'act', a }); },
+    sendAct(a) { if (host) { if (a[1] === BUSTED) bust(1); for (const g of guests.values()) if (g.n) post(g.ctl, { t: 'act', n: 1, a }); } else post(ctl, { t: 'act', a }); },
     // for tests only
     _debug: { get peer() { return peer; }, get ctl() { return ctl; }, get fast() { return fast; }, get guests() { return guests; } },
   };

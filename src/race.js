@@ -143,15 +143,16 @@ export function createRace(scene, track, info, envMap) {
     clearTimeout(r.sayT); r.sayT = setTimeout(() => { drawTag(c, r.name, r.team); r.tag.material.map.needsUpdate = true; }, 3500);
   }
   // cars: [{ n, name, car, paint }] in grid order. myN: which of them is you. time(): seconds since the green light.
-  function startOnline({ laps: n = 1, cars, myN, time, from = null, teams = false }) {
+  // chase: the police car's number in a pursuit. The police has no finish line to reach.
+  function startOnline({ laps: n = 1, cars, myN, time, from = null, teams = false, chase = 0 }) {
     clear();
-    laps = CB ? 0 : n; let mine = cars.length - 1;
+    laps = CB ? 0 : chase && chase === myN ? 99 : n; let mine = cars.length - 1;
     me.team = teams ? cars.find((c) => c.n === myN)?.team ?? 0 : undefined;
     cars.forEach((c, k) => {
       if (c.n === myN) { mine = k; return; }
       const spec = CARS[c.car], built = buildCarModel(envMap, spec, c.paint, false, c.looks), mesh = new THREE.Group(), [back, lat] = slot(k);
       mesh.rotation.order = 'YXZ'; mesh.add(built.car);
-      const tag = nameTag(c.name, teams ? c.team : undefined); tag.position.y = (built.dims?.top ?? 1.25) + 0.75; mesh.add(tag);
+      const tag = nameTag(c.n === chase ? `POLICE · ${c.name}` : c.name, teams ? c.team : undefined); tag.position.y = (built.dims?.top ?? 1.25) + 0.75; mesh.add(tag);
       const hasDriver = seatDriver(built, spec, k);
       scene.add(mesh);
       const r = { remote: true, team: teams ? c.team : undefined, looks: c.looks, paint: c.paint, n: c.n, name: c.name, car: spec.name, mesh, built, spec, tag, hasDriver, turn: 0, trouble: null, out: false, wide: 0, braking: false, u: N - back, lat, latRate: 0, v: 0, lap: -1, prog: -back, time: 0, done: false, wheelR: spec.wheelR, net: null, ex: 0, ez: 0, ey: 0, steer: 0, d: { home: 0, skill: 1 } };
@@ -584,7 +585,7 @@ export function createRace(scene, track, info, envMap) {
     get online() { return !!online; }, get mine() { return me; }, say, standings, upset, setLights, setGrip,
     repose() { for (const r of rivals) pose(r, true); },
     present(a) { for (const r of rivals) presentPose(r, a); },
-    get state() { return state; },
+    get state() { return state; }, get clock() { return clock; },
     get active() { return state !== 'off'; },
     get count() { return state === 'countdown' ? Math.min(3, count) : 0; },
     get laps() { return laps; },

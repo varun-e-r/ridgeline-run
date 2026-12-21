@@ -22,6 +22,7 @@ export function createAudio() {
   const bank = {}, loops = {};                // the recordings, and the ones now playing round and round
   let engBus = null, engTone = null;          // the recorded engine passes through these
   const layers = {};
+  let two = null;                             // player 2's engine, in split screen: its own recordings, filter and level
   function loopOf(name, to = master) {
     if (loops[name]) return loops[name];
     const buf = bank[name];
@@ -245,6 +246,37 @@ export function createAudio() {
     toggleMusic() { musicOn = !musicOn; return musicOn; },
     get music() { return musicOn; },
     // a police siren, rising and falling. volume 0 = silent, 1 = right behind you
+    // Player 2's engine in split screen. o: { rpm, throttle, car, voice } or null for silence.
+    engine2(o) {
+      if (!ctx) return;
+      const t = ctx.currentTime;
+      if (!o) { if (two) two.bus.gain.setTargetAtTime(0, t, 0.08); return; }
+      if (!two) {
+        const tone = ctx.createBiquadFilter(); tone.type = 'lowpass'; tone.Q.value = 0.7;
+        const bus = ctx.createGain(); bus.gain.value = 0; tone.connect(bus).connect(master);
+        const osc = ctx.createOscillator(); osc.type = 'sawtooth'; const og = ctx.createGain(); og.gain.value = 0; osc.connect(og).connect(tone); osc.start();
+        two = { tone, bus, osc, og, layers: {} };
+      }
+      const { rpm, throttle } = o, set = ENGINES[o.car] ?? ENGINES[0], have = set.every(([n]) => bank[n]);
+      two.tone.frequency.setTargetAtTime(800 + rpm * 0.5 + throttle * 5200, t, 0.06);
+      two.bus.gain.setTargetAtTime(0.16 + throttle * 0.24 + rpm * 0.000015, t, 0.05);     // a little under player 1's
+      two.osc.frequency.setTargetAtTime((rpm / 28) * (o.voice ?? 1), t, 0.03);
+      two.og.gain.setTargetAtTime(have ? 0 : 0.05 + throttle * 0.05, t, 0.05);
+      if (!have) return;
+      for (const e of ENGINES) for (const [n] of e) if (two.layers[n] && e !== set) two.layers[n].g.gain.setTargetAtTime(0, t, 0.05);
+      set.forEach(([n, at], k) => {
+        if (!two.layers[n]) {
+          const src = ctx.createBufferSource(); src.buffer = bank[n]; src.loop = true; src.loopStart = 0.2; src.loopEnd = 0.2 + LOOPS[n];
+          const g = ctx.createGain(); g.gain.value = 0; src.connect(g).connect(two.tone); src.start(0, 0.2 + LOOPS[n] * 0.5);   // out of step with player 1's
+          two.layers[n] = { src, g };
+        }
+        const x = Math.log(rpm), below = k ? Math.log(set[k - 1][1]) : -1e9, here = Math.log(at), above = k < set.length - 1 ? Math.log(set[k + 1][1]) : 1e9;
+        const share = x < here ? (k ? Math.max(0, (x - below) / (here - below)) : 1) : k < set.length - 1 ? Math.max(0, 1 - (x - here) / (above - here)) : 1;
+        two.layers[n].g.gain.setTargetAtTime(Math.sin(Math.min(1, share) * Math.PI / 2), t, 0.04);
+        two.layers[n].src.playbackRate.setTargetAtTime(rpm / at * (o.voice ?? 1), t, 0.035);
+      });
+    },
+    get two() { return two ? { level: two.bus.gain.value, layers: Object.keys(two.layers).length } : null; },
     siren(volume, shift = 1) {
       if (!ctx) return;
       if (bank.siren) {

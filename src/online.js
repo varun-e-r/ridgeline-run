@@ -6,12 +6,12 @@ const NAME_KEY = 'ridgeline-run.name', WHERE_KEY = 'ridgeline-run.where';
 export function createOnline(game) {
   const el = (id) => document.getElementById(id);
   let tells = 0, setFor = 0, even = 0;                // which race this screen has reported ready for
-  let live = 0, ran = 0, shown = '', message = '', bad = false, same = true, battle = false, teams = false, emoAt = 0, reported = 0;
+  let live = 0, ran = 0, shown = '', message = '', bad = false, same = true, battle = false, teams = false, chase = false, emoAt = 0, reported = 0;
   const ready = () => { if (live && setFor !== live) { setFor = live; even = 0; net.set(); } };      // not looking, or ready: the others need not wait
   document.addEventListener('visibilitychange', () => { if (document.hidden) ready(); });
   const players = new Map();              // who is here, to say who comes and goes
 
-  const net = createNet({ ...game.limits, route: game.route, settings: () => ({ ...game.settings(), same, battle, teams }) }, {
+  const net = createNet({ ...game.limits, route: game.route, settings: () => ({ ...game.settings(), same, battle, teams, chase }) }, {
     change(room) {
       const before = new Map(players); players.clear();
       for (const p of room.players) players.set(p.n, p.name);
@@ -19,7 +19,7 @@ export function createOnline(game) {
         for (const [n, name] of players) if (!before.has(n) && n !== net.n) { game.note(`${name} has joined`); game.beep(660, 0.15); }
         for (const [n, name] of before) if (!players.has(n) && n !== net.n) game.note(`${name} has left`);
       }
-      same = room.settings.same; battle = room.settings.battle; teams = room.settings.teams;
+      same = room.settings.same; battle = room.settings.battle; teams = room.settings.teams; chase = room.settings.chase;
       const R = room.race;
       const inIt = R && R.cars.some((c) => c.n === net.n);
       if (R && inIt && !R.final && !R.out.includes(net.n) && R.done[net.n] === undefined && ran !== R.id) { ran = live = R.id; reported = 0; setFor = 0; even = 0; game.begin(R, net.n); if (document.hidden) setTimeout(ready, 0); }
@@ -57,6 +57,7 @@ export function createOnline(game) {
   el('onCancel').addEventListener('click', leave);
   el('onEnd').addEventListener('click', () => net.endRace());
   el('onSame').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { same = b.dataset.v === '1'; push(); draw(); } });
+  el('onChase').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { chase = b.dataset.v === '1'; push(); draw(); } });
   el('onTeams').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { teams = b.dataset.v === '1'; push(); draw(); } });
   for (const bar of document.querySelectorAll('.emoBar')) { EMOJI.forEach((ch, i) => { const b = document.createElement('button'); b.textContent = ch; b.dataset.e = String(i); b.setAttribute('aria-label', 'Send ' + ch); bar.append(b); }); bar.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) sendEmo(Number(b.dataset.e)); }); }
   function sendEmo(i) { const t = performance.now(); if (!net.room || t - emoAt < 1300) return false; if (!net.sendEmo(i)) return false; emoAt = t; game.say(net.n, 'You', EMOJI[i]); return true; }
@@ -71,7 +72,7 @@ export function createOnline(game) {
   });
   function leave() { if (live) { live = 0; game.stop(); } net.leave(); players.clear(); ran = 0; message = ''; draw(); }
 
-  function push() { if (!net.room) return; net.setMe({ ...game.look(), name: cleanName(nameBox.value) || net.mine?.name }); if (net.host && !live) net.setSettings({ ...game.settings(), same, battle, teams }); }
+  function push() { if (!net.room) return; net.setMe({ ...game.look(), name: cleanName(nameBox.value) || net.mine?.name }); if (net.host && !live) net.setSettings({ ...game.settings(), same, battle, teams, chase }); }
 
   const racing = () => { const R = net.room?.race; return !!R && !R.final; };
   const text = (tag, t, cls = '') => { const e = document.createElement(tag); e.textContent = t; if (cls) e.className = cls; return e; };
@@ -94,10 +95,11 @@ export function createOnline(game) {
       }
       const free = MAX_PLAYERS - room.players.length;
       list.append(text('div', free ? `${free} more can join` : 'The room is full', 'free'));
-      el('onPlan').textContent = `${S.teams ? 'Red v blue · ' : ''}${S.battle ? 'Battle race · ' : ''}${N.routes[S.route]} · ${S.laps} lap${S.laps > 1 ? 's' : ''} · ${N.times[S.time]} · ${N.weathers[S.weather]}${net.host ? '' : ' (the host chooses)'}`;
+      el('onPlan').textContent = `${S.chase ? 'Police pursuit · ' : S.teams ? 'Red v blue · ' : ''}${S.battle && !S.chase ? 'Battle race · ' : ''}${N.routes[S.route]} · ${S.laps} lap${S.laps > 1 ? 's' : ''} · ${N.times[S.time]} · ${N.weathers[S.weather]}${net.host ? '' : ' (the host chooses)'}`;
       el('onSame').style.display = el('onBattle').style.display = el('onTeams').style.display = net.host ? '' : 'none';
       for (const b of el('onBattle').children) b.classList.toggle('on', (b.dataset.v === '1') === S.battle);
       for (const b of el('onTeams').children) b.classList.toggle('on', (b.dataset.v === '1') === S.teams);
+      for (const b of el('onChase').children) b.classList.toggle('on', (b.dataset.v === '1') === S.chase);
       for (const b of el('onSame').children) b.classList.toggle('on', (b.dataset.v === '1') === S.same);
       el('onEnd').style.display = net.host && racing() ? '' : 'none';
     }
@@ -109,7 +111,7 @@ export function createOnline(game) {
   return {
     net, push, draw, leave, emo: sendEmo,
     get live() { return live > 0; },
-    get room() { return net.room; },
+    get room() { return net.room; }, get myN() { return net.n; },
     // seconds since the green light, the same on every player's computer; below zero before it
     time() { const R = net.room?.race; return R?.at ? (net.now() - R.at) / 1000 : -99; },
     get waiting() { return live > 0 && !net.room?.race?.at; },
@@ -147,7 +149,7 @@ export function createOnline(game) {
       const R = net.room?.race; if (!R) return [];
       const rank = (c) => (R.done[c.n] !== undefined ? 0 : R.out.includes(c.n) ? 2 : 1);
       const pts = new Map(net.room.players.map((p) => [p.n, p.pts]));
-      return [...R.cars].sort((a, b) => rank(a) - rank(b) || (R.done[a.n] ?? 0) - (R.done[b.n] ?? 0)).map((c, i) => ({ place: i + 1, name: c.name, you: c.n === net.n, car: N_(c.car), time: R.done[c.n], state: rank(c), pts: pts.get(c.n), team: R.teams ? c.team : undefined }));
+      return [...R.cars].sort((a, b) => rank(a) - rank(b) || (R.done[a.n] ?? 0) - (R.done[b.n] ?? 0)).map((c, i) => ({ place: i + 1, name: c.name, you: c.n === net.n, car: N_(c.car), time: R.done[c.n], state: rank(c), pts: pts.get(c.n), team: R.teams ? c.team : undefined, n: c.n }));
     },
     // the page has just opened: an invite link, or a room we were in before the page was loaded again
     open() {

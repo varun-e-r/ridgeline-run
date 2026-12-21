@@ -649,7 +649,7 @@ function updateHud() {
     const p = race.position;
     el('posText').textContent = `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
     el('posOf').textContent = `of ${race.rule && race.state === 'racing' ? race.left : race.total}`;
-    el('raceLap').textContent = race.rule === 'hunt' ? huntLine() : race.rule === 'last' ? `${'♥'.repeat(battle.lives)}${'♡'.repeat(Math.max(0, LIVES - battle.lives))} · ${race.left} car${race.left === 1 ? '' : 's'} left` : race.rule ? (race.state === 'finished' ? 'Knockout over' : `Last place out in ${Math.ceil(race.next)} s`) : CLIMB ? `Hill climb · ${race.mine.done ? 'at the top' : `${(((CLIMB.samples - climbed(car.state.idx)) * track.spacing) / 1000).toFixed(1)} km to go`} · ${fmt(race.time)}` : `Lap ${race.lap} / ${race.laps} · ${fmt(race.time)}`;
+    el('raceLap').textContent = chase.on && online.live ? chaseLine() : race.rule === 'hunt' ? huntLine() : race.rule === 'last' ? `${'♥'.repeat(battle.lives)}${'♡'.repeat(Math.max(0, LIVES - battle.lives))} · ${race.left} car${race.left === 1 ? '' : 's'} left` : race.rule ? (race.state === 'finished' ? 'Knockout over' : `Last place out in ${Math.ceil(race.next)} s`) : CLIMB ? `Hill climb · ${race.mine.done ? 'at the top' : `${(((CLIMB.samples - climbed(car.state.idx)) * track.spacing) / 1000).toFixed(1)} km to go`} · ${fmt(race.time)}` : `Lap ${race.lap} / ${race.laps} · ${fmt(race.time)}`;
   }
   const c = race.count, countEl = el('count');
   el('onWait').style.display = online.waiting && !menuOpen ? '' : 'none';
@@ -1218,8 +1218,9 @@ function startSession(on = null) {
   officers.reset(); ending = null; heli.stop(); audio.chopper(0); el('bustFx').className = ''; document.body.classList.remove('ending');
   flagKind = ''; flagHold = 0; el('flag').className = 'hud';   // no flag left over from the last run
   if (on) {
-    const slot = race.startOnline({ laps, cars: on.cars, myN: on.myN, time: online.time, from: online.where(track.N), teams: !!on.teams });
-    car.placeOnRoad(slot.index, slot.side); if (on.battle) battle.start(1);
+    const slot = race.startOnline({ laps, cars: on.cars, myN: on.myN, time: online.time, from: online.where(track.N), teams: !!on.teams && !on.chase, chase: on.chase ? on.cars[on.cars.length - 1].n : 0 });
+    car.placeOnRoad(slot.index, slot.side); if (on.battle && !on.chase) battle.start(1);
+    chaseStart(on);
   } else if (mode < 2) {
     const slot = race.start({ laps, level: rivalLevel(), playerCar: car.index, count: rivalsNow(), rule: ruleNow(), boss: careerOn ? career.event.boss ?? null : null });
     patrolBar(ruleNow() === 'hunt');
@@ -1258,7 +1259,7 @@ const online = createOnline({
   },
   stop: () => offRoad(),
   sync: (R, n) => { race.sync(R, n); if (R.final && !resultsOpen && !later) after(0.8, () => { if (online.live) showOnlineResults(); }); },
-  place: (n, p) => race.place(n, p, online.room.race.at), act: (n, a) => battle.act(n, a),
+  place: (n, p) => race.place(n, p, online.room.race.at), act: (n, a) => (a[0] === BUSTED ? chaseActed(n) : battle.act(n, a)),
   say: (n, name, ch) => { note(`${name}: ${ch}`); if (online.live) race.say(n, ch); audio.beep(n === online.net.n ? 700 : 880, 0.06); },
   results: () => { if (resultsOpen) showOnlineResults(); },
   refresh: () => { if (menuOpen) syncMenu(); },
@@ -1288,6 +1289,73 @@ const battle = createBattle(scene, track, world.info, {
   },
 });
 const battlePay = () => (battle.on ? Math.min(500, battle.hits * 50) : 0), battleLine = () => (battle.on ? ` · ${battle.hits} hit${battle.hits === 1 ? '' : 's'} landed, ${battle.taken} taken` : '');
+// ---------- online police pursuit: the last car on the grid is the police ----------
+// Each runner's own screen watches the police car: stay within 9 m of it for 3 seconds (sooner when
+// close or slow) and you are busted. Reach the finish, or last out the clock, and you got away.
+const BUSTED = 90, CHASE_HOLD = 3;
+const chase = { on: false, pol: 0, me: false, held: 0, T: 240, caught: false, busted: new Set(), bars: [], dist: 1e9 };
+function chaseStart(on) {
+  for (const b of chase.bars) b.parent?.remove(b);
+  chase.bars = []; chase.busted = new Set(); chase.held = 0; chase.caught = false; chase.dist = 1e9;
+  chase.on = !!on?.chase && on.cars.length > 1;
+  if (!chase.on) return;
+  chase.pol = on.cars[on.cars.length - 1].n; chase.me = chase.pol === on.myN;
+  chase.T = Math.round(Math.max(240, on.laps * (track.length / 95) * 1.15 + 10));   // never shorter than the fastest legal finish
+  const r = race.rivals.find((o) => o.n === chase.pol);
+  chase.bars.push(lightBar(chase.me ? car.mesh : r?.mesh, chase.me ? 1.38 : (r?.built.dims?.top ?? 1.3) + 0.05));
+}
+// red and blue lamps on the roof that flash in turn
+function lightBar(mesh, top) {
+  const g = new THREE.Group(); if (!mesh) return g;
+  for (const [x, col] of [[-0.35, '#ff2a2a'], [0.35, '#2a6bff']]) {
+    const m = new THREE.SpriteMaterial({ map: glowTexture(), color: col, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false });
+    const s = new THREE.Sprite(m); s.position.set(x, top, -0.1); s.scale.setScalar(0.9); g.add(s);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.22), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.6 })); box.position.set(x * 0.7, top - 0.06, -0.1); g.add(box);
+  }
+  mesh.add(g); return g;
+}
+function chaseFlash() {
+  const k = Math.floor(performance.now() / 110) % 4, on = race.state === 'racing' || race.state === 'countdown';
+  for (const g of chase.bars) g.children.forEach((c, i) => { if (c.isSprite) c.visible = on && (i === 0 ? k === 0 || k === 1 : k === 2 || k === 3) && k % 2 === 0; });
+}
+function chaseActed(n) {
+  if (!chase.on || chase.busted.has(n)) return;
+  chase.busted.add(n);
+  const r = race.rivals.find((o) => o.n === n);
+  note(chase.me ? `You busted ${r?.name ?? 'a runner'}!` : `${r?.name ?? 'A runner'} was busted`);
+  if (chase.me) audio.beep(660, 0.4);
+}
+// one physics step of the pursuit, on this player's screen
+function chaseStep(dt) {
+  if (!chase.on || race.state !== 'racing') return;
+  const s = car.state;
+  if (chase.me) { const near = race.rivals.filter((r) => !r.stale && !chase.busted.has(r.n) && !r.done).reduce((a, r) => Math.min(a, Math.hypot(r.x - s.x, r.z - s.z)), 1e9); chase.dist = near; return; }
+  if (race.mine.done) return;
+  const p = race.rivals.find((o) => o.n === chase.pol);
+  const d = p && !p.stale ? Math.hypot(p.x - s.x, p.z - s.z) : 1e9; chase.dist = d;
+  if (race.clock < 4) return;                         // nobody can be caught while the police car waits at the start
+  if (d < 9) chase.held += dt * (d < 4.5 ? 1.5 : 1) * (Math.abs(s.speed) < 12 ? 1.6 : 1);
+  else chase.held = Math.max(0, chase.held - dt * 0.6);
+  if (chase.held >= CHASE_HOLD) {                      // caught: out of the race
+    chase.caught = true; chase.busted.add(online.myN); race.mine.done = true;
+    online.act([BUSTED]); audio.shot?.('crash', 0.4); audio.beep(300, 0.6); shake = 0.8;
+    el('bustFx').className = 'show'; note('Busted! The police got you');
+    after(2.2, () => { el('bustFx').className = ''; if (online.live) showOnlineResults(); });
+  } else if (race.clock >= chase.T) {                  // lasted out the clock: got away
+    race.mine.done = true; race.mine.time = race.clock;
+    online.finished(race.clock); audio.beep(990, 0.6); note('You got away!');
+    after(1.6, () => { if (online.live) showOnlineResults(); });
+  }
+}
+function chaseLine() {
+  const left = Math.max(0, chase.T - race.clock), t = `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
+  if (chase.caught) return 'Busted';
+  if (!chase.me && race.mine.done) return 'You got away';
+  if (race.state !== 'racing') return chase.me ? 'Police pursuit · you are the police' : 'Police pursuit · get away from the police car';
+  if (chase.me) { const runners = Math.max(1, (online.room?.race?.cars.length ?? 2) - 1), k = chase.busted.size; return race.clock < 4 ? `Police · the runners get a head start… ${Math.ceil(4 - race.clock)}` : `Police · busted ${k} of ${runners} · ${t} left${chase.dist < 400 ? ` · nearest ${Math.round(chase.dist)} m` : ''}`; }
+  return chase.held > 0.2 ? `PULL AWAY! ${'▮'.repeat(Math.ceil((chase.held / CHASE_HOLD) * 6))}` : `Police ${chase.dist < 2000 ? `${Math.round(chase.dist)} m away` : 'out of sight'} · get away in ${t}`;
+}
+
 let onlinePaid = false, ownPaint = null;      // in an online race your car can be given another colour, so no two look alike
 // the race is over, or the room is: the car goes back to the start line behind the menu
 function offRoad() {
@@ -1312,12 +1380,13 @@ function showOnlineResults() {
     if (mine?.state === 0) { const prize = [1000, 700, 450, 300, 200, 150][mine.place - 1] * R.laps + battlePay() + style.pay; profile.credits += prize; saveProfile(); const R0 = online.room.race; won = career.check({ online: true, kind: 'race', place: mine.place, level: 1, laps: R0.laps, time: R0.time, weather: R0.weather, battle: battle.on, hits: battle.hits, taken: battle.taken, damage: worst, drift: style.best, near: style.near }); settled = ` · +${prize} credits`; } else settled = '';
   }
   el('resReplay').style.display = R.final && replay.seconds > 2 ? '' : 'none'; el('resMenu').style.display = 'none';
-  el('resTitle').textContent = !mine || mine.state === 2 ? 'Race over' : mine.state === 1 ? 'Race' : mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
+  el('resTitle').textContent = R.chase ? (chase.me ? `You busted ${chase.busted.size} of ${t.length - 1}` : chase.caught ? 'Busted!' : mine?.state === 0 ? 'You got away!' : 'Police pursuit') : !mine || mine.state === 2 ? 'Race over' : mine.state === 1 ? 'Race' : mine.place === 1 ? 'You won!' : `You finished ${nth(mine.place)}`;
   el('resSub').textContent = R.final ? `${ROUTES[route].name} · ${R.laps} lap${R.laps > 1 ? 's' : ''}${settled}${battleLine()}` : 'Waiting for the others to finish…';
   box.textContent = '';
   for (const e of t) {                           // names come from other people: they are only ever put in as plain text
     const tr = document.createElement('tr'); if (e.you) tr.className = 'you';
-    for (const v of [e.state === 0 ? String(e.place) : '–', e.name, e.state === 0 ? fmt(e.time) : e.state === 1 ? 'still racing' : 'did not finish', R.final && e.pts !== undefined ? `${e.pts} pts` : '']) { const td = document.createElement('td'); td.textContent = v; tr.append(td); }
+    const pol = R.chase && e.n === R.cars[R.cars.length - 1].n, how = !R.chase ? null : pol ? `police · ${chase.busted.size} busted` : e.state === 0 ? `got away · ${fmt(e.time)}` : e.state === 1 ? 'still running' : chase.busted.has(e.n) ? 'busted' : 'left the race';
+    for (const v of [R.chase ? (pol ? '🚓' : e.state === 0 ? '✓' : '–') : e.state === 0 ? String(e.place) : '–', e.name, how ?? (e.state === 0 ? fmt(e.time) : e.state === 1 ? 'still racing' : 'did not finish'), R.final && e.pts !== undefined ? `${e.pts} pts` : '']) { const td = document.createElement('td'); td.textContent = v; tr.append(td); }
     box.append(tr);
   }
   if (R.teams) {                    // red v blue: race points for each place, added up for each side
@@ -1652,6 +1721,7 @@ function tick(dt, inp) {
   inp.hold = race.count > 0 || pitHold(inp) || (duel.on && (duel.hold || duel.over));
   if (online.live && (race.mine.done || menuOpen || resultsOpen)) inp = race.mine.done ? { ...inp, ...autopilot(0.4, 22), handbrake: false, boost: false, hold: false } : { ...inp, throttle: 0, brake: 0, steer: 0, handbrake: false, boost: false };
                    // held on the grid until the lights go out; the engine still revs
+  if (chase.on && race.state === 'racing' && ((chase.me && race.clock < 4) || chase.caught)) inp = { ...inp, throttle: 0, brake: 0.9, handbrake: Math.abs(car.state.speed) < 5, boost: false };
   if (CLIMB && ((race.mine.done && race.state === 'finished') || climbBack > 0)) inp = { ...inp, throttle: 0, brake: 0.8, handbrake: Math.abs(car.state.speed) < 5, boost: false };      // at the top of the hill climb: pull up
   inp = battle.input(inp);
   car.step(dt, inp);
@@ -1709,8 +1779,9 @@ function tick(dt, inp) {
     if (p.event === 'busted' || p.event === 'escaped') endChase(p.event === 'escaped');
   }
   if (online.live) {
+    chaseStep(dt);
     if (tellSkip++ % 3 === 0) online.tell(car.state, race.mine.prog, (inp.brake > 0.1 ? 1 : 0) | (car.state.boost ? 2 : 0) | battle.flags, race.mine.pen);
-    if (r.finished) { online.finished(race.mine.time + race.mine.pen); audio.beep(990, 0.6); audio.shot('cheer', 0.8); after(1.6, () => { if (online.live) showOnlineResults(); }); }
+    if (r.finished && !chase.caught) { online.finished(race.mine.time + race.mine.pen); audio.beep(990, 0.6); audio.shot('cheer', 0.8); after(1.6, () => { if (online.live) showOnlineResults(); }); }
   }
   if (race.state === 'racing') replay.record();
   if (r.finished && !online.live) { replay.record(); settleRace(); audio.beep(990, 0.6); audio.shot('cheer', 0.8); after(1.2, () => { if (race.state === 'finished') showResults(true); }); }
@@ -1921,6 +1992,7 @@ function frame(now) {
     battle.draw(dt);
     car.present(acc / STEP); if (duel.on) car2.present(acc / STEP);
     race.present(acc / STEP); traffic.present(acc / STEP); police.present(acc / STEP);
+    if (chase.on) chaseFlash();
     const cs = car.state;
     // the nearest other car, for its engine note
     let near = null;
@@ -1933,7 +2005,9 @@ function frame(now) {
       boost: cs.boost, kerb: cs.kerb, limiter: cs.limiter, spin: cs.spin, lateral: Math.abs(cs.aLat), voice: [1, 1.22, 1.1, 1.3, 0.78, 0.62][car.index] ?? 1, car: Math.min(car.index, 2), near,
       inside: cameraMode === 2, crowd: crowdNoise(cs), sea: world.seaAt(cs.idx), calm: Math.max(0, 1 - Math.abs(cs.speed) / 14),
     });
-    audio.siren(race.rule === 'hunt' && race.state === 'racing' ? 0.5 : police.active && police.state === 'chase' ? Math.max(0.12, 1 - police.nearest / 170) : police.state === 'busted' ? 0.5 : 0, sirenShift(cs));
+    const c2 = duel.on && car2?.mesh.visible ? car2.state : null;          // split screen: player 2's engine too
+    audio.engine2(c2 && !menuOpen && !resultsOpen ? { rpm: c2.rpm, throttle: c2.thr, car: Math.min(car2.index, 2), voice: [1, 1.22, 1.1, 1.3, 0.78, 0.62][car2.index] ?? 1 } : null);
+    audio.siren(chase.on && online.live && race.state === 'racing' ? (chase.me ? 0.5 : chase.caught ? 0.5 : Math.max(0, 1 - chase.dist / 170)) : race.rule === 'hunt' && race.state === 'racing' ? 0.5 : police.active && police.state === 'chase' ? Math.max(0.12, 1 - police.nearest / 170) : police.state === 'busted' ? 0.5 : 0, sirenShift(cs));
     updateHeli(dt);
     audio.chopper(heli.active ? Math.max(0.08, 1 - heli.dist / 240) : 0);
   }
