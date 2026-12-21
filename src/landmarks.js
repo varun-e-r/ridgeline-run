@@ -1,9 +1,9 @@
 // Landmarks of the real-map routes, each where it really stands: the Kovalam lighthouse, the Napier
 // Museum, the cricket grounds at Wankhede and Chepauk, Chepauk Palace and the Immaculate Conception
-// church in Panaji. Simple shapes in their own colours, big enough to know from the road.
+// church in Panaji, the Chinese fishing nets and the old churches of Fort Kochi. Simple shapes in their own colours, big enough to know from the road.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ROAD_HALF, REAL } from './track.js';
+import { ROAD_HALF, REAL, WATER_Y } from './track.js';
 
 // [latitude, longitude, kind, size: [width, depth] in metres]
 const LANDMARKS = [
@@ -13,6 +13,8 @@ const LANDMARKS = [
   [13.06279, 80.27925, 'stadium', [200, 185]],
   [13.06417, 80.28159, 'palace', [70, 24]],
   [15.49858, 73.82972, 'church', [30, 17]],
+  [9.96815, 76.24205, 'nets', [60, 14]],
+  [9.96585, 76.24253, 'chapel', [16, 36]],
 ];
 
 function canvasTex(w, h, draw, repeat = false) {
@@ -156,7 +158,59 @@ function church([W, D]) {
   return { g, r: Math.hypot(W, D + 14) / 2 + 2 };
 }
 
-const BUILD = { lighthouse, napier, stadium, palace, church };
+// ---- the Chinese fishing nets of Fort Kochi: a row of great teak frames leaning out over the water,
+// each with a square net hung from its tip and a row of stones on ropes as the counterweight
+function nets([W]) {
+  const g = new THREE.Group();
+  const teak = std({ color: '#5b4028', roughness: 0.95 }), rope = std({ color: '#3a2c20' });
+  const net = new THREE.MeshStandardMaterial({ color: '#2a2622', transparent: true, opacity: 0.55, side: THREE.DoubleSide, roughness: 1, alphaMap: canvasTex(64, 64, (c, w, h) => { c.fillStyle = '#000'; c.fillRect(0, 0, w, h); c.strokeStyle = '#fff'; c.lineWidth = 2; for (let k = 0; k <= w; k += 8) { c.beginPath(); c.moveTo(k, 0); c.lineTo(k, h); c.moveTo(0, k); c.lineTo(w, k); c.stroke(); } }, true) });
+  net.alphaMap.repeat.set(4, 4);
+  const count = 4;
+  for (let k = 0; k < count; k++) {
+    const f = new THREE.Group(); f.position.set((k - (count - 1) / 2) * (W / count), 0, 0); f.rotation.y = (k - 1.5) * 0.08;
+    // the platform on stilts at the water's edge
+    f.add(mesh(new THREE.BoxGeometry(4, 0.25, 6).translate(0, 1.4, -1), teak));
+    for (const [x, z] of [[-1.8, -3.8], [1.8, -3.8], [-1.8, 1.8], [1.8, 1.8]]) f.add(mesh(new THREE.CylinderGeometry(0.12, 0.14, 8, 6).translate(x, -2.6, z), teak, false));
+    // the main boom: two long poles leaning out over the water, tied at the tip
+    const arm = new THREE.Group(); arm.position.set(0, 1.6, 1); arm.rotation.x = 0.55 + (k % 2) * 0.12; f.add(arm);
+    for (const x of [-1.1, 1.1]) arm.add(mesh(new THREE.CylinderGeometry(0.11, 0.2, 18, 6).translate(0, 9, 0).rotateZ(-x * 0.06), teak));
+    arm.add(mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.4, 6).rotateZ(Math.PI / 2).translate(0, 17.6, 0), teak, false));
+    // the net: four spreader poles from the tip and the square net between them
+    const tip = new THREE.Group(); tip.position.set(0, 17.6, 0); arm.add(tip); tip.rotation.x = -(0.55 + (k % 2) * 0.12);
+    const S2 = 5.5;
+    for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const len = Math.hypot(S2, S2, 6);
+      const pole = mesh(new THREE.CylinderGeometry(0.05, 0.05, len, 5).translate(0, -len / 2, 0), teak, false);
+      pole.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), new THREE.Vector3(x * S2, -6, z * S2).normalize()); tip.add(pole);
+    }
+    const sag = new THREE.PlaneGeometry(S2 * 2, S2 * 2, 8, 8).rotateX(-Math.PI / 2);
+    const pa = sag.attributes.position; for (let i = 0; i < pa.count; i++) { const x = pa.getX(i) / S2, z = pa.getZ(i) / S2; pa.setY(i, -6 - (1 - x * x) * (1 - z * z) * 2.2); }
+    sag.computeVertexNormals(); tip.add(mesh(sag, net, false));
+    // the counterweight: ropes from the back of the boom with big stones hanging on them
+    for (let r = 0; r < 5; r++) { const y = 0.6 + r * 0.25; f.add(mesh(new THREE.SphereGeometry(0.32, 8, 6).translate(-1 + r * 0.5, y + 1.8, -3.6), std({ color: '#8b8378' }), false)); }
+    f.add(mesh(new THREE.CylinderGeometry(0.02, 0.02, 9, 4).rotateX(-0.9).translate(0, 5.5, -1.2), rope, false));
+    g.add(f);
+  }
+  return { g, r: W / 2 + 2, ring: [W / 2, 4], water: true };
+}
+
+// ---- St Francis Church, Fort Kochi: a plain white front with a stepped gable, a tiled roof behind
+function chapel([W, D]) {
+  const g = new THREE.Group();
+  const white = std({ color: '#f6f3ea' }), tile = std({ color: '#8a3a22', roughness: 0.8 }), dark = std({ color: '#3a2a20' });
+  g.add(mesh(new THREE.BoxGeometry(W, 9, D).translate(0, 4.5, -D / 2), white));
+  const roof = new THREE.Shape([new THREE.Vector2(-W / 2 - 0.8, 0), new THREE.Vector2(W / 2 + 0.8, 0), new THREE.Vector2(0, 5.5)]);
+  g.add(mesh(new THREE.ExtrudeGeometry(roof, { depth: D - 1, bevelEnabled: false }).translate(0, 9, -D), tile));
+  // the front: steps up each side to a little bell turret on top
+  const steps = [[W, 9, 0], [W * 0.8, 11, 0], [W * 0.56, 13.2, 0], [W * 0.3, 15.4, 0]];
+  for (const [w, h] of steps) g.add(mesh(new THREE.BoxGeometry(w, h, 1.0).translate(0, h / 2, 0.3), white));
+  g.add(mesh(new THREE.BoxGeometry(2.2, 2.4, 1.2).translate(0, 16.6, 0.3), white), mesh(new THREE.BoxGeometry(1.0, 1.4, 1.3).translate(0, 16.4, 0.3), dark, false));
+  g.add(mesh(new THREE.BoxGeometry(2.2, 4.4, 0.2).translate(0, 2.2, 0.85), dark, false));                    // the door
+  for (const x of [-W * 0.3, W * 0.3]) g.add(mesh(new THREE.BoxGeometry(1.2, 2.6, 0.2).translate(x, 5.5, 0.85), dark, false));
+  return { g, r: Math.hypot(W, D) / 2 };
+}
+
+const BUILD = { lighthouse, napier, stadium, palace, church, nets, chapel };
 
 // track: for heights and the road. Returns a group, with setNight(k) and update(t) in userData.
 export function buildLandmarks(track, info, colliders) {
@@ -174,8 +228,10 @@ export function buildLandmarks(track, info, colliders) {
     const need = L.r + ROAD_HALF + 4;
     if (n.d < need) { const k = (need - n.d) / Math.max(1e-3, n.d); x += (x - n.x) * k; z += (z - n.z) * k; track.nearestExact(x, z, n); }
     let low = Infinity; for (let a = 0; a < 8; a++) low = Math.min(low, track.groundHeight(x + Math.cos(a) * L.r * 0.6, z + Math.sin(a) * L.r * 0.6));
+    if (L.water) low = Math.max(WATER_Y + 0.4, Math.min(low, track.groundHeight(x, z)));     // the nets stand at the water's edge
     L.g.position.set(x, low - 0.4, z);
     L.g.rotation.y = Math.atan2(n.x - x, n.z - z);                 // its front to the road
+    L.g.name = kind;
     group.add(L.g);
     colliders.addZone(x, z, L.r + 2);
     // solid where the road passes close

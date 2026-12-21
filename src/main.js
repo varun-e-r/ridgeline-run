@@ -11,6 +11,7 @@ import { createOnline } from './online.js';
 import { createBattle, POWERS, LIVES } from './battle.js';
 import { createCareer, UPGRADES, GOALS, EVENTS, TOP } from './career.js';
 import { createStyle } from './style.js';
+import { packChallenge, unpackChallenge } from './challenge.js';
 import { buildTrack } from './track.js';
 import { buildWorld } from './world.js';
 import { createCar } from './car.js';
@@ -59,6 +60,25 @@ function savedJson(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 }
 const ROUTE_KEY = 'ridgeline-run.route';
+// A challenge link (?ch=...) carries a friend's best lap: it sets the route and time trial, and
+// the friend's ghost is raced until the challenge is stopped.
+const CH_KEY = 'ridgeline-run.challenge';
+let challenge = null, chFresh = false;
+{
+  const q = new URLSearchParams(location.search), code = q.get('ch');
+  if (code !== null) {
+    q.delete('ch'); history.replaceState(null, '', location.pathname + (q.size ? `?${q}` : '') + location.hash);
+    const c = await unpackChallenge(code);
+    if (c && ROUTES[c.route] && !q.has('room')) {
+      localStorage.setItem(CH_KEY, code); localStorage.setItem(ROUTE_KEY, String(c.route)); localStorage.setItem('ridgeline-run.mode2', '2');
+      localStorage.setItem('ridgeline-run.daily', ''); localStorage.setItem('ridgeline-run.two', ''); localStorage.setItem('ridgeline-run.career', '0');
+      chFresh = true;
+    }
+  }
+  const kept = localStorage.getItem(CH_KEY);
+  if (kept) challenge = await unpackChallenge(kept);
+  if (kept && !challenge) localStorage.removeItem(CH_KEY);
+}
 let route = ROUTES[Number(localStorage.getItem(ROUTE_KEY))] ? Number(localStorage.getItem(ROUTE_KEY)) : 0; // changing route reloads the page
 // a route from the real map comes with its own file of roads, heights and buildings
 const realData = ROUTES[route]?.real ? await fetch(`assets/routes/${ROUTES[route].real}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
@@ -417,6 +437,7 @@ function updateLap(dt) {
       } else {
         note(`Lap ${fmt(lap.time)}`);
       }
+      chLap(lap.time);
     }
     lap.running = true;
     lap.time = 0;
@@ -440,12 +461,37 @@ function climbLap(i, dt) {
     if (dailyOn && mode === 2 && cond) { if (dailyLap(lap.time)) ghost.save(); }
     else if (!lap.best || lap.time < lap.best) { lap.best = lap.time; localStorage.setItem(bestKey(), String(lap.best)); ghost.save(); note(`New best climb ${fmt(lap.best)}`); }
     else note(`Climb ${fmt(lap.time)} — best ${fmt(lap.best)}`);
+    if (!(dailyOn && mode === 2 && cond)) chLap(lap.time);
     if (mode >= 2 && !duel.on && !online.live) climbBack = 4;
   }
   if (climbBack > 0 && (climbBack -= dt) <= 0) { car.placeOnRoad(HOME); i = car.state.idx; note('Back to the bottom'); }
   lap.lastIdx = i;
   if (lap.running) { lap.time += dt; ghost.record(); }
 }
+
+// ---------- challenge from a friend ----------
+function chOn() { return challenge && challenge.route === route && mode === 2 && !dailyOn && !twoOn && !careerOn && !online?.live ? challenge : null; }
+function chLap(t) {
+  const c = chOn();
+  if (!c) return;
+  const d = t - c.time;
+  if (d < 0) { localStorage.setItem('ridgeline-run.chbeat', String(c.time)); note(`You beat ${c.name} by ${(-d).toFixed(2)} s! Send your time back from the menu`); }
+  else note(`${c.name} is still ${d.toFixed(2)} s ahead — ${fmt(t)} against ${fmt(c.time)}`);
+}
+async function chSend() {
+  const data = ghost.mine();
+  if (!lap.best || !data) { note('Drive a full timed lap first, then send it'); return; }
+  let name = (localStorage.getItem('ridgeline-run.name') || '').trim();
+  if (!name) { name = (prompt('Your name, so your friend knows who sent it', '') || '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 16); if (name) localStorage.setItem('ridgeline-run.name', name); }
+  const code = await packChallenge({ route, car: car.index, name: name || 'A friend', time: lap.best, data });
+  const url = `${location.origin}${location.pathname}?ch=${code}`;
+  const text = `Beat my ${fmt(lap.best)} on ${ROUTES[route].name} in Ridgeline Run`;
+  window.__chLink = url;
+  try { if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ title: 'Ridgeline Run challenge', text, url }); note('Challenge sent'); return; } } catch (e) { if (e?.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(`${text}: ${url}`); note('Challenge link copied — paste it to a friend'); }
+  catch { prompt('Copy this link and send it to a friend', url); }
+}
+function chDrop() { challenge = null; localStorage.removeItem(CH_KEY); ghost.load(); syncMenu(); note('Challenge stopped — racing your own ghost again'); }
 
 // ---------- ghost: a see-through copy of the car replaying your best lap ----------
 const ghost = (() => {
@@ -454,10 +500,12 @@ const ghost = (() => {
   let rec = [], tickCount = 0, data = null, mesh = null, cursor = 0;
   const mat = new THREE.MeshBasicMaterial({ color: '#bfe6ff', transparent: true, opacity: 0.22, depthWrite: false });
   function load() {
-    data = savedJson(key());
+    const ch = chOn();
+    data = ch ? challenge.data : savedJson(key());
     if (!Array.isArray(data) || data.length < 50 || data.some((v) => !Number.isFinite(v))) data = null;
     if (mesh) { scene.remove(mesh); disposeCar(mesh); }
-    const model = buildCarModel(null, car.spec).car;
+    mat.color.set(ch ? '#ffae5c' : '#bfe6ff'); mat.opacity = ch ? 0.32 : 0.22;
+    const model = buildCarModel(null, ch ? CARS[challenge.car] || car.spec : car.spec).car;
     const drop = [];
     model.traverse((o) => { if (o.isMesh) { o.material = mat; o.castShadow = false; } else if (o.isSprite || o.isLight) drop.push(o); });
     for (const o of drop) o.parent.remove(o);
@@ -476,9 +524,11 @@ const ghost = (() => {
       rec.push(+s.x.toFixed(2), +s.y.toFixed(2), +s.z.toFixed(2), +s.yaw.toFixed(3), s.idx);
     },
     save() {
-      data = rec.slice();
-      try { localStorage.setItem(key(), JSON.stringify(data)); } catch { /* storage full: the ghost just is not kept */ }
+      const mine = rec.slice();
+      if (!chOn()) data = mine;                 // a friend's ghost stays on the road until the challenge is stopped
+      try { localStorage.setItem(key(), JSON.stringify(mine)); } catch { /* storage full: the ghost just is not kept */ }
     },
+    mine() { const d = savedJson(key()); return Array.isArray(d) && d.length >= 250 && d.every(Number.isFinite) ? d : null; },
     // moves the ghost to where the best lap was at this moment; returns seconds ahead (-) or behind (+)
     update() {
       if (!data || !lap.running || race.active || police.active) { mesh.visible = false; return null; }
@@ -907,7 +957,7 @@ function setQuality(q) {
 
 // ---------- your progress: credits, and the cars and routes you own ----------
 const CAR_PRICE = [0, 6000, 2000, 3500, 5500, 7000];
-const ROUTE_PRICE = [0, 1500, 3000, 2500, 3500, 4000, 0, 0, 0, 0, 0, 0, 0];
+const ROUTE_PRICE = [0, 1500, 3000, 2500, 3500, 4000, 0, 0, 0, 0, 0, 0, 0, 0];
 const PROFILE_KEY = 'ridgeline-run.profile';
 const profile = (() => {
   let p = savedJson(PROFILE_KEY);
@@ -1140,7 +1190,7 @@ wire('springRow', (v) => setSetup({ springs: v }));
 wire('balanceRow', (v) => setSetup({ balance: v }));
 wire('weatherRow', (v) => setWeather(v));
 wire('qualityRow', (v) => setQuality(v));
-wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; careerOn = v === 7; localStorage.setItem('ridgeline-run.career', careerOn ? '1' : '0'); dailyOn = v === 11; localStorage.setItem('ridgeline-run.daily', dailyOn ? '1' : ''); twoOn = v === 12; localStorage.setItem('ridgeline-run.two', twoOn ? '1' : ''); if (dailyOn || twoOn) v = 2; if (careerOn) { aimCareer(); dirty = true; syncMenu(); return; } rule = RULES[v] ?? null; localStorage.setItem('ridgeline-run.rule', rule ? String(v) : ''); battleOn = v === 6; localStorage.setItem('ridgeline-run.battle', battleOn ? '1' : '0'); if (battleOn || rule) v = 0; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; syncMenu(); });
+wire('modeRow', (v) => { if (v !== 5 && online.room) { note('Leave the online room first'); return; } if (online.live) return; careerOn = v === 7; localStorage.setItem('ridgeline-run.career', careerOn ? '1' : '0'); dailyOn = v === 11; localStorage.setItem('ridgeline-run.daily', dailyOn ? '1' : ''); twoOn = v === 12; localStorage.setItem('ridgeline-run.two', twoOn ? '1' : ''); if (dailyOn || twoOn) v = 2; if (careerOn) { aimCareer(); dirty = true; syncMenu(); return; } rule = RULES[v] ?? null; localStorage.setItem('ridgeline-run.rule', rule ? String(v) : ''); battleOn = v === 6; localStorage.setItem('ridgeline-run.battle', battleOn ? '1' : '0'); if (battleOn || rule) v = 0; mode = v; localStorage.setItem('ridgeline-run.mode2', String(v)); dirty = true; ghost.load(); syncMenu(); });
 wire('lapsRow', (v) => { raceLaps = v; localStorage.setItem('ridgeline-run.laps', String(v)); dirty = true; syncMenu(); });
 wire('rivalRow', (v) => { rivalCount = v; localStorage.setItem('ridgeline-run.rivals', String(v)); dirty = true; syncMenu(); });
 wire('levelRow', (v) => { level = v; localStorage.setItem('ridgeline-run.level', String(v)); dirty = true; syncMenu(); });
@@ -1588,11 +1638,14 @@ function syncMenu() {
   el('go').style.display = ob?.hidden ? 'none' : ''; el('go').disabled = !!ob?.off;
   if (ob) { el('onGo').textContent = ob.text || ''; el('onGo').disabled = !!ob.off; }
   el('go2').style.display = fresh || mode === 5 ? 'none' : 'block';
+  const tt = mode === 2 && !dailyOn && !twoOn && !careerOn;
+  el('chRow').style.display = tt ? '' : 'none'; el('chDrop').style.display = chOn() ? '' : 'none';
+  el('chSend').disabled = !lap.best;
   const km = ROUTE_KM.toFixed(1);
   el('menuSub').textContent = mode === 5 ? 'Race real people, live. Create a room and send the link, or join with a code.' : fresh ? careerOn ? `${E.name}: ${ROUTES[E.route].name}, ${['day', 'evening', 'night', 'dusk'][E.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow', 'monsoon'][E.weather]}. ${E.chase ? 'Get away from the police.' : `${E.rule === 'knockout' ? 'Knockout: last place goes out every 30 seconds' : E.rule === 'last' ? 'Four hits and you are out' : `${E.boss ? `Race ${E.boss.name}, who has never been beaten, ` : E.battle ? 'A battle race, ' : ''}${E.laps} lap${E.laps > 1 ? 's' : ''}`}. ${E.place === 1 ? 'Win' : `Finish ${nth(E.place)} or better`} to move on.`} Pays ${E.pay} credits.` : [
     rule === 'hunt' ? `${ROUTES[route].name}. You are the police. Street racers have a head start: stay right on each one until it pulls over, before it gets away. Four minutes.` : rule === 'knockout' ? `${ROUTES[route].name}. Every 30 seconds the car in last place goes out. Powers are allowed. Be the one who is left.` : rule === 'last' ? `${ROUTES[route].name}. Every car can take four hits. Collect powers, ram, and be the last car running.` : battleOn ? `${ROUTES[route].name}, ${km} km. Drive through the glowing crates for a power, then use it on your rivals. Ram with the nitro on to spin them.` : `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
     `Four rounds on the first three routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
-    twoOn ? `${ROUTES[route].name}, ${km} km. Two players, one screen: first home after ${raceLaps} lap${raceLaps > 1 ? 's' : ''} wins.` : dailyOn ? `Today: ${dailyText()}` : `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
+    twoOn ? `${ROUTES[route].name}, ${km} km. Two players, one screen: first home after ${raceLaps} lap${raceLaps > 1 ? 's' : ''} wins.` : dailyOn ? `Today: ${dailyText()}` : chOn() ? `Challenge from ${challenge.name}: beat ${fmt(challenge.time)} on ${ROUTES[route].name}${CARS[challenge.car] ? ` (they drove the ${CARS[challenge.car].name})` : ''}. Their ghost is the orange car.` : `${ROUTES[route].name}, ${km} km. Set your best lap against your own ghost.`,
     `${ROUTES[route].name}, ${km} km. No clock, just the road and some traffic.`,
     `${ROUTES[route].name}, ${km} km. Patrol cars are after you, and the longer it lasts the harder they come. Lose them all and keep the bounty. Get boxed in and you are busted.`,
   ][mode] : 'Paused.';
@@ -2027,6 +2080,9 @@ car.manual = localStorage.getItem(GEARBOX_KEY) === '1';
 document.body.classList.toggle('manual', car.manual);
 car.setSetup(setup);
 ghost.load();
+el('chSend').addEventListener('click', () => { chSend(); });
+el('chDrop').addEventListener('click', chDrop);
+if (chFresh && chOn()) setTimeout(() => note(`${challenge.name} challenges you: ${fmt(challenge.time)} on ${ROUTES[route].name}`), 600);
 setQuality([0, 1, 2, 3].includes(quality) ? quality : 2);
 applyLook(time, weather);
 setMenu(true);

@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, THEME, URBAN, FOREST, smoothstep } from './track.js';
+import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, THEME, URBAN, FOREST, TEA, smoothstep } from './track.js';
 import { buildCity } from './city.js';
 import { buildKerala, palmParts } from './kerala.js';
 import { buildLandmarks } from './landmarks.js';
@@ -112,7 +112,7 @@ function buildTerrain(track, assets) {
   const rock = new THREE.Color(1.0, 1.0, 1.0);
   const sand = new THREE.Color(1.45, 1.5, 1.5);
   const verge = new THREE.Color(0.85, 0.95, 0.65);
-  const heights = new Float32Array(pos.count), wornMix = new Float32Array(pos.count);
+  const heights = new Float32Array(pos.count), wornMix = new Float32Array(pos.count), teaMix = new Float32Array(pos.count);
   const col = new THREE.Color(), C2 = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
@@ -123,6 +123,7 @@ function buildTerrain(track, assets) {
     pos.setY(i, h);
     heights[i] = h;
     wornMix[i] = 1 - smoothstep(ROAD_HALF + 1, ROAD_HALF + 9, n.d);   // bare, trodden earth close to the road
+    if (TEA) teaMix[i] = smoothstep(ROAD_HALF + 3.5, ROAD_HALF + 6, n.d) * smoothstep(-0.35, 0.1, Math.sin(x * 0.006 + 0.4) * Math.cos(z * 0.0052) + 0.55);   // tea gardens, with a few gaps of grass and forest
 
     col.copy(grass).lerp(dry, smoothstep(52, 80, h - LIFT + 6 * Math.sin(x * 0.02 + z * 0.017)));
     col.lerp(rock, smoothstep(82, 112, h - LIFT));
@@ -146,6 +147,7 @@ function buildTerrain(track, assets) {
   }
   geo.setAttribute('rockMix', new THREE.BufferAttribute(rockMix, 1));
   geo.setAttribute('wornMix', new THREE.BufferAttribute(wornMix, 1));
+  geo.setAttribute('teaMix', new THREE.BufferAttribute(teaMix, 1));
 
   // the ground photo: grass, or sandy rock in the desert, or paving in the city
   const own = THEME === 'city' ? assets.photo.surf.concrete : THEME === 'desert' ? assets.rock : null;
@@ -164,11 +166,14 @@ function buildTerrain(track, assets) {
     shader.uniforms.noiseMap = { value: noise };
     shader.uniforms.uWind = wind;
     shader.uniforms.uCloud = cloudShade;
-    shader.vertexShader = 'attribute float rockMix;\nattribute float wornMix;\nvarying float vRock;\nvarying float vWorn;\nvarying vec2 vGround;\n'
-      + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRock = rockMix; vWorn = wornMix; vGround = position.xz;');
+    shader.vertexShader = 'attribute float rockMix;\nattribute float wornMix;\nattribute float teaMix;\nvarying float vRock;\nvarying float vWorn;\nvarying float vTea;\nvarying float vH;\nvarying float vSlope;\nvarying vec2 vGround;\n'
+      + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRock = rockMix; vWorn = wornMix; vTea = teaMix; vH = position.y; vSlope = 1.0 - normal.y; vGround = position.xz;');
     shader.fragmentShader = `uniform sampler2D rockMap;
 varying float vRock;
 varying float vWorn;
+varying float vTea;
+varying float vH;
+varying float vSlope;
 varying vec2 vGround;
 uniform float uWind;
 uniform float uCloud;
@@ -191,6 +196,22 @@ float gFbm(vec2 p) { return texture2D(noiseMap, p / 64.0).r; }
     float earth = max(smoothstep(0.6, 0.74, gFbm(vGround * 0.045 + 31.0)) * 0.8, vWorn * smoothstep(0.25, 0.6, gFbm(vGround * 0.35)));
     vec3 earthC = vec3(0.36, 0.27, 0.17) * (0.55 + 1.5 * lum);
     diffuseColor.rgb = mix(diffuseColor.rgb, earthC, earth);
+    ${TEA ? `// tea gardens: rows of clipped bushes that follow the lie of the hill, with narrow paths between
+    {
+      float wob = (gFbm(vGround * 0.04) - 0.5) * 1.6;
+      float onSlope = smoothstep(0.03, 0.12, vSlope);
+      float rowT = mix(dot(vGround, vec2(0.6, 0.8)) * 0.62, vH * 1.05, onSlope) + wob;
+      float b = 0.5 + 0.5 * sin(rowT * 6.2832);
+      float bush = smoothstep(0.18, 0.62, b);
+      float aa = clamp(1.6 - fwidth(rowT) * 3.0, 0.0, 1.0);          // rows too fine to see on screen blend into one green, not a shimmer
+      bush = mix(0.55, bush, aa); b = mix(0.6, b, aa);
+      float lumpy = 0.75 + 0.5 * gNoise(vGround * 1.9);
+      vec3 teaC = mix(vec3(0.05, 0.075, 0.03), vec3(0.12, 0.235, 0.05) * lumpy, bush);
+      teaC = mix(teaC, vec3(0.22, 0.13, 0.08), (1.0 - smoothstep(0.02, 0.14, b)) * 0.8);
+      float farT = smoothstep(60.0, 320.0, distance(cameraPosition.xz, vGround));
+      teaC = mix(teaC, vec3(0.075, 0.15, 0.04) * (0.85 + 0.3 * gFbm(vGround * 0.02)), farT);
+      diffuseColor.rgb = mix(diffuseColor.rgb, teaC, vTea * (1.0 - smoothstep(0.25, 0.5, vSlope)));
+    }` : ''}
     // two sizes of the rock photo, the second turned, mixed at random: no repeating pattern
     vec2 rUv = vMapUv * 0.6, rUv2 = mat2(0.8, 0.6, -0.6, 0.8) * vMapUv * 0.171;
     vec3 rockC = mix(texture2D(rockMap, rUv).rgb, texture2D(rockMap, rUv2).rgb, 0.3 + 0.5 * smoothstep(0.35, 0.65, gFbm(vGround * 0.03 + 5.0)));
@@ -706,7 +727,7 @@ function leafy(mat) {
 function buildTrees(track, photo, colliders) {
   const rnd = makeRng(2026);
   const NEAR = 55;       // trees within this distance of the road get the detailed version
-  const MAX = FOREST ? 9000 : 6500;          // the hill forest is thicker
+  const MAX = FOREST ? 9000 : TEA ? 3000 : 6500;          // the hill forest is thicker; tea gardens have only shade trees
 
   const foliageMat = new THREE.MeshStandardMaterial({
     map: photo.plants.fir, vertexColors: true, roughness: 0.9, metalness: 0,
@@ -774,7 +795,7 @@ function buildTrees(track, photo, colliders) {
     if (n.i < 0 && FOREST && rnd() < 0.6) continue;     // in the hills, most of the forest is seen along the road
     if (h < WATER_Y + 1.2 || (THEME !== 'kerala' && h - LIFT > 100)) continue;
     if (THEME === 'desert' || (THEME === 'city' && rnd() < 0.9) || (URBAN && rnd() < 0.5)) continue;      // hardly a tree in the desert or the city
-    if (THEME === 'kerala' && rnd() < (FOREST ? 0.12 : 0.72)) {         // Kerala: mostly coconut palms, thickest near the sea
+    if (THEME === 'kerala' && rnd() < (FOREST ? 0.12 : TEA ? 0.04 : 0.72)) {         // Kerala: mostly coconut palms, thickest near the sea
       const k = 0.8 + rnd() * 0.5, kind = kinds[n.d < NEAR ? 7 : 8];
       p.set(x, h - 0.2, z); q.setFromAxisAngle(up, rnd() * Math.PI * 2); s.set(k, k * (0.85 + rnd() * 0.35), k);
       c.setHSL(0.2 + rnd() * 0.06, 0.35 + rnd() * 0.2, 0.5 + rnd() * 0.2, THREE.SRGBColorSpace);
@@ -823,7 +844,36 @@ function buildTrees(track, photo, colliders) {
     kinds[6].chunks.add(x, z, m.compose(p, q, s), c);
     kinds[6].count++;
   }
+  // tea bushes close to the road on a tea-garden route, in hedges that run alongside it
+  let tea = null;
+  if (TEA) {
+    const teaGeo = new THREE.SphereGeometry(1, 7, 3, 0, Math.PI * 2, 0, Math.PI / 2);
+    const teaMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92, metalness: 0 });
+    const tc = createChunker(110);
+    let count = 0;
+    const gaps = (x, z) => Math.sin(x * 0.006 + 0.4) * Math.cos(z * 0.0052) + 0.55 < -0.1;
+    for (let i = 0; i < N; i += 2) {
+      if (track.off(i)) continue;
+      const b = (i + 1) % N; let fx = px[b] - px[i], fz = pz[b] - pz[i]; const L = Math.hypot(fx, fz); fx /= L; fz /= L;
+      const yaw = Math.atan2(fx, fz);
+      for (const side of [-1, 1]) for (let r = 0; r < 6; r++) {
+        const off = side * (ROAD_HALF + 5.2 + r * 1.55 + (r % 2) * 0.2);
+        const x = px[i] - fz * off + fx * (r % 2) * 1.6, z = pz[i] + fx * off + fz * (r % 2) * 1.6;
+        if (gaps(x, z) || colliders.blocked(x, z)) continue;
+        track.nearest(x, z, -1, n);
+        if (n.d < ROAD_HALF + 4.6) continue;
+        const h = track.heightFrom(n, x, z);
+        if (h < WATER_Y + 1) continue;
+        p.set(x, h - 0.12, z); q.setFromAxisAngle(up, yaw + (rnd() - 0.5) * 0.2);
+        s.set(0.62 + rnd() * 0.12, 0.72 + rnd() * 0.18, 1.15 + rnd() * 0.25);
+        c.setHSL(0.24 + rnd() * 0.04, 0.55 + rnd() * 0.2, 0.17 + rnd() * 0.07, THREE.SRGBColorSpace);
+        tc.add(x, z, m.compose(p, q, s), c); count++;
+      }
+    }
+    tea = { group: tc.build([[teaGeo, teaMat, true]], { receiveShadow: true }), count };
+  }
   const g = new THREE.Group();
+  if (tea) { g.add(tea.group); g.userData.tea = tea.count; }
   // The detailed trees also have a simpler version, which takes over with distance (see follow).
   g.userData.lod = [];
   for (const [i, k] of kinds.entries()) {

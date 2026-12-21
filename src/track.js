@@ -30,10 +30,13 @@ export const ROUTES = [
   { name: 'Marine Drive', blurb: 'Real roads by the sea in Mumbai', theme: 'kerala', real: 'mumbai', urban: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
   { name: 'Chennai Marina', blurb: 'Real roads along Marina Beach', theme: 'kerala', real: 'chennai', urban: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
   { name: 'Panaji', blurb: 'Real streets of Goa by the Mandovi river', theme: 'kerala', real: 'goa', urban: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
+  { name: 'Fort Kochi', blurb: 'Real streets of old Kochi past the Chinese fishing nets', theme: 'kerala', real: 'kochi', urban: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
+  { name: 'Munnar Tea Hills', blurb: 'Real roads through the tea gardens of Munnar', theme: 'kerala', real: 'munnar', tea: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
 ];
 let SHAPE = ROUTES[0];
 export let COAST = false;       // is this the island route?
 export let URBAN = false;
+export let TEA = false;         // tea gardens on the hills (Munnar)
 export let FOREST = false;      // a real road through hill forest: no houses along it       // a real city route: paved sides, no grass tufts
 export let THEME = 'green';     // green, coast, desert, snow or city
 export let WORLD_RADIUS = 1020; // furthest the road gets from the centre (set when the route is built)
@@ -103,7 +106,7 @@ export function buildTrack(route = 0, real = null) {
   SHAPE = ROUTES[route] || ROUTES[0];
   if (SHAPE.real && !real) SHAPE = ROUTES[0];       // the file could not be loaded: the first route instead
   REAL = SHAPE.real ? real : null;
-  URBAN = !!SHAPE.urban; FOREST = !!SHAPE.forest; COAST = !!SHAPE.coast; THEME = SHAPE.theme ?? (COAST ? 'coast' : 'green');
+  URBAN = !!SHAPE.urban; FOREST = !!SHAPE.forest; TEA = !!SHAPE.tea; COAST = !!SHAPE.coast; THEME = SHAPE.theme ?? (COAST ? 'coast' : 'green');
   WORLD_RADIUS = REAL ? REAL.radius + 40 : SHAPE.r0 + SHAPE.r3 + SHAPE.r7 + SHAPE.r11;
   const pts = [];
   const S = SHAPE;
