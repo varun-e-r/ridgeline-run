@@ -67,3 +67,21 @@ test('the menu can be switched to Hindi and stays that way', async ({ game }) =>
   await game.page.waitForFunction(() => window.__game?.career);
   await expect(game.page.locator('html')).toHaveAttribute('lang', 'hi');
 });
+
+test('the other cars drive in the replay of a race', async ({ game }) => {
+  await game.open();
+  await game.start(0);
+  await game.page.waitForFunction(() => window.__game.race.state === 'racing');
+  const moved = await game.page.evaluate(async () => {
+    const g = window.__game;
+    g.step(600, g.pilot(0.6));
+    g.replay.play();
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    await wait(3000);
+    const before = g.race.cast.map((r) => r.mesh.position.clone());
+    await wait(1000);
+    return g.race.cast.map((r, i) => r.mesh.position.distanceTo(before[i]));
+  });
+  expect(moved).toHaveLength(3);
+  expect(Math.min(...moved)).toBeGreaterThan(1);
+});

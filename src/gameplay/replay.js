@@ -9,6 +9,7 @@ export function createReplay({ track, camera, car, race, wreck, audio, battle, o
     rate = 1;
   let marks = [],
     next = 0,
+    shown = [], // which cars were still on the road when the replay was opened
     end = null; // what broke, fell or was used, and at which snapshot
   const TAIL = 7; // values after the cars: sound, wheels, damage, dirt
   const camAt = new THREE.Vector3();
@@ -36,7 +37,8 @@ export function createReplay({ track, camera, car, race, wreck, audio, battle, o
       if (skip++ % 2) return;
       const s = car.state,
         f = [s.x, s.y, s.z, s.yaw + car.whirl, s.pitch, s.roll];
-      for (const r of race.rivals) f.push(r.x, r.y + (r.hop || 0), r.z, r.yaw);
+      // a car that has left the race keeps its place in the list, without a position
+      for (const r of race.cast) f.push(r.mesh.visible ? r.x : NaN, r.y + (r.hop || 0), r.z, r.yaw);
       f.push(s.rpm, s.thr, s.steer, s.slip, s.boost ? 1 : 0, car.damage, car.dirt); // for the sound and the wheels
       frames.push(f);
     },
@@ -52,6 +54,7 @@ export function createReplay({ track, camera, car, race, wreck, audio, battle, o
       // everything is whole again, as it was on the grid
       next = 0;
       end = [car.damage, car.dirt];
+      shown = race.cast.map((r) => r.mesh.visible);
       car.repairBody();
       wreck.reset();
       battle.replayStart();
@@ -65,6 +68,7 @@ export function createReplay({ track, camera, car, race, wreck, audio, battle, o
         while (next < marks.length) marks[next++].run();
         api.quiet = false;
         car.showHurt(...end);
+        race.cast.forEach((r, n) => (r.mesh.visible = shown[n] ?? r.mesh.visible));
         end = null;
         battle.replayEnd();
       }
@@ -129,9 +133,11 @@ export function createReplay({ track, camera, car, race, wreck, audio, battle, o
         car: car.index,
         boost: a[e + 4] > 0,
       });
-      race.rivals.forEach((r, n) => {
+      race.cast.forEach((r, n) => {
         const o = 6 + n * 4;
         if (o >= a.length - TAIL) return;
+        r.mesh.visible = !Number.isNaN(a[o] + b[o]);
+        if (!r.mesh.visible) return;
         r.mesh.position.set(mix(o), mix(o + 1) + 0.045, mix(o + 2));
         r.mesh.rotation.y = turn(o + 3);
         const rv = Math.hypot(b[o] - a[o], b[o + 2] - a[o + 2]) * 30;
