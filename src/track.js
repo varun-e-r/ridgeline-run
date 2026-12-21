@@ -24,10 +24,13 @@ export const ROUTES = [
   // real roads, from the map: Kovalam beach, Vizhinjam and the highway bypass, Thiruvananthapuram, Kerala
   { name: 'Kovalam Coast', blurb: 'Real roads by the beach in Kerala', theme: 'kerala', real: 'kovalam', r0: 1300, r3: 0, r7: 0, r11: 0 },
   { name: 'Thiruvananthapuram', blurb: 'Real city streets past the Napier Museum', theme: 'kerala', real: 'city', urban: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
+  // a hill climb: the real ghat road up to Ponmudi, from the bottom to the top, timed one way
+  { name: 'Ponmudi Hairpins', blurb: 'A real hill climb in the Western Ghats', theme: 'kerala', real: 'ponmudi', forest: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
 ];
 let SHAPE = ROUTES[0];
 export let COAST = false;       // is this the island route?
-export let URBAN = false;       // a real city route: paved sides, no grass tufts
+export let URBAN = false;
+export let FOREST = false;      // a real road through hill forest: no houses along it       // a real city route: paved sides, no grass tufts
 export let THEME = 'green';     // green, coast, desert, snow or city
 export let WORLD_RADIUS = 1020; // furthest the road gets from the centre (set when the route is built)
 export let REAL = null;         // a route from the real map: its points, ground heights and buildings
@@ -96,7 +99,7 @@ export function buildTrack(route = 0, real = null) {
   SHAPE = ROUTES[route] || ROUTES[0];
   if (SHAPE.real && !real) SHAPE = ROUTES[0];       // the file could not be loaded: the first route instead
   REAL = SHAPE.real ? real : null;
-  URBAN = !!SHAPE.urban; COAST = !!SHAPE.coast; THEME = SHAPE.theme ?? (COAST ? 'coast' : 'green');
+  URBAN = !!SHAPE.urban; FOREST = !!SHAPE.forest; COAST = !!SHAPE.coast; THEME = SHAPE.theme ?? (COAST ? 'coast' : 'green');
   WORLD_RADIUS = REAL ? REAL.radius + 40 : SHAPE.r0 + SHAPE.r3 + SHAPE.r7 + SHAPE.r11;
   const pts = [];
   const S = SHAPE;
@@ -107,10 +110,22 @@ export function buildTrack(route = 0, real = null) {
     pts.push(new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r));
   }
   const curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal');
-  curve.arcLengthDivisions = 4000;
+  curve.arcLengthDivisions = Math.max(4000, pts.length * 6);
   const length = curve.getLength();
   const N = Math.round(length / SAMPLE_SPACING);
   const sp = curve.getSpacedPoints(N); // N + 1 points, last equals first
+  // A hill climb (see realclimb): which samples are the hidden way back, where the start is, the hairpins.
+  // A control point k sits at t = k / count on the curve; its sample is found from the curve's arc lengths.
+  let climb = null;
+  if (REAL?.climb) {
+    const lens = curve.getLengths(), D = lens.length - 1;
+    const at = (k) => Math.round((lens[Math.round((k / pts.length) * D)] / length) * N) % N;
+    const C = REAL.climb, end = at(C.end), begin = at(C.begin);
+    climb = { end, begin, start: at(C.start), pins: C.pins.map(([k, n]) => [at(k), n]) };
+    climb.off = (i) => i > end && i < begin;        // the hidden way back, far outside the world
+    climb.samples = N - climb.start;                 // from the start up to the finish line
+  }
+  const off = climb ? climb.off : () => false;
 
   const px = new Float32Array(N);
   const py = new Float32Array(N);
@@ -124,6 +139,7 @@ export function buildTrack(route = 0, real = null) {
   const grid = new Map();
   const key = (cx, cz) => cx * 4096 + cz;
   for (let i = 0; i < N; i++) {
+    if (off(i)) continue;                 // the hidden way back is never found as 'the road here'
     const k = key(Math.floor(px[i] / CELL), Math.floor(pz[i] / CELL));
     let cell = grid.get(k);
     if (!cell) grid.set(k, (cell = []));
@@ -168,10 +184,12 @@ export function buildTrack(route = 0, real = null) {
     if (hint >= 0) {
       for (let k = -30; k <= 30; k++) {
         const i = (hint + k + N) % N;
+        if (off(i)) continue;
         const dx = x - px[i], dz = z - pz[i];
         const d2 = dx * dx + dz * dz;
         if (d2 < bd) { bd = d2; best = i; }
       }
+      if (best < 0) return nearest(x, z, -1, out);   // only hidden samples near the hint
     } else {
       const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
       for (let gx = cx - 1; gx <= cx + 1; gx++) {
@@ -199,6 +217,7 @@ export function buildTrack(route = 0, real = null) {
     let best = 0;
     let bd = Infinity;
     for (let i = 0; i < N; i++) {
+      if (off(i)) continue;
       const dx = x - px[i], dz = z - pz[i];
       const d2 = dx * dx + dz * dz;
       if (d2 < bd) { bd = d2; best = i; }
@@ -220,5 +239,6 @@ export function buildTrack(route = 0, real = null) {
     return heightFrom(nearest(x, z, hint, tmp), x, z);
   }
 
-  return { N, px, py, pz, length, spacing: length / N, nearest, nearestExact, heightFrom, groundHeight };
+  // off(i): a sample of a hill climb's hidden way back, where nothing is built
+  return { N, px, py, pz, length, spacing: length / N, nearest, nearestExact, heightFrom, groundHeight, climb, off };
 }

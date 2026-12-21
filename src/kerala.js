@@ -1,7 +1,7 @@
 // Kerala: the buildings of a real-map route, built from their outlines on the map, houses in the
 // Kerala style where the map has none, hotel name boards, place-name signs, and the coconut palm.
 import * as THREE from 'three';
-import { ROAD_HALF, WATER_Y, REAL } from './track.js';
+import { ROAD_HALF, WATER_Y, REAL, FOREST } from './track.js';
 import { makeRng } from './scenery.js';
 
 // walls: whitewash, cream and the soft colours Kerala houses are painted in. roofs: clay tile or plain concrete
@@ -144,6 +144,7 @@ export function buildKerala(track, info, colliders) {
   const { N, px, pz } = track, step = Math.round(38 / track.spacing);
   let filler = 0;
   for (let i = 40; i < N - 40; i += step) {
+    if (track.off?.(i) || FOREST) continue;          // no houses on the hidden way back, nor in the hill forest
     for (const side of [-1, 1]) {
       if (rnd() < 0.42) continue;
       const fx = info.fx[i], fz = info.fz[i], off = side * (ROAD_HALF + 11 + rnd() * 16);
@@ -205,8 +206,55 @@ export function buildKerala(track, info, colliders) {
     sign.add(face); sign.position.set(x, y, z); sign.rotation.y = Math.atan2(-fx, -fz);       // facing the cars that come
     group.add(sign); colliders.addCircle(x, z, 1);
   }
+  if (track.climb) climbDressing(track, info, colliders, group, n);
   group.userData = { counts: { real, filler, boards }, setNight(k) { wallMat.emissiveIntensity = 1.6 * k; } };
   return group;
+}
+
+// A hill climb's ends: barriers across the road at the bottom and the top, a start banner, and the
+// yellow boards that number each hairpin bend, as on the real ghat road.
+function hairpinTexture(num) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 320;
+  const g = c.getContext('2d');
+  g.fillStyle = '#ffd21f'; g.fillRect(0, 0, 256, 320);
+  g.strokeStyle = '#111'; g.lineWidth = 10; g.strokeRect(8, 8, 240, 304);
+  g.lineWidth = 18; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(88, 200); g.lineTo(88, 110); g.arc(128, 110, 40, Math.PI, 0); g.lineTo(168, 170); g.stroke();      // the hairpin
+  g.beginPath(); g.moveTo(146, 150); g.lineTo(168, 182); g.lineTo(190, 150); g.stroke();                                   // its arrow
+  g.fillStyle = '#111'; g.textAlign = 'center'; g.font = '800 56px ui-sans-serif, system-ui, sans-serif'; g.fillText(String(num), 128, 285);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+function climbDressing(track, info, colliders, group, n) {
+  const { N, px, py, pz } = track, C = track.climb, ds = track.spacing;
+  const at = (i, lat) => { const j = ((i % N) + N) % N, x = px[j] - info.fz[j] * lat, z = pz[j] + info.fx[j] * lat; return [x, track.groundHeight(x, z, j), z, j]; };
+  const block = new THREE.BoxGeometry(1.15, 0.85, 0.55).translate(0, 0.42, 0);
+  const red = new THREE.MeshStandardMaterial({ color: '#c8281e', roughness: 0.8 }), white = new THREE.MeshStandardMaterial({ color: '#efefe9', roughness: 0.8 });
+  // the barriers: a line of concrete blocks, and solid all the way across
+  for (const i of [C.end - Math.round(6 / ds), C.begin + Math.round(6 / ds)]) {
+    for (let k = -5; k <= 5; k++) {
+      const [x, y, z, j] = at(i, k * 1.2), b = new THREE.Mesh(block, k % 2 ? red : white);
+      b.position.set(x, y, z); b.rotation.y = Math.atan2(info.fx[j], info.fz[j]); b.castShadow = true; group.add(b);
+      colliders.addCircle(x, z, 0.75);
+    }
+  }
+  // the start banner over the road
+  {
+    const [x, y, z, j] = at(C.start, 0), yaw = Math.atan2(info.fx[j], info.fz[j]);
+    const mat = new THREE.MeshStandardMaterial({ map: board('PONMUDI HILL CLIMB', 9, 1.3, '#1d6b3a', '#ffffff', 'START'), roughness: 0.6, side: THREE.DoubleSide });
+    const g = new THREE.Group(), pole = new THREE.CylinderGeometry(0.12, 0.12, 6, 8).translate(0, 3, 0), steel = new THREE.MeshStandardMaterial({ color: '#8a8f94', metalness: 0.6, roughness: 0.4 });
+    for (const s of [-5.4, 5.4]) { const p = new THREE.Mesh(pole, steel); p.position.x = s; g.add(p); const [qx, , qz] = at(C.start, s); colliders.addCircle(qx, qz, 0.35); }
+    const ban = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.3), mat); ban.position.y = 5.3; g.add(ban);
+    g.position.set(x, y, z); g.rotation.y = yaw + Math.PI; group.add(g);
+  }
+  // the numbered hairpin boards, on the outside of each bend, a little before it
+  const plate = new THREE.PlaneGeometry(0.9, 1.12), post = new THREE.CylinderGeometry(0.04, 0.04, 2.2, 6).translate(0, 1.1, 0), grey = new THREE.MeshStandardMaterial({ color: '#666', metalness: 0.5 });
+  for (const [i, num] of C.pins) {
+    const k = i - Math.round(32 / ds), side = info.curv[((i % N) + N) % N] > 0 ? -1 : 1;
+    const [x, y, z, j] = at(k, side * (ROAD_HALF + 1.6));
+    const s = new THREE.Group(), p = new THREE.Mesh(post, grey), face = new THREE.Mesh(plate, new THREE.MeshStandardMaterial({ map: hairpinTexture(num), roughness: 0.6 }));
+    face.position.y = 2.3; s.add(p, face); s.position.set(x, y, z); s.rotation.y = Math.atan2(-info.fx[j], -info.fz[j]); group.add(s);
+    colliders.addCircle(x, z, 0.3);
+  }
 }
 
 // ---------- the coconut palm ----------

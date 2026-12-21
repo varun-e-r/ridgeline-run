@@ -64,6 +64,11 @@ let route = ROUTES[Number(localStorage.getItem(ROUTE_KEY))] ? Number(localStorag
 const realData = ROUTES[route]?.real ? await fetch(`assets/routes/${ROUTES[route].real}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
 if (ROUTES[route]?.real && !realData) { route = 0; localStorage.setItem(ROUTE_KEY, '0'); }      // its file could not be loaded: the first route instead
 const track = buildTrack(route, realData);
+// a hill climb (Ponmudi): one run from the start at the bottom to the line near the top
+const CLIMB = track.climb;
+const HOME = CLIMB ? (CLIMB.start - Math.round(25 / track.spacing) + track.N) % track.N : track.N - 14;     // where a car is put when not on a grid
+const ROUTE_KM = CLIMB ? (CLIMB.samples * track.spacing) / 1000 : track.length / 1000;
+const climbed = (i) => (CLIMB ? Math.max(0, Math.min(CLIMB.samples, (i - CLIMB.start + track.N) % track.N)) : i);   // samples up from the start
 const world = await buildWorld(scene, track, renderer); // waits for the sky and textures to load
 await loadCarAssets(world.envMap, CARS);                 // the three car models
 document.getElementById('loading').remove();
@@ -398,6 +403,7 @@ const fmt = (t) => {
 };
 function updateLap(dt) {
   const i = car.state.idx, N = track.N;
+  if (CLIMB) { climbLap(i, dt); return; }
   // crossing the start line forwards = index wraps from the end of the loop to the start
   if (lap.lastIdx > N * 0.9 && i < N * 0.1 && car.state.speed > 0) {
     if (lap.running && dailyOn && mode === 2 && cond) {
@@ -418,6 +424,25 @@ function updateLap(dt) {
   } else if (lap.lastIdx < N * 0.1 && i > N * 0.9) {
     lap.running = false; // went backwards over the line
   }
+  lap.lastIdx = i;
+  if (lap.running) { lap.time += dt; ghost.record(); }
+}
+
+// A hill climb is timed from the start line at the bottom to the line near the top. Out of a race,
+// the car is taken back down to the bottom a few seconds after the top.
+let climbBack = 0;
+function climbLap(i, dt) {
+  const N = track.N, S = CLIMB.start, last = lap.lastIdx;
+  if (last < S && i >= S && i - S < 300 && car.state.speed > 0) { lap.running = true; lap.time = 0; ghost.begin(); }
+  else if (last >= S && i < S && S - i < 300) lap.running = false;               // back down over the start line
+  if (last > N * 0.9 && i < N * 0.1 && car.state.speed > 0 && lap.running) {
+    lap.running = false;
+    if (dailyOn && mode === 2 && cond) { if (dailyLap(lap.time)) ghost.save(); }
+    else if (!lap.best || lap.time < lap.best) { lap.best = lap.time; localStorage.setItem(bestKey(), String(lap.best)); ghost.save(); note(`New best climb ${fmt(lap.best)}`); }
+    else note(`Climb ${fmt(lap.time)} — best ${fmt(lap.best)}`);
+    if (mode >= 2 && !duel.on && !online.live) climbBack = 4;
+  }
+  if (climbBack > 0 && (climbBack -= dt) <= 0) { car.placeOnRoad(HOME); i = car.state.idx; note('Back to the bottom'); }
   lap.lastIdx = i;
   if (lap.running) { lap.time += dt; ghost.record(); }
 }
@@ -510,6 +535,7 @@ const MAP = { size: mapCanvas.width, base: document.createElement('canvas') };
   const { N, px, pz } = track;
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < N; i++) {
+    if (track.off(i)) continue;            // a hill climb's hidden way back is not on the map
     minX = Math.min(minX, px[i]); maxX = Math.max(maxX, px[i]);
     minZ = Math.min(minZ, pz[i]); maxZ = Math.max(maxZ, pz[i]);
   }
@@ -523,14 +549,18 @@ const MAP = { size: mapCanvas.width, base: document.createElement('canvas') };
   for (const [w, c] of [[9, 'rgba(0,0,0,0.55)'], [5, '#f2f2ee']]) {
     g.lineWidth = w; g.strokeStyle = c;
     g.beginPath();
+    let pen = false;
     for (let i = 0; i <= N; i += 4) {
       const k = i % N;
-      g[i ? 'lineTo' : 'moveTo'](MAP.ox + px[k] * MAP.scale, MAP.oz + pz[k] * MAP.scale);
+      if (track.off(k)) { pen = false; continue; }
+      g[pen ? 'lineTo' : 'moveTo'](MAP.ox + px[k] * MAP.scale, MAP.oz + pz[k] * MAP.scale); pen = true;
     }
-    g.closePath(); g.stroke();
+    if (!track.climb) g.closePath();
+    g.stroke();
   }
-  g.fillStyle = '#ffb347'; // start line
+  g.fillStyle = '#ffb347'; // start line (on a hill climb, the finish at the top)
   g.fillRect(MAP.ox + px[0] * MAP.scale - 7, MAP.oz + pz[0] * MAP.scale - 7, 14, 14);
+  if (track.climb) { const k = track.climb.start; g.fillStyle = '#5be37a'; g.fillRect(MAP.ox + px[k] * MAP.scale - 7, MAP.oz + pz[k] * MAP.scale - 7, 14, 14); }
 })();
 function updateMap() {
   const s = car.state;
@@ -587,7 +617,7 @@ let ghostDelta = null;
 function updateHud() {
   const s = car.state;
   updateMap();
-  hud.dist.textContent = `${(lap.running ? (s.idx * track.spacing) / 1000 : 0).toFixed(1)} / ${(track.length / 1000).toFixed(1)} km`;
+  hud.dist.textContent = `${(lap.running ? (climbed(s.idx) * track.spacing) / 1000 : 0).toFixed(1)} / ${ROUTE_KM.toFixed(1)} km`;
   drawDial();
   hud.delta.textContent = ghostDelta === null ? '' : `${ghostDelta < 0 ? '−' : '+'}${Math.abs(ghostDelta).toFixed(2)}`;
   hud.delta.className = ghostDelta === null ? '' : ghostDelta < 0 ? 'ahead' : 'behind';
@@ -619,7 +649,7 @@ function updateHud() {
     const p = race.position;
     el('posText').textContent = `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
     el('posOf').textContent = `of ${race.rule && race.state === 'racing' ? race.left : race.total}`;
-    el('raceLap').textContent = race.rule === 'hunt' ? huntLine() : race.rule === 'last' ? `${'♥'.repeat(battle.lives)}${'♡'.repeat(Math.max(0, LIVES - battle.lives))} · ${race.left} car${race.left === 1 ? '' : 's'} left` : race.rule ? (race.state === 'finished' ? 'Knockout over' : `Last place out in ${Math.ceil(race.next)} s`) : `Lap ${race.lap} / ${race.laps} · ${fmt(race.time)}`;
+    el('raceLap').textContent = race.rule === 'hunt' ? huntLine() : race.rule === 'last' ? `${'♥'.repeat(battle.lives)}${'♡'.repeat(Math.max(0, LIVES - battle.lives))} · ${race.left} car${race.left === 1 ? '' : 's'} left` : race.rule ? (race.state === 'finished' ? 'Knockout over' : `Last place out in ${Math.ceil(race.next)} s`) : CLIMB ? `Hill climb · ${race.mine.done ? 'at the top' : `${(((CLIMB.samples - climbed(car.state.idx)) * track.spacing) / 1000).toFixed(1)} km to go`} · ${fmt(race.time)}` : `Lap ${race.lap} / ${race.laps} · ${fmt(race.time)}`;
   }
   const c = race.count, countEl = el('count');
   el('onWait').style.display = online.waiting && !menuOpen ? '' : 'none';
@@ -875,7 +905,7 @@ function setQuality(q) {
 
 // ---------- your progress: credits, and the cars and routes you own ----------
 const CAR_PRICE = [0, 6000, 2000, 3500, 5500, 7000];
-const ROUTE_PRICE = [0, 1500, 3000, 2500, 3500, 4000, 0, 0];
+const ROUTE_PRICE = [0, 1500, 3000, 2500, 3500, 4000, 0, 0, 0];
 const PROFILE_KEY = 'ridgeline-run.profile';
 const profile = (() => {
   let p = savedJson(PROFILE_KEY);
@@ -923,7 +953,7 @@ let careerOn = localStorage.getItem('ridgeline-run.career') === '1';     // the 
 let raceLaps = savedInt('ridgeline-run.laps', 1, 8, 1);
 let level = savedInt('ridgeline-run.level', 0, 2, 1);   // 0 easy, 1 normal, 2 hard
 // the event as it will be driven: your own choices, or what the career asks for
-const ruleNow = () => (careerOn ? career.event.rule ?? null : mode === 0 ? rule : null), rivalsNow = () => (careerOn ? career.event.rivals ?? 3 : mode === 0 ? rivalCount : 3);
+const ruleNow = () => (CLIMB ? null : careerOn ? career.event.rule ?? null : mode === 0 ? rule : null), rivalsNow = () => (careerOn ? career.event.rivals ?? 3 : mode === 0 ? rivalCount : 3);
 const fights = () => (ruleNow() === 'hunt' ? false : ruleNow() ? true : careerOn ? !!career.event.battle : battleOn), rivalLevel = () => (careerOn ? career.event.level ?? 1 : level);
 // ---------- two players on one screen ----------
 // Player 1 drives the usual car in the top half; player 2 a second car in the bottom half. No rivals:
@@ -940,9 +970,10 @@ function duelStart(laps) {
   if (car2.index !== p2Car) car2.setCar(p2Car);
   car2.paint = (car.paint + 4) % PAINTS.length || 2; car2.setCar(p2Car);
   car2.mesh.visible = true; car2.damage = 0; car2.repairBody(); car2.fuel = 1; car2.freshTyres(78); car2.tyres.rate = 0; car2.nitro = 1;
-  car.placeOnRoad(track.N - 14, -1.9); car2.placeOnRoad(track.N - 14, 1.9); car2.present(1);
+  car.placeOnRoad(HOME, -1.9); car2.placeOnRoad(HOME, 1.9); car2.present(1);
   duel.on = true; duel.hold = true; duel.count = 3.4; duel.t = 0; duel.laps = laps; duel.over = false; duel.wait = 0;
-  duel.p = [car, car2].map((c) => ({ c, lap: 0, last: c.state.idx, time: 0, done: 0, best: 0, lapT: 0, armed: false }));
+  if (CLIMB) duel.laps = 1;                      // a hill climb: first to the top
+  duel.p = [car, car2].map((c) => ({ c, lap: 0, last: c.state.idx, time: 0, done: 0, best: 0, lapT: 0, armed: !!CLIMB }));
   pads.split = true; document.body.classList.add('duel'); lap.running = false;
 }
 function duelStop() {
@@ -1193,11 +1224,12 @@ function startSession(on = null) {
     car.placeOnRoad(slot.index, slot.side); if (mode === 0 && fights()) battle.start(rivalLevel());
   } else {
     race.stop();
-    car.placeOnRoad(track.N - 14);
+    car.placeOnRoad(HOME);
     if (twoOn && mode === 2 && !careerOn) duelStart(raceLaps);
-    if (mode === 3) traffic.start(12, track.N - 14);
-    if (mode === 4) police.start(track.N - 14, car.spec.handling.vmax).then((ok) => { if (ok === false && mode === 4 && !police.active) note('The patrol cars could not be loaded — free drive instead'); });
-    if (mode === 4) traffic.start(7, track.N - 14);
+    if (CLIMB && mode >= 3) note('On the hill climb it is just you and the mountain road');
+    else if (mode === 3) traffic.start(12, track.N - 14);
+    if (mode === 4 && !CLIMB) police.start(track.N - 14, car.spec.handling.vmax).then((ok) => { if (ok === false && mode === 4 && !police.active) note('The patrol cars could not be loaded — free drive instead'); });
+    if (mode === 4 && !CLIMB) traffic.start(7, track.N - 14);
   }
   lap.lastIdx = car.state.idx;
   setMenu(!!on && upright());
@@ -1263,7 +1295,7 @@ function offRoad() {
   const own = savedInt(CAR_KEY, 0, CARS.length - 1, 0); if (car.index !== own || ownPaint !== null) { car.paint = ownPaint ?? car.paint; ownPaint = null; car.setCar(own); }
   lap.best = Number(localStorage.getItem(bestKey())) || 0; ghost.load(); lap.running = false;
   car.damage = 0; car.repairBody(); wreck.reset(); car.fuel = 1; car.freshTyres(48); crew.reset(car);
-  car.placeOnRoad(track.N - 14); applyLook(time, weather);
+  car.placeOnRoad(HOME); applyLook(time, weather);
   if (resultsOpen) showResults(false);
   dirty = true; setMenu(true);
 }
@@ -1485,7 +1517,7 @@ function syncMenu() {
   el('go').style.display = ob?.hidden ? 'none' : ''; el('go').disabled = !!ob?.off;
   if (ob) { el('onGo').textContent = ob.text || ''; el('onGo').disabled = !!ob.off; }
   el('go2').style.display = fresh || mode === 5 ? 'none' : 'block';
-  const km = (track.length / 1000).toFixed(1);
+  const km = ROUTE_KM.toFixed(1);
   el('menuSub').textContent = mode === 5 ? 'Race real people, live. Create a room and send the link, or join with a code.' : fresh ? careerOn ? `${E.name}: ${ROUTES[E.route].name}, ${['day', 'evening', 'night', 'dusk'][E.time]}, ${['clear', 'rain', 'fog', 'changeable', 'snow'][E.weather]}. ${E.chase ? 'Get away from the police.' : `${E.rule === 'knockout' ? 'Knockout: last place goes out every 30 seconds' : E.rule === 'last' ? 'Four hits and you are out' : `${E.boss ? `Race ${E.boss.name}, who has never been beaten, ` : E.battle ? 'A battle race, ' : ''}${E.laps} lap${E.laps > 1 ? 's' : ''}`}. ${E.place === 1 ? 'Win' : `Finish ${nth(E.place)} or better`} to move on.`} Pays ${E.pay} credits.` : [
     rule === 'hunt' ? `${ROUTES[route].name}. You are the police. Street racers have a head start: stay right on each one until it pulls over, before it gets away. Four minutes.` : rule === 'knockout' ? `${ROUTES[route].name}. Every 30 seconds the car in last place goes out. Powers are allowed. Be the one who is left.` : rule === 'last' ? `${ROUTES[route].name}. Every car can take four hits. Collect powers, ram, and be the last car running.` : battleOn ? `${ROUTES[route].name}, ${km} km. Drive through the glowing crates for a power, then use it on your rivals. Ram with the nitro on to spin them.` : `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
     `Four rounds on the first three routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
@@ -1493,6 +1525,7 @@ function syncMenu() {
     `${ROUTES[route].name}, ${km} km. No clock, just the road and some traffic.`,
     `${ROUTES[route].name}, ${km} km. Patrol cars are after you, and the longer it lasts the harder they come. Lose them all and keep the bounty. Get boxed in and you are busted.`,
   ][mode] : 'Paused.';
+  if (CLIMB && mode !== 5) el('menuSub').textContent += ' A hill climb: one run from the bottom to the top, round the hairpins.';
   if (ROUTES[route].real) el('menuSub').textContent += ' Real roads and buildings from the map: © OpenStreetMap contributors.';
 }
 function setMenu(open) {
@@ -1617,6 +1650,7 @@ function tick(dt, inp) {
   inp.hold = race.count > 0 || pitHold(inp) || (duel.on && (duel.hold || duel.over));
   if (online.live && (race.mine.done || menuOpen || resultsOpen)) inp = race.mine.done ? { ...inp, ...autopilot(0.4, 22), handbrake: false, boost: false, hold: false } : { ...inp, throttle: 0, brake: 0, steer: 0, handbrake: false, boost: false };
                    // held on the grid until the lights go out; the engine still revs
+  if (CLIMB && ((race.mine.done && race.state === 'finished') || climbBack > 0)) inp = { ...inp, throttle: 0, brake: 0.8, handbrake: Math.abs(car.state.speed) < 5, boost: false };      // at the top of the hill climb: pull up
   inp = battle.input(inp);
   car.step(dt, inp);
   if (duel.on) duelStep(dt);

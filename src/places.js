@@ -209,7 +209,7 @@ export function buildPlaces(track, info, colliders, centres, photo) {
     let last = null;
     for (let i = 70; i < N - 80; i += STEP) {
       const j = J(i), [x, y, z] = at(i, LAT);
-      if (colliders.blocked(x, z) || y < WATER_Y + 1 || Math.abs(y - py[j]) > 2.5) { last = null; continue; }
+      if (track.off?.(j) || colliders.blocked(x, z) || y < WATER_Y + 1 || Math.abs(y - py[j]) > 2.5) { last = null; continue; }
       const yaw = face(i, -1);
       poles.push(M(x, y - 0.3, z, yaw));
       colliders.addCircle(x, z, 0.22);
@@ -406,7 +406,7 @@ export function buildPlaces(track, info, colliders, centres, photo) {
     for (let tries = 0; tries < 400 && bales.length < 70; tries++) {
       const i = Math.floor(rnd() * N), [x, y, z] = at(i, (rnd() < 0.5 ? -1 : 1) * (ROAD_HALF + 16 + rnd() * 50));
       track.nearest(x, z, -1, n);
-      if (n.d < ROAD_HALF + 14 || colliders.blocked(x, z) || y < WATER_Y + 3 || y > 70) continue;
+      if (n.i < 0 || track.off?.(i) || n.d < ROAD_HALF + 14 || colliders.blocked(x, z) || y < WATER_Y + 3 || y > 70) continue;
       const slope = Math.abs(track.groundHeight(x + 4, z) - y) + Math.abs(track.groundHeight(x, z + 4) - y);
       if (slope > 1.1) continue;                          // only where the ground is level enough to mow
       colliders.addZone(x, z, 9);

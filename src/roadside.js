@@ -72,6 +72,7 @@ export function buildRoadside(track, info, colliders, centres, photo, knock) {
     let best = null;
     for (let i = Math.round(N * 0.08); i < N * 0.94 - LEN; i += 4) {
       const mid = i + LEN / 2;
+      if (track.off?.(i) || track.off?.(Math.round(i + LEN) % N)) continue;
       if (centres.some((c) => gapTo(c, mid) < 190)) continue;
       const f = i / N;
       if ((f > 0.27 && f < 0.31 + 130 / N) || (f > 0.6 && f < 0.64 + 130 / N)) continue;   // the footbridges
@@ -187,7 +188,7 @@ export function buildRoadside(track, info, colliders, centres, photo, knock) {
         let last = null;
         for (let k = 0; k < n; k++) {
           const a = i + k * SPAN, [x, y, z] = at(a, sgn * LAT);
-          if (colliders.blocked(x, z) || y < WATER_Y + 1 || Math.abs(info.curv[J(a)]) > 1 / 90 || (last && Math.abs(y - last[1]) > 1.2)) { last = null; continue; }
+          if (track.off?.(J(a)) || colliders.blocked(x, z) || y < WATER_Y + 1 || Math.abs(info.curv[J(a)]) > 1 / 90 || (last && Math.abs(y - last[1]) > 1.2)) { last = null; continue; }
           posts.push(M(x, y + 0.5, z, along(a))); spots.push([x, y, z, posts.length - 1, last ? rails.length : -1]);
           if (last) for (const h of [0.45, 0.95]) {
             const p0 = new THREE.Vector3(last[0], last[1] + h, last[2]), d = new THREE.Vector3(x, y + h, z).sub(p0), L = d.length();

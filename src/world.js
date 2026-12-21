@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, THEME, URBAN, smoothstep } from './track.js';
+import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, THEME, URBAN, FOREST, smoothstep } from './track.js';
 import { buildCity } from './city.js';
 import { buildKerala, palmParts } from './kerala.js';
 const LIFT = THEME === 'snow' ? 60 : 0;          // how much higher the snowy pass is than the other routes
@@ -441,7 +441,7 @@ function buildShoulders(track, photo) {
       const ox = px[i] + rx * (ROAD_HALF + SHOULDER), oz = pz[i] + rz * (ROAD_HALF + SHOULDER);
       pos.push(ix, py[i] + 0.03, iz, ox, Math.min(py[i] + 0.03, track.groundHeight(ox, oz, i) + 0.035), oz);
       uv.push(0, dist / 2, 1, dist / 2);
-      if (k < N) { const o = base + k * 2; if (side > 0) idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2); else idx.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); }
+      if (k < N && !track.off(i) && !track.off(b)) { const o = base + k * 2; if (side > 0) idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2); else idx.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); }
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -478,7 +478,7 @@ function buildRoad(track, assets, maxAniso, line) {
     if (k < N) {
       along[k] = dist;
       const l0 = k * 2, r0 = l0 + 1, l1 = l0 + 2, r1 = l0 + 3;
-      idx.push(l0, r0, l1, r0, r1, l1);
+      if (!track.off(i) && !track.off(b)) idx.push(l0, r0, l1, r0, r1, l1);      // nothing on a hill climb's hidden way back
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -698,7 +698,7 @@ function leafy(mat) {
 function buildTrees(track, photo, colliders) {
   const rnd = makeRng(2026);
   const NEAR = 55;       // trees within this distance of the road get the detailed version
-  const MAX = 6500;
+  const MAX = FOREST ? 9000 : 6500;          // the hill forest is thicker
 
   const foliageMat = new THREE.MeshStandardMaterial({
     map: photo.plants.fir, vertexColors: true, roughness: 0.9, metalness: 0,
@@ -746,15 +746,16 @@ function buildTrees(track, photo, colliders) {
   let total = 0;
   const { N, px, pz } = track;
   const span = 2 * (WORLD_RADIUS + 150);
-  for (let tries = 0; tries < 16000 && total < MAX; tries++) {
+  for (let tries = 0; tries < (FOREST ? 40000 : 16000) && total < MAX; tries++) {
     let x, z;
     if (rnd() < 0.75) {
       // most trees line the road, thinning out with distance, so the drive always has scenery
       const i = Math.floor(rnd() * N), b = (i + 1) % N;
+      if (track.off(i)) continue;                  // not along a hill climb's hidden way back
       let fx = px[b] - px[i], fz = pz[b] - pz[i];
       const L = Math.hypot(fx, fz);
       fx /= L; fz /= L;
-      const off = (rnd() < 0.5 ? -1 : 1) * (ROAD_HALF + 5 + Math.pow(rnd(), 1.6) * 170);
+      const off = (rnd() < 0.5 ? -1 : 1) * (ROAD_HALF + 5 + Math.pow(rnd(), 1.6) * (FOREST ? 120 : 170));
       x = px[i] - fz * off; z = pz[i] + fx * off;
     } else {
       x = (rnd() - 0.5) * span; z = (rnd() - 0.5) * span;
@@ -762,9 +763,10 @@ function buildTrees(track, photo, colliders) {
     track.nearest(x, z, -1, n);
     if (n.d < ROAD_HALF + (URBAN ? 7.5 : 5) || colliders.blocked(x, z)) continue;
     const h = track.heightFrom(n, x, z);
-    if (h < WATER_Y + 1.2 || h - LIFT > 100) continue;
+    if (n.i < 0 && FOREST && rnd() < 0.6) continue;     // in the hills, most of the forest is seen along the road
+    if (h < WATER_Y + 1.2 || (THEME !== 'kerala' && h - LIFT > 100)) continue;
     if (THEME === 'desert' || (THEME === 'city' && rnd() < 0.9)) continue;      // hardly a tree in the desert or the city
-    if (THEME === 'kerala' && rnd() < 0.72) {         // Kerala: mostly coconut palms, thickest near the sea
+    if (THEME === 'kerala' && rnd() < (FOREST ? 0.12 : 0.72)) {         // Kerala: mostly coconut palms, thickest near the sea
       const k = 0.8 + rnd() * 0.5, kind = kinds[n.d < NEAR ? 7 : 8];
       p.set(x, h - 0.2, z); q.setFromAxisAngle(up, rnd() * Math.PI * 2); s.set(k, k * (0.85 + rnd() * 0.35), k);
       c.setHSL(0.2 + rnd() * 0.06, 0.35 + rnd() * 0.2, 0.5 + rnd() * 0.2, THREE.SRGBColorSpace);
@@ -855,6 +857,7 @@ function buildKerbs(track, info, photo) {
     for (let k = -SPREAD; k <= SPREAD; k++) kerb[(i + k + N) % N] |= bit;
   }
   for (let k = -20; k <= 20; k++) kerb[(k + N) % N] = 0; // none on the start straight
+  for (let i = 0; i < N; i++) if (track.off(i)) kerb[i] = 0;
   track.kerb = kerb;
   const pos = [], col = [], uv = [];
   const RED = [0.72, 0.07, 0.06], WHITE = [0.9, 0.9, 0.87];
@@ -895,6 +898,7 @@ function buildPosts(track, railSide, knock) {
     let fx = px[b] - px[i], fz = pz[b] - pz[i];
     const L = Math.hypot(fx, fz);
     fx /= L; fz /= L;
+    if (track.off(i)) continue;
     for (const side of [-1, 1]) {
       if (railSide[i] & (side < 0 ? 1 : 2)) continue; // the guardrail replaces the posts here
       if (track.kerb && track.kerb[i] & (side > 0 ? 1 : 2)) continue; // no post standing on a kerb
@@ -923,7 +927,7 @@ function buildCones(track, info, colliders, knock) {
   for (const frac of [0.17, 0.43, 0.71, 0.88]) {
     let i = Math.round(N * frac);
     for (let k = 0; k < 160 && (Math.abs(info.curv[i % N]) > 1 / 260 || colliders.railSide[i % N]); k++) i++;
-    if (colliders.railSide[i % N]) continue;
+    if (colliders.railSide[i % N] || track.off(i % N)) continue;
     for (let k = 0; k < 9; k++) {
       const j = Math.round(i + (k * 4) / ds) % N, off = ROAD_HALF + 0.75 - Math.min(k, 8 - k) * 0.09;
       if (!colliders.railSide[j]) spots.push([px[j] - info.fz[j] * off, py[j], pz[j] + info.fx[j] * off]);

@@ -131,6 +131,7 @@ export function buildRails(track, info, colliders, envMap) {
   }
   // keep the start / finish area clear
   for (let k = -14; k <= 14; k++) side[(k + N) % N] = 0;
+  for (let i = 0; i < N; i++) if (track.off?.(i)) side[i] = 0;      // a hill climb's hidden way back
   colliders.railSide = side;
 
   const pos = [], idx = [];
@@ -235,7 +236,7 @@ export function buildSigns(track, info, knock) {
     if (c < 1 / 65) continue; // only bends tighter than a 65 m radius get boards
     let isMax = true;
     for (let k = -WIN; k <= WIN && isMax; k++) if (Math.abs(curv[(i + k + N) % N]) > c) isMax = false;
-    if (isMax) apexes.push(i);
+    if (isMax && !track.off?.(i)) apexes.push(i);
   }
   const boards = [];
   const STEP = Math.round(9 / track.spacing);
@@ -368,6 +369,7 @@ export function buildRocks(track, colliders, rockTex) {
   // big slabs half buried in the slope, with smaller pieces fallen below them.
   const py = track.py;
   for (let i = 0; i < N && count < MAX - 3; i += 3) {
+    if (track.off?.(i)) continue;
     const b = (i + 1) % N;
     let fx = px[b] - px[i], fz = pz[b] - pz[i];
     const L = Math.hypot(fx, fz);
@@ -418,7 +420,7 @@ export function buildWalls(track, info, colliders, photo) {
     while (i < N - 70) {
       const want = Math.round((50 + rnd() * 170) / ds);
       let len = 0;
-      while (len < want && ok(i + len, side)) len++;
+      while (len < want && ok(i + len, side) && !track.off?.((i + len) % N)) len++;
       if (len * ds > 18) {
         const base = pos.length / 3;
         for (let k = 0; k <= len; k++) {
@@ -580,6 +582,7 @@ export function buildTrackside(track, info, colliders) {
     let i = Math.round(N * frac);
     for (let k = 0; k < 120 && Math.abs(info.curv[i % N]) > 1 / 350; k++) i++;
     i %= N;
+    if (track.off?.(i)) continue;
     const half = ROAD_HALF + 2.6, height = 5.8, yaw = Math.atan2(info.fx[i], info.fz[i]);
     for (const sgn of [-1, 1]) {
       const [x, y, z] = at(i, half * sgn);
@@ -609,6 +612,7 @@ export function buildTrackside(track, info, colliders) {
     clusters.push(spots);
     for (let k = 0; k < count; k++) {
       const i = Math.round(i0 + rnd() * (i1 - i0));
+      if (track.off?.(((i % N) + N) % N)) continue;
       const [x, y, z] = at(i, side * (ROAD_HALF + 4.2 + rnd() * 4.5));
       if (y < py[((i % N) + N) % N] - 2.5) continue;             // not down a bank or in the lake
       spots.push([x, y, z, facing(i, x, z)]);
@@ -623,7 +627,7 @@ export function buildTrackside(track, info, colliders) {
   let lastBend = -1e9, bends = 0;
   for (let i = 60; i < N - 60 && bends < 6; i++) {
     const c = Math.abs(info.curv[i]);
-    if (c < 1 / 75 || i - lastBend < 400 / ds) continue;
+    if (c < 1 / 75 || i - lastBend < 400 / ds || track.off?.(i)) continue;
     let peak = true;
     for (let k = -12; k <= 12; k++) if (Math.abs(info.curv[i + k]) > c) peak = false;
     if (!peak) continue;
@@ -636,6 +640,7 @@ export function buildTrackside(track, info, colliders) {
   const wood = new THREE.MeshStandardMaterial({ color: '#6b5a45', roughness: 0.9 });
   const STEP = Math.round(520 / ds);
   for (let i = Math.round(STEP * 0.6); i < N - 40; i += STEP) {
+    if (track.off?.(i)) continue;
     const side = info.curv[i] > 0 ? -1 : 1;                      // stand on the outside
     const [x, y, z] = at(i, side * (ROAD_HALF + 2.9));
     const stand = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.5, 1.4), wood);

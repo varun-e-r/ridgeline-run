@@ -75,6 +75,9 @@ export function createRace(scene, track, info, envMap) {
   const { N, px, py, pz } = track;
   const ds = track.spacing;
   const rivals = [];
+  // a hill climb: everyone starts at the bottom, the climb's length before the line, and it is over at the line (no laps)
+  const CB = track.climb ? track.climb.samples : 0;
+  const slot = (k) => { const [b, l] = slotOf(k); return [b + CB, l]; };
   let state = 'off';                      // off | countdown | racing | finished
   let clock = 0, count = 0, laps = 1, lit = false, envLevel = 1, gripK = 1;
   const meCar = { prog: 0, lat: 0, v: 0 };  // your car, as the rivals see it
@@ -142,11 +145,11 @@ export function createRace(scene, track, info, envMap) {
   // cars: [{ n, name, car, paint }] in grid order. myN: which of them is you. time(): seconds since the green light.
   function startOnline({ laps: n = 1, cars, myN, time, from = null, teams = false }) {
     clear();
-    laps = n; let mine = cars.length - 1;
+    laps = CB ? 0 : n; let mine = cars.length - 1;
     me.team = teams ? cars.find((c) => c.n === myN)?.team ?? 0 : undefined;
     cars.forEach((c, k) => {
       if (c.n === myN) { mine = k; return; }
-      const spec = CARS[c.car], built = buildCarModel(envMap, spec, c.paint, false, c.looks), mesh = new THREE.Group(), [back, lat] = slotOf(k);
+      const spec = CARS[c.car], built = buildCarModel(envMap, spec, c.paint, false, c.looks), mesh = new THREE.Group(), [back, lat] = slot(k);
       mesh.rotation.order = 'YXZ'; mesh.add(built.car);
       const tag = nameTag(c.name, teams ? c.team : undefined); tag.position.y = (built.dims?.top ?? 1.25) + 0.75; mesh.add(tag);
       const hasDriver = seatDriver(built, spec, k);
@@ -155,7 +158,7 @@ export function createRace(scene, track, info, envMap) {
       rivals.push(r); pose(r, true);
     });
     online = { time }; setLights(lit, envLevel);
-    const [back, lat] = slotOf(mine);
+    const [back, lat] = slot(mine);
     me.pen = 0; cutT = 0; me.lap = -1; me.done = false; me.time = 0; me.prog = -back; waitT = 0;
     state = 'countdown'; clock = 0; count = 9; results = null;
     if (from) {                          // back after the page was loaded again: carry on from where you were
@@ -289,15 +292,15 @@ export function createRace(scene, track, info, envMap) {
   function start({ laps: n = 1, level = 1, playerCar = 0, count: many = 3, rule: how = null, boss = null } = {}) {
     clear(); me.team = undefined;
     huntLevel = Math.max(0, Math.min(2, level));
-    rule = how; ruleT = rule === 'hunt' ? HUNT_TIME : EVERY + 12; ended = false;
-    laps = rule ? 99 : n;
+    rule = CB ? null : how; ruleT = rule === 'hunt' ? HUNT_TIME : EVERY + 12; ended = false;
+    laps = CB ? 0 : rule ? 99 : n;
     const stopLap = !rule && n >= 7 ? Math.floor(n / 2) : 0;      // rivals stop once, on different laps
     const k = LEVELS[level] ?? LEVELS[1];
     const H = CARS[playerCar].handling;
     const field = [...(boss ? [{ home: 0, temper: 'hard', boss: true, ...boss }] : []), ...DRIVERS].slice(0, Math.max(1, Math.min(MAX_RIVALS, many)));
-    const mySlot = slotOf(field.length);
+    const mySlot = slot(field.length);
     field.forEach((d, i) => {
-      const GRID = { [i]: slotOf(i) };
+      const GRID = { [i]: slot(i) };
       const pool = CARS.map((c, k) => k).filter((k) => k !== playerCar && !CARS[k].heavy);      // rivals do not race in the truck
       const spec = CARS[d.boss ? d.car : pool[i % pool.length]];
       const built = buildCarModel(envMap, spec, d.paint ?? (i < 3 ? 0 : [4, 7, 3, 6][i - 3]), false, d.looks);
@@ -522,6 +525,7 @@ export function createRace(scene, track, info, envMap) {
           if (d < 1.2 && r.v < 0.6) { r.v = 0; r.waitT += dt; if (r.waitT > 5.4 + r.d.home * 0.3) { r.stopAt = null; r.fresh = r.prog; } }
         }
       }
+      if (CB && r.done) target = 0;                 // at the top of a hill climb: pull up
       want = Math.max(-3.1, Math.min(3.1, want));
       const slowing = target < r.v - 0.6;
       if (slowing !== r.braking) { r.braking = slowing; r.built.lights.set({ head: lit, power: 0, env: envLevel, brake: slowing }); }
