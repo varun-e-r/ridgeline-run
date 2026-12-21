@@ -5,7 +5,7 @@ import { loadTraffic } from './carAssets.js';
 import { ROAD_LIFT } from './car.js';
 import { touchCars, setPose, presentPose } from './race.js';
 import { THEME, REAL, URBAN } from './track.js';
-import { makeAuto, makeBus, makeCart, makeWalker } from './indian.js';
+import { makeAuto, makeBus, makeCart, makeWalker, makeScooter, makeCow } from './indian.js';
 
 const LANE = 2.25; // metres from the centre line, on the side the traffic keeps to, in the car's own direction of travel
 
@@ -16,7 +16,8 @@ export function createTraffic(scene, track, info, envMap) {
   // India keeps to the left. The driving below is worked out as if on the right, then mirrored.
   const INDIA = THEME === 'kerala' && !!REAL, SIDE = INDIA ? -1 : 1;
   let on = false, lit = false, envLevel = 1, run = 0, clock = 0;
-  const walkers = [];                        // people hailing an auto, or walking off after a ride
+  const walkers = [];
+  let gates = [], humps = [];                            // level crossings: traffic waits at the barriers                        // people hailing an auto, or walking off after a ride
 
   const slope = (i) => (py[(i + 1) % N] - py[(i - 1 + N) % N]) / (2 * ds);
   function pose(c, snap) {
@@ -39,9 +40,9 @@ export function createTraffic(scene, track, info, envMap) {
     if (mine !== run) return;
     if (!templates.length) { on = false; return; }
     for (let i = 0; i < count; i++) {
-      // on an Indian route, every third is an autorickshaw and every sixth a bus
+      // on an Indian route, every third is an autorickshaw, every sixth a bus, and scooters and motorbikes in between
       // and away from the city, now and then a bullock cart
-      const local = INDIA ? (!URBAN && i % 8 === 6 ? makeCart(i) : i % 6 === 4 ? makeBus(i) : i % 3 === 1 ? makeAuto(i) : null) : null;
+      const local = INDIA ? (!URBAN && i % 8 === 6 ? makeCart(i) : i % 6 === 4 ? makeBus(i) : i % 3 === 1 ? makeAuto(i) : i % 4 === 2 || i % 5 === 0 ? makeScooter(i) : null) : null;
       const built = local ?? buildFromTemplate(templates[i % templates.length]);
       const mesh = new THREE.Group();
       mesh.rotation.order = 'YXZ';
@@ -56,6 +57,16 @@ export function createTraffic(scene, track, info, envMap) {
       addIndicators(c, local?.dims ?? templates[i % templates.length].dims);
       cars.push(c);
       pose(c, true);
+    }
+    // cows: standing or lying at the edge of the road, and now and then wandering slowly across it
+    if (INDIA) for (let k = 0; k < (URBAN ? 2 : 4); k++) {
+      const built = makeCow(k + run), mesh = new THREE.Group(); mesh.rotation.order = 'YXZ'; mesh.add(built.car); scene.add(mesh);
+      let u = ((k + 0.27) / (URBAN ? 2 : 4)) * N + 17;
+      if (Math.abs(u - avoidIdx) < 60 || Math.abs(u - avoidIdx) > N - 60) u += 90;
+      const side = k % 2 ? 1 : -1;
+      const c = { mesh, built, u: u % N, dir: 1, lat: side * 3.9, cruise: 0, v: 0, wheelR: 1, extra: 0.6, kind: 'cow', latRate: 0, mode: k % 3 === 2 ? 'lie' : 'graze', t: 10 + k * 13, face: (k % 2 ? 0.3 : -0.4) + (k % 3) * 1.4, crossDir: 0, phase: k * 0.31, hornT: 0, hurtT: 0, blink: [], blinkMats: [] };
+      cars.push(c);
+      cowStep(c, 0, null, null, true);
     }
     setLights(lit, envLevel);
   }
@@ -104,13 +115,39 @@ export function createTraffic(scene, track, info, envMap) {
   const along = (c, u) => { let d = ((((u - c.u) % N) + N) % N); if (d > N / 2) d -= N; return d * ds * c.dir; };   // metres ahead of c, by road
 
   const dYouPre = (c, s) => Math.hypot(s.x - c.x, s.z - c.z);
+  // A cow does as it likes: grazes, lies down, and wanders across the road at walking pace, but
+  // only when nobody is close enough to be surprised by it.
+  function cowStep(c, dt, s, out, snap = false) {
+    c.t -= dt;
+    const dYou = s ? dYouPre(c, s) : 999;
+    if (c.mode === 'cross') {
+      c.lat += c.crossDir * 0.5 * dt;
+      if (c.lat * c.crossDir >= 3.9) { c.lat = 3.9 * c.crossDir; c.mode = 'graze'; c.t = 30 + Math.random() * 40; c.face = c.crossDir * (Math.random() - 0.5) * 2 + (Math.random() < 0.5 ? Math.PI : 0); }
+    } else if (c.t < 0) {
+      const busy = cars.some((o) => o !== c && o.kind !== 'cow' && Math.abs(along(c, o.u)) < 45);
+      if (dYou > 90 && !busy && Math.random() < 0.45) { c.mode = 'cross'; c.crossDir = -Math.sign(c.lat) || 1; }
+      else { c.mode = Math.random() < 0.35 ? 'lie' : 'graze'; c.t = 25 + Math.random() * 45; }
+    }
+    const u = ((c.u % N) + N) % N, a = Math.floor(u) % N, fx = info.fx[a], fz = info.fz[a];
+    c.fx = fx; c.fz = fz;
+    c.x = px[a] - fz * c.lat; c.z = pz[a] + fx * c.lat; c.y = py[a];
+    c.v = 0;
+    const yaw = Math.atan2(fx, fz) + (c.mode === 'cross' ? -c.crossDir * Math.PI / 2 : c.face);
+    setPose(c, c.x, c.y, c.z, 0, yaw, snap);
+    if (snap) presentPose(c, 1);
+    c.built.anim(dt, c.mode === 'cross' ? 0.5 : 0, c.mode === 'lie' ? 1 : 0);
+    if (out && dYou < 8) { const hit = touchCars(car0, c); c.lat = Math.max(-4.3, Math.min(4.3, c.lat)); out.impact = Math.max(out.impact, hit); if (hit > 3 && c.mode !== 'cross') c.mode = 'graze'; }
+  }
+  let car0 = null;
   // One physics step. patrol: the patrol cars, while a chase is on.
   // Returns the hardest knock against your car (m/s), and how loudly someone is sounding the horn.
   function update(dt, car, patrol = null) {
     const out = { impact: 0, horn: 0 };
     const s = car.state;
     clock += dt;
+    car0 = car;
     for (const c of cars) {
+      if (c.kind === 'cow') { cowStep(c, dt, s, out); continue; }
       c.lat *= SIDE; c.latRate *= SIDE;              // as if keeping right, until it is posed
       const i = Math.floor(((c.u % N) + N) % N);
       let target = Math.min(c.cruise, Math.sqrt(5 / Math.max(1e-4, Math.abs(info.curv[i]))));
@@ -131,6 +168,8 @@ export function createTraffic(scene, track, info, envMap) {
         if (Math.abs(oLat - c.lat) < 1.85 && f < 9 + c.v * 1.2 && (block < 0 || f < block)) { block = f; bo = o; }
       }
       want = ease; blockedByYou = you > 0 && you <= block;
+      if (c.kind === 'bike') want = Math.min(ease + 0.9, LAYBY - 0.25);        // two wheels keep well to the side
+      if (bo && bo.kind === 'cow' && block < 16 && !c.honked) { c.honked = true; c.hornT = 0.45; }
       // stuck behind something slow (a bullock cart, a bus on a hill): overtake when the road ahead is
       // straight and nothing is coming the other way
       if (!c.pass && bo && c.kind !== 'cart' && bo.dir === c.dir && bo.v < c.cruise - 3 && block < 20 && !c.park && !(c.yieldT > 0) && !(c.hurtT > 0) && (bo.v < 4 ? straight(c.u, c.dir, c.slowT > 20 ? 80 : 110, c.slowT > 20 ? 45 : 70) : straight(c.u, c.dir, 170))) {
@@ -230,6 +269,17 @@ export function createTraffic(scene, track, info, envMap) {
         const u = (c.u + N * 0.37) % N;
         if (Math.hypot(px[Math.floor(u)] - s.x, pz[Math.floor(u)] - s.z) > 160 && !cars.some((o) => o !== c && Math.abs(along(o, u)) < 25)) { c.u = u; c.stuck = 0; c.round = 0; c.lat = LANE * SIDE; c.latRate = 0; c.v = 8; pose(c, true); continue; }
       }
+      // a level crossing closed ahead: stop at the line until the barriers go up
+      for (const g of gates) {
+        if (!g.closed) continue;
+        for (const st of g.stops) {
+          if (st.dir !== c.dir) continue;
+          const d = along(c, st.u);
+          // brakes gently to stop at the line (a car that ran a little over it still waits)
+          if (d > -6 && d < 110) { target = Math.min(target, Math.sqrt(2 * 2.6 * Math.max(0, d - 0.5))); lamp = lamp || 0; }
+        }
+      }
+      for (const h of humps) { const d = along(c, h.i); if (d > -2 && d < 30) target = Math.min(target, c.kind === 'cart' ? target : 3.5 + Math.max(0, d - 4) * 0.35); }   // slows right down for a speed hump
       if (block > 0) target = Math.min(target, Math.max(0, (block - 7) * 1.2));
       if (c.back) target = -1.8;
       const acc = Math.max(-8, Math.min(2.5, (target - c.v) / dt));
@@ -263,5 +313,5 @@ export function createTraffic(scene, track, info, envMap) {
     return out;
   }
 
-  return { get walkers() { return walkers; }, start, stop, update, setLights, present(a) { for (const c of cars) presentPose(c, a); }, get cars() { return cars; }, get active() { return on; } };
+  return { get walkers() { return walkers; }, setGates(g) { gates = g || []; }, setBumps(b) { humps = b || []; }, start, stop, update, setLights, present(a) { for (const c of cars) presentPose(c, a); }, get cars() { return cars; }, get active() { return on; } };
 }

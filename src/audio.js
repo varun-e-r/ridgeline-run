@@ -13,6 +13,7 @@ const ENGINES = [
 ];
 export function createAudio() {
   let ctx = null, master, on = true, paused = false;
+  let trainGain = null;
   let osc1, osc2, osc3, engFilter, engGain, squealGain, squealFilter, windGain, rumbleGain, noiseBuf;
   let sub, subGain, intakeGain, intakeFilter, rainGain, wobble, wobbleGain;
   let whine, whineGain, kerbOsc, kerbGain, scrubGain, scrubFilter, otherOsc, otherFilter, otherGain, limitT = 0;
@@ -349,6 +350,39 @@ export function createAudio() {
       g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.16 * vol, t + 0.02); g.gain.setValueAtTime(0.16 * vol, t + seconds - 0.05); g.gain.linearRampToValueAtTime(0, t + seconds);
       for (const hz of [392, 494]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz; o.connect(f); o.start(t); o.stop(t + seconds + 0.02); }
       f.connect(g).connect(ctx.destination);
+    },
+    // a train's horn: a long low chord, rising and falling with distance (vol 0..1)
+    trainHorn(vol = 0.6, seconds = 2.2) {
+      if (!ctx || !on || vol < 0.03) return;
+      const t = ctx.currentTime, g = ctx.createGain(), f = ctx.createBiquadFilter();
+      f.type = 'lowpass'; f.frequency.value = 1400;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13 * vol, t + 0.12); g.gain.setValueAtTime(0.13 * vol, t + seconds - 0.3); g.gain.linearRampToValueAtTime(0, t + seconds);
+      for (const hz of [277, 330, 415]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz; o.detune.value = (Math.random() - 0.5) * 12; o.connect(f); o.start(t); o.stop(t + seconds + 0.05); }
+      f.connect(g).connect(master || ctx.destination);
+    },
+    // the bell at a level crossing: one strike (the game strikes it twice a second)
+    bell(vol = 0.5) {
+      if (!ctx || !on || vol < 0.03) return;
+      const t = ctx.currentTime, g = ctx.createGain();
+      g.gain.setValueAtTime(0.11 * vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+      for (const [hz, k] of [[1180, 1], [2950, 0.4], [4320, 0.2]]) { const o = ctx.createOscillator(), og = ctx.createGain(); o.type = 'sine'; o.frequency.value = hz; og.gain.value = k; o.connect(og).connect(g); o.start(t); o.stop(t + 0.5); }
+      g.connect(master || ctx.destination);
+    },
+    // a passing train: the low roar of the wheels on the rails (0 silent .. 1 right beside it)
+    rumble(volume) {
+      if (!ctx) return;
+      if (!trainGain) {
+        if (volume <= 0) return;
+        const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+        const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 220;
+        const clack = ctx.createGain(); clack.gain.value = 0.7;
+        const lfo = ctx.createOscillator(); lfo.type = 'square'; lfo.frequency.value = 3.1;
+        const depth = ctx.createGain(); depth.gain.value = 0.3; lfo.connect(depth).connect(clack.gain);
+        trainGain = ctx.createGain(); trainGain.gain.value = 0;
+        src.connect(f).connect(clack).connect(trainGain).connect(master || ctx.destination);
+        src.start(); lfo.start();
+      }
+      trainGain.gain.setTargetAtTime(on ? Math.max(0, Math.min(1, volume)) ** 1.5 * 0.7 : 0, ctx.currentTime, 0.25);
     },
     beep(freq = 660, seconds = 0.18) {
       if (!ctx || !on) return;

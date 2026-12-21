@@ -11,16 +11,16 @@ const CELL = 100;             // size of the lookup grid cells, must be >= BLEND
 // Route shape: a big ring whose radius wobbles at three scales (long sweepers,
 // medium bends, short hairpins) while the height climbs and falls around the lap.
 export const ROUTES = [
-  { name: 'Ridgeline', blurb: 'Long and fast', K: 72, r0: 700, r3: 200, r7: 90, r11: 30, p3: 0.6, p7: 2.1, p11: 4.0, y0: 50, y1: 28, y3: 8, y7: 2 },
-  { name: 'Lakeside', blurb: 'Short and twisty', K: 72, r0: 500, r3: 105, r7: 62, r11: 24, p3: 2.3, p7: 0.4, p11: 1.2, y0: 42, y1: 15, y3: 9, y7: 3 },
+  { name: 'Ridgeline', rail: 'level',  blurb: 'Long and fast', K: 72, r0: 700, r3: 200, r7: 90, r11: 30, p3: 0.6, p7: 2.1, p11: 4.0, y0: 50, y1: 28, y3: 8, y7: 2 },
+  { name: 'Lakeside', rail: 'level',  blurb: 'Short and twisty', K: 72, r0: 500, r3: 105, r7: 62, r11: 24, p3: 2.3, p7: 0.4, p11: 1.2, y0: 42, y1: 15, y3: 9, y7: 3 },
   // a loop round an island: the sea is always on your left
   { name: 'Skerry Coast', blurb: 'Cliffs, beach and sea', K: 72, r0: 600, r3: 140, r7: 74, r11: 20, p3: 0.2, p7: 5.0, p11: 0.7, y0: 16, y1: 8, y3: 3.5, y7: 1.5, coast: true },
   // a desert: red rock tables, sand, hardly a plant
-  { name: 'Dune Run', blurb: 'Desert and red rock', theme: 'desert', K: 72, r0: 640, r3: 170, r7: 64, r11: 24, p3: 1.1, p7: 3.3, p11: 2.2, y0: 40, y1: 12, y3: 5, y7: 2 },
+  { name: 'Dune Run', rail: 'level', railStyle: 'freight',  blurb: 'Desert and red rock', theme: 'desert', K: 72, r0: 640, r3: 170, r7: 64, r11: 24, p3: 1.1, p7: 3.3, p11: 2.2, y0: 40, y1: 12, y3: 5, y7: 2 },
   // high in the mountains, over a pass, snow lying all round
-  { name: 'Frostpass', blurb: 'A snowy mountain pass', theme: 'snow', K: 76, r0: 560, r3: 150, r7: 78, r11: 30, p3: 4.1, p7: 1.5, p11: 5.2, y0: 112, y1: 34, y3: 10, y7: 3 },
+  { name: 'Frostpass', rail: 'level',  blurb: 'A snowy mountain pass', theme: 'snow', K: 76, r0: 560, r3: 150, r7: 78, r11: 30, p3: 4.1, p7: 1.5, p11: 5.2, y0: 112, y1: 34, y3: 10, y7: 3 },
   // streets through a city: best at night
-  { name: 'Neon Quarter', blurb: 'City streets, best at night', theme: 'city', K: 80, r0: 470, r3: 55, r7: 44, r11: 30, p3: 0.7, p7: 2.8, p11: 1.9, y0: 20, y1: 2.5, y3: 1.2, y7: 0.6 },
+  { name: 'Neon Quarter', rail: 'metro',  blurb: 'City streets, best at night', theme: 'city', K: 80, r0: 470, r3: 55, r7: 44, r11: 30, p3: 0.7, p7: 2.8, p11: 1.9, y0: 20, y1: 2.5, y3: 1.2, y7: 0.6 },
   // real roads, from the map: Kovalam beach, Vizhinjam and the highway bypass, Thiruvananthapuram, Kerala
   { name: 'Kovalam Coast', blurb: 'Real roads by the beach in Kerala', theme: 'kerala', real: 'kovalam', r0: 1300, r3: 0, r7: 0, r11: 0 },
   { name: 'Thiruvananthapuram', blurb: 'Real city streets past the Napier Museum', theme: 'kerala', real: 'city', urban: true, r0: 1300, r3: 0, r7: 0, r11: 0 },
@@ -233,7 +233,14 @@ export function buildTrack(route = 0, real = null) {
   }
 
   // Ground height given an already-computed nearest-road result.
+  // Things that reshape the ground: a railway's cuttings and banks (railway.js), speed humps (bumps.js).
+  const beds = [];
   function heightFrom(n, x, z) {
+    let h = heightFrom0(n, x, z);
+    for (const b of beds) h = b(x, z, h);
+    return h;
+  }
+  function heightFrom0(n, x, z) {
     if (n.d >= BLEND) return hills(x, z);
     if (COAST && n.lat < 0 && n.d >= SEA_BLEND) return hills(x, z);
     const t = smoothstep(ROAD_HALF + 1.5, COAST && n.lat < 0 ? SEA_BLEND : BLEND, n.d);
@@ -247,5 +254,5 @@ export function buildTrack(route = 0, real = null) {
   }
 
   // off(i): a sample of a hill climb's hidden way back, where nothing is built
-  return { N, px, py, pz, length, spacing: length / N, nearest, nearestExact, heightFrom, groundHeight, climb, off };
+  return { N, px, py, pz, length, spacing: length / N, nearest, nearestExact, heightFrom, groundHeight, climb, off, route, addBed(f) { beds.push(f); } };
 }

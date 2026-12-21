@@ -8,6 +8,8 @@ import { ROAD_HALF, WATER_Y, WORLD_RADIUS, COAST, THEME, URBAN, FOREST, TEA, smo
 import { buildCity } from './city.js';
 import { buildKerala, palmParts } from './kerala.js';
 import { buildLandmarks } from './landmarks.js';
+import { buildRailway } from './railway.js';
+import { buildBumps } from './bumps.js';
 const LIFT = THEME === 'snow' ? 60 : 0;          // how much higher the snowy pass is than the other routes
 import { buildCoast } from './coast.js';
 import { buildPlaces } from './places.js';
@@ -1099,17 +1101,21 @@ export async function buildWorld(scene, track, renderer) {
   const snap = new THREE.Vector3();
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  // the railway first: the ground is shaped round it, and nothing is built on the line
+  const colliders = createColliders();
+  const railway = buildRailway(track, roadInfo(track), colliders, track.route);
+  scene.add(railway.group);
+  const bumps = buildBumps(track, roadInfo(track));
   const terrain = buildTerrain(track, assets);
   scene.add(terrain);
   const info = roadInfo(track);
   const line = racingLine(info, track.N, track.spacing);
   const roadGroup = buildRoad(track, assets, maxAniso, line);
   const puddles = roadGroup.userData.puddles;
-  scene.add(roadGroup);
+  scene.add(roadGroup, bumps.group);
   scene.add(buildShoulders(track, assets.photo));
   scene.add(buildStartLine(track));
   // Order matters: the village marks out no-build zones that trees, rocks and grass respect.
-  const colliders = createColliders();
   const knock = [];                 // things beside the road that can be knocked over (see wreck.js)
   const villages = buildVillages(track, info, colliders, assets.photo);
   const coast = COAST ? buildCoast(track, info, colliders, villages.userData.centres, assets.photo) : null;
@@ -1177,7 +1183,7 @@ export async function buildWorld(scene, track, renderer) {
     seaAt(i) { return coast ? Math.max(0.3, Math.min(1, 1.15 - (track.py[i] - WATER_Y) / 34)) : 0; },
     envMap: assets.envMap,
     sunDir: assets.sunDir,
-    colliders, knock, rails, info, grass, sun, trackside, roadside, villages: villages.userData.centres,
+    colliders, knock, rails, railway, bumps, info, grass, sun, trackside, roadside, villages: villages.userData.centres,
     // evening: dim blue light, dark sky, lit windows
     // time: 0 day, 1 evening, 2 night. weather: 0 clear, 1 rain, 2 fog.
     // t: 0 day .. 1 evening .. 2 night, any value between. weather: 0 clear, 2 fog.
@@ -1205,6 +1211,7 @@ export async function buildWorld(scene, track, renderer) {
       if (city) city.userData.setNight(Math.min(1, Math.max(0, (t - 0.25) * 2.5)));
       if (kerala) kerala.userData.setNight(Math.min(1, Math.max(0, (t - 0.3) * 2.5)));
       if (landmarks) landmarks.userData.setNight(Math.min(1, Math.max(0, (t - 0.3) * 2.5)));
+      railway.setNight(Math.min(1, Math.max(0, (t - 0.3) * 2.5)));
       if (THEME === 'desert') scene.fog.color.lerp(new THREE.Color('#e9cfa6').multiplyScalar(mix([1, 0.08, 0.03]) * dim), 0.45);
       if (THEME === 'city') scene.fog.color.lerp(new THREE.Color(night > 0.5 ? '#3b2c22' : '#c9ccd2').multiplyScalar(mix([1, 0.12, 0.06]) * dim), 0.4);
       const clear = fog || snowing ? 0 : 1 - Math.min(1, rain * 1.4);

@@ -183,3 +183,81 @@ export function makeCart(k) {
     anim(dt, v) { step += dt * v * 2.2; legs.forEach((l, i) => { l.rotation.x = Math.sin(step + (i % 4 === 0 || i % 4 === 3 ? 0 : Math.PI)) * Math.min(0.3, v * 0.14); }); },
   };
 }
+
+// ---------- a scooter or a small motorbike, with its rider (and now and then someone riding pillion) ----------
+const SCOOT = ['#b3261e', '#1f4fa0', '#f4f1ea', '#2b2b2b', '#2e7d32', '#8a8f94', '#e6a817'];
+export function makeScooter(k) {
+  const car = new THREE.Group(), body = std({ color: SCOOT[k % SCOOT.length], metalness: 0.3, roughness: 0.4 });
+  const dark = std({ color: '#1b1b1b', roughness: 0.8 }), chrome = std({ color: '#b8bcc2', metalness: 0.8, roughness: 0.3 });
+  const add = (g, m, p = car) => { const o = new THREE.Mesh(g, m); o.castShadow = true; p.add(o); return o; };
+  const bike = k % 3 === 0;                         // every third a motorbike, the rest scooters
+  const wheels = [wheel(0.27, 0.11, 0, 0.27, 0.62), wheel(0.27, 0.11, 0, 0.27, -0.6)];
+  car.add(...wheels);
+  if (bike) {
+    add(new THREE.BoxGeometry(0.26, 0.26, 0.55).translate(0, 0.78, 0.18), body);      // the tank
+    add(new THREE.BoxGeometry(0.3, 0.3, 0.45).translate(0, 0.52, -0.05), dark);       // the engine
+    add(new THREE.BoxGeometry(0.26, 0.09, 0.6).translate(0, 0.86, -0.32), dark);       // the seat
+    add(new THREE.CylinderGeometry(0.04, 0.04, 0.8, 6).rotateX(Math.PI / 2).translate(0.15, 0.36, -0.35), chrome);
+  } else {
+    add(new THREE.BoxGeometry(0.36, 0.42, 0.8).translate(0, 0.52, -0.25), body);       // the rear body
+    add(new THREE.BoxGeometry(0.3, 0.06, 0.42).translate(0, 0.33, 0.28), body);         // the floor
+    add(new THREE.BoxGeometry(0.34, 0.68, 0.12).rotateX(-0.25).translate(0, 0.62, 0.55), body);   // the leg shield
+    add(new THREE.BoxGeometry(0.3, 0.1, 0.62).translate(0, 0.79, -0.25), dark);
+  }
+  add(new THREE.CylinderGeometry(0.025, 0.025, 0.62, 6).rotateZ(Math.PI / 2).translate(0, 1.08, 0.48), dark);   // handlebar
+  add(new THREE.CylinderGeometry(0.03, 0.03, 0.62, 6).rotateX(-0.35).translate(0, 0.78, 0.58), chrome);
+  const lights = lamps(car, [[0, 0.98, 0.66, 0.07]], [[0, 0.75, -0.66, 0.12, 0.05]]);
+  // the rider, in a helmet, and sometimes a passenger behind
+  const riders = [];
+  for (const [z, who] of [[-0.18, k * 5 + 1], ...(k % 4 === 1 ? [[-0.52, k * 5 + 2]] : [])]) {
+    const d = dress(who), m = (c) => std({ color: c, roughness: 0.8 });
+    const r = new THREE.Group(); r.position.set(0, 0.86, z); car.add(r);
+    add(new THREE.BoxGeometry(0.36, 0.55, 0.24).rotateX(0.18).translate(0, 0.34, 0), m(d.top), r);
+    for (const x of [-0.13, 0.13]) add(new THREE.BoxGeometry(0.12, 0.13, 0.5).translate(x, -0.02, 0.14), m(d.low), r);
+    add(new THREE.SphereGeometry(0.115, 10, 8).translate(0, 0.74, 0.05), m(d.skin), r);
+    if (z > -0.3 || k % 2) add(new THREE.SphereGeometry(0.14, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62).translate(0, 0.76, 0.04), std({ color: ['#111', '#c8281e', '#f4f1ea', '#1f4fa0'][k % 4], roughness: 0.3 }), r);   // helmet
+    else add(new THREE.SphereGeometry(0.118, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.76, 0.03), m(d.hair), r);
+    for (const x of [-0.2, 0.2]) add(new THREE.BoxGeometry(0.08, 0.08, 0.5).rotateX(-0.6).translate(x, 0.36, 0.2), m(d.woman ? d.skin : d.top), r);
+    riders.push(r);
+  }
+  return { car, wheels, lights, dims: { noseZ: 0.85, tailZ: -0.85, halfW: 0.4, top: 1.7 }, wheelR: 0.27, cruise: 11 + (k % 4) * 1.2, kind: 'bike' };
+}
+
+// ---------- a cow: the humped white or grey cattle of the south, who stand and lie about the road ----------
+const COW = ['#ece8de', '#d9d4c8', '#b9b2a4', '#8f877a', '#6e5a48'];
+export function makeCow(k) {
+  const car = new THREE.Group(), hide = std({ color: COW[k % COW.length], roughness: 0.9 });
+  const horn = std({ color: k % 2 ? '#c03a2b' : '#3a3530', roughness: 0.5 }), dark = std({ color: '#2a2622', roughness: 0.9 });
+  const add = (g, m, p = car, sh = true) => { const o = new THREE.Mesh(g, m); o.castShadow = sh; p.add(o); return o; };
+  const bodyG = new THREE.Group(); car.add(bodyG);
+  add(new THREE.CapsuleGeometry(0.32, 1.05, 4, 10).rotateX(Math.PI / 2).translate(0, 1.0, 0), hide, bodyG);
+  add(new THREE.SphereGeometry(0.22, 10, 8).translate(0, 1.33, 0.45), hide, bodyG);                       // hump
+  add(new THREE.BoxGeometry(0.06, 0.42, 0.5).translate(0, 0.72, 0.62), hide, bodyG, false);               // dewlap
+  const head = new THREE.Group(); head.position.set(0, 1.15, 0.95); bodyG.add(head);
+  add(new THREE.BoxGeometry(0.24, 0.26, 0.48).rotateX(0.7).translate(0, -0.05, 0.12), hide, head);
+  add(new THREE.BoxGeometry(0.2, 0.1, 0.12).translate(0, -0.26, 0.32), dark, head, false);                 // muzzle
+  for (const s of [-1, 1]) {
+    add(new THREE.ConeGeometry(0.035, 0.3, 6).rotateZ(-s * 0.35).translate(s * 0.12, 0.22, 0), horn, head, false);
+    add(new THREE.BoxGeometry(0.16, 0.05, 0.08).translate(s * 0.18, 0.06, 0.02), hide, head, false);         // ears
+  }
+  add(new THREE.CylinderGeometry(0.02, 0.025, 0.7, 5).rotateX(0.15).translate(0, 0.72, -0.78), hide, bodyG, false);   // tail
+  const legs = [];
+  for (const [lx, lz] of [[-0.17, 0.5], [0.17, 0.5], [-0.17, -0.5], [0.17, -0.5]]) {
+    const l = new THREE.Group(); l.position.set(lx, 0.82, lz); bodyG.add(l);
+    add(new THREE.CylinderGeometry(0.07, 0.05, 0.82, 6).translate(0, -0.41, 0), hide, l);
+    legs.push(l);
+  }
+  let step = 0, lie = 0;
+  return {
+    car, wheels: [], lights: { set() {} }, dims: { noseZ: 1.15, tailZ: -0.85, halfW: 0.4, top: 1.5 }, wheelR: 1, cruise: 0, kind: 'cow',
+    // v: walking speed; lying: 0 standing .. 1 lying down
+    anim(dt, v, lying = 0) {
+      step += dt * (0.8 + v * 4);
+      lie += Math.max(-dt * 0.6, Math.min(dt * 0.6, lying - lie));
+      bodyG.position.y = -0.62 * lie;
+      legs.forEach((l, i) => { l.rotation.x = lie > 0.05 ? (i < 2 ? -1.3 : 1.3) * lie : Math.sin(step * 3 + (i === 0 || i === 3 ? 0 : Math.PI)) * Math.min(0.35, v * 0.6); });
+      head.rotation.x = v < 0.05 && lie < 0.5 ? 0.25 + Math.sin(step * 0.7) * 0.25 : 0;       // grazing: the head goes down now and then
+      head.rotation.y = Math.sin(step * 0.31) * 0.3;
+    },
+  };
+}

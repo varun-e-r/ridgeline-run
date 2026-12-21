@@ -130,6 +130,13 @@
     body.menu #power, body.replay #power, body.results #power { display: none; }
     #count { position: fixed; left: 50%; top: 30%; transform: translate(-50%, -50%); font-size: 140px; font-weight: 800; text-shadow: 0 6px 30px rgba(0,0,0,0.6); pointer-events: none; opacity: 0; transition: opacity 0.15s; }
     #count.show { opacity: 1; }
+    #chBox { position: fixed; inset: 0; display: none; place-items: center; z-index: 8; background: rgba(8,12,16,0.6); }
+    #chBox.show { display: grid; }
+    #chBox > div { width: min(360px, 88vw); max-height: 94dvh; overflow-y: auto; box-sizing: border-box; text-align: center; background: rgba(12,18,24,0.94); border: 1px solid rgba(255,255,255,0.14); border-radius: 16px; padding: 18px 20px; color-scheme: dark; }
+    #chQr { width: min(300px, 70vw, 52dvh); height: auto; aspect-ratio: 1; background: #fff; border-radius: 8px; image-rendering: pixelated; }
+    #chBox .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+    #chBox button { font: inherit; color: #fff; background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.2); border-radius: 10px; padding: 10px; cursor: pointer; }
+    #chBox button:hover { background: rgba(255,255,255,0.16); }
     #results { position: fixed; inset: 0; display: none; place-items: center; z-index: 3; background: rgba(8,12,16,0.45); }
     #results.show { display: grid; }
     #resultsBox { width: min(420px, 86vw); background: rgba(12,18,24,0.86); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.14); border-radius: 16px; padding: 22px 26px; }
@@ -217,6 +224,8 @@
   #fsBtn:hover { background: rgba(255,255,255,0.15); }
   #fsHint, #turnHint { display: none; margin-top: 10px; font-size: 13px; line-height: 1.5; padding: 9px 12px; border-radius: 10px; background: rgba(255,179,71,0.16); border: 1px solid rgba(255,179,71,0.5); }
   #fsHint.show { display: block; }
+  #appMsg { display: none; margin-top: 10px; font-size: 13px; line-height: 1.5; padding: 9px 12px; border-radius: 10px; background: rgba(90,170,255,0.16); border: 1px solid rgba(90,170,255,0.45); }
+  #appMsg.bad { background: rgba(255,90,60,0.16); border-color: rgba(255,90,60,0.5); }
   body.touch.portrait #turnHint { display: block; }
   #turnHint.nudge { animation: nudge 0.5s; }
   @keyframes nudge { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
@@ -426,6 +435,8 @@
       <div class="row" id="chRow" style="margin-top:8px;display:none"><button id="chSend">Send a challenge<small>Your best lap and ghost, as a link</small></button><button id="chDrop">Stop the challenge<small>Back to your own ghost</small></button></div>
       <div id="turnHint">Turn your phone sideways to drive.</div>
       <div id="fsRow"><button id="fsBtn">Full screen</button></div>
+      <div class="row" id="appRow" style="margin-top:8px"><button id="appInstall">Install the app<small>Its own icon, full screen</small></button><button id="appSave">Save for offline play<small>About 42 MB</small></button></div>
+      <div id="appMsg" role="status"></div>
       <div id="fsHint">This browser cannot go full screen from a button. Tap Share, then <b>Add to Home Screen</b>, and open the game from that icon: it then fills the whole screen.</div>
       <div id="menuKeys">
         <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive &nbsp; <kbd>Space</kbd> handbrake &nbsp; <kbd>C</kbd> camera<br>
@@ -455,6 +466,13 @@
   <div id="wheelSetup"><div>
     <small id="wheelStep"></small><p id="wheelText"></p><p id="wheelExtra"></p>
     <div class="row"><button id="wheelSkip">Skip this one</button><button id="wheelCancel">Cancel</button></div>
+  </div></div>
+  <div id="chBox" role="dialog" aria-label="Challenge link"><div>
+    <h2 style="margin:0 0 4px">Challenge a friend</h2>
+    <p id="chText" style="margin:0 0 10px;opacity:.8;font-size:14px"></p>
+    <canvas id="chQr" width="300" height="300" aria-label="QR code of the challenge link"></canvas>
+    <p id="chQrHint" style="margin:6px 0 10px;font-size:13px;opacity:.75"></p>
+    <div class="row"><button id="chCopy">Copy link</button><button id="chShare">Share…</button><button id="chClose">Close</button></div>
   </div></div>
   <div id="results">
     <div id="resultsBox">

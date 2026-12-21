@@ -11,7 +11,9 @@ import { createOnline } from './online.js';
 import { createBattle, POWERS, LIVES } from './battle.js';
 import { createCareer, UPGRADES, GOALS, EVENTS, TOP } from './career.js';
 import { createStyle } from './style.js';
-import { packChallenge, unpackChallenge } from './challenge.js';
+import { packChallenge, unpackChallenge, toDigits } from './challenge.js';
+import { setupOffline } from './offline.js';
+import { qrcode } from 'qrcode-generator';
 import { buildTrack } from './track.js';
 import { buildWorld } from './world.js';
 import { createCar } from './car.js';
@@ -99,6 +101,7 @@ scene.add(car.mesh);
 const effects = createEffects(scene);
 const race = createRace(scene, track, world.info, world.envMap);
 const traffic = createTraffic(scene, track, world.info, world.envMap);
+traffic.setGates(world.railway.gates); traffic.setBumps(world.bumps.list);
 const police = createPolice(scene, track, world.info, world.envMap);
 const rainFx = createRain(scene);
 const snowFx = createSnow(scene);
@@ -217,6 +220,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (e.code === 'Enter' && ending && !ending.away && ending.t > 1.5 && later && !resultsOpen && !menuOpen) { later.t = 0; return; }   // skips the arrest
   if (pads.busy) { if (e.code === 'Escape') pads.stopWizard(); return; }
+  if (document.getElementById('chBox').classList.contains('show')) { if (e.code === 'Escape') document.getElementById('chBox').classList.remove('show'); return; }
   audio.start();
   if (photo.on) { if (e.code === 'Enter') photo.save(); else if (e.code === 'KeyF' || e.code === 'Escape') photo.set(false); return; }
   if (replay.playing && (e.code === 'Escape' || e.code === 'Enter' || e.code === 'KeyS')) {
@@ -296,6 +300,7 @@ document.addEventListener('webkitfullscreenchange', syncFullscreen);
 document.getElementById('fsBtn').addEventListener('click', toggleFullscreen);
 document.getElementById('fsTouch').addEventListener('click', toggleFullscreen);   // a click, not a touch-down: browsers only allow full screen from a finished tap
 syncFullscreen();
+setupOffline({ note: (t) => note(t) });
 
 // A phone held upright: the menu works, but driving waits until it is turned sideways.
 const portraitQuery = window.matchMedia('(orientation: portrait)');
@@ -488,10 +493,41 @@ async function chSend() {
   const url = `${location.origin}${location.pathname}#ch=${code}`;
   const text = `Beat my ${fmt(lap.best)} on ${ROUTES[route].name} in Ridgeline Run`;
   window.__chLink = url;
-  try { if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ title: 'Ridgeline Run challenge', text, url }); note('Challenge sent'); return; } } catch (e) { if (e?.name === 'AbortError') return; }
-  try { await navigator.clipboard.writeText(`${text}: ${url}`); note('Challenge link copied — paste it to a friend'); }
-  catch { prompt('Copy this link and send it to a friend', url); }
+  showChallenge(url, text);
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) return;   // phones: the Share… button opens the phone's own list
+  try { await navigator.clipboard.writeText(`${text}: ${url}`); note('Challenge link copied — paste it to a friend, or let them scan the code'); } catch { /* the box still shows Copy link */ }
 }
+// The box: a QR code a friend can scan from this screen with their phone camera, and the link.
+function showChallenge(url, text) {
+  const box = document.getElementById('chBox'), cv = document.getElementById('chQr'), hint = document.getElementById('chQrHint');
+  document.getElementById('chText').textContent = text;
+  let qr = null;
+  // the code part as digits, which QR codes hold more tightly (see challenge.js)
+  const code = url.slice(url.indexOf('#ch=') + 4), digits = toDigits(code);
+  try { qr = qrcode(0, 'L'); if (digits) { qr.addData(url.slice(0, url.indexOf('#ch=') + 4), 'Byte'); qr.addData(digits.slice(0, 1).replace('n', 'N'), 'Alphanumeric'); qr.addData(digits.slice(1), 'Numeric'); } else qr.addData(url, 'Byte'); qr.make(); } catch { qr = null; }    // too long for any QR code
+  cv.style.display = qr ? '' : 'none';
+  if (qr) {
+    const m = qr.getModuleCount(), q = 4, cell = Math.max(2, Math.floor(600 / (m + q * 2)));
+    cv.width = cv.height = cell * (m + q * 2);
+    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.fillStyle = '#000';
+    for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) if (qr.isDark(r, c)) g.fillRect((c + q) * cell, (r + q) * cell, cell, cell);
+    hint.textContent = 'Your friend points their phone camera at this code to open the challenge.';
+  } else hint.textContent = 'This lap is too long for a QR code: send the link instead.';
+  document.getElementById('chShare').style.display = navigator.share ? '' : 'none';
+  box.dataset.url = url; box.dataset.text = text;
+  box.classList.add('show');
+}
+document.getElementById('chClose').addEventListener('click', () => document.getElementById('chBox').classList.remove('show'));
+document.getElementById('chBox').addEventListener('click', (e) => { if (e.target.id === 'chBox') e.currentTarget.classList.remove('show'); });
+document.getElementById('chCopy').addEventListener('click', async () => {
+  const b = document.getElementById('chBox');
+  try { await navigator.clipboard.writeText(`${b.dataset.text}: ${b.dataset.url}`); note('Challenge link copied'); }
+  catch { prompt('Copy this link and send it to a friend', b.dataset.url); }
+});
+document.getElementById('chShare').addEventListener('click', async () => {
+  const b = document.getElementById('chBox');
+  try { await navigator.share({ title: 'Ridgeline Run challenge', text: b.dataset.text, url: b.dataset.url }); note('Challenge sent'); } catch { /* closed without sending */ }
+});
 function chDrop() { challenge = null; localStorage.removeItem(CH_KEY); ghost.load(); syncMenu(); note('Challenge stopped — racing your own ghost again'); }
 
 // ---------- ghost: a see-through copy of the car replaying your best lap ----------
@@ -1754,6 +1790,24 @@ const STEP = 1 / 60;
 let last = performance.now();
 let acc = 0;
 let wrongWay = 0, tellSkip = 0;
+// Trains: they run whatever you do. The bell rings at a crossing, the horn sounds before it, and a
+// train hits very hard.
+let railHitT = 0, bellT = 0, gateNoteT = 0;
+function railStep(dt) {
+  const r = world.railway.update(dt, car.state);
+  railHitT -= dt; bellT -= dt; gateNoteT -= dt;
+  audio.rumble(menuOpen ? 0 : r.rumble);
+  if (r.horn) audio.trainHorn(r.horn);
+  if (r.bell > 0 && bellT <= 0 && !menuOpen) { audio.bell(r.bell); bellT = 0.5; }
+  if (r.hit && railHitT <= 0) {
+    railHitT = 1.2;
+    const s = car.state; car.touchN = r.hitN;
+    s.vx = r.hitN[0] * 9 + s.vx * 0.2; s.vz = r.hitN[1] * 9 + s.vz * 0.2;
+    knock(r.hit); car.hurtBy?.(0.25);
+    note('Hit by a train!');
+  }
+  if (r.through && gateNoteT <= 0) { gateNoteT = 6; note('Through a closed level crossing!'); }
+}
 function knock(impact) {
   if (impact <= 1) return;
   shake = Math.min(1.5, shake + impact * 0.1);
@@ -1807,6 +1861,8 @@ function tick(dt, inp) {
     else if (o.out && Math.random() < dt * 9) effects.emit(o.x + o.fx * 1.4, o.y + 0.8, o.z + o.fz * 1.4, 0.3, 1.3, 0.2, 0.6, 2.2, 0, 0.35);
   }
   if (traffic.active) { const q = traffic.update(dt, car, police.active && police.state === 'chase' ? police.cars : null); knock(q.impact); if (q.horn) audio.horn(q.horn); }
+  railStep(dt);
+  { const v = world.bumps.update(car.state); if (v > 13) { shake = Math.min(1.5, shake + v * 0.03); note(`Speed breaker! ${Math.round(v * 3.6)} km/h is too fast for it`); } }
   if (police.active) {
     const p = police.update(dt, car, heli.spotting, traffic.cars);
     if (police.state === 'chase' && !heli.active && police.level >= 2) {
