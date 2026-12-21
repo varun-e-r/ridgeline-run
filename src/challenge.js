@@ -4,7 +4,8 @@
 //
 // Layout before packing: "RR1", route, car, name length, name (UTF-8), time (float), sample count,
 // the first sample in full, then each following sample as small differences.
-const MAGIC = [82, 82, 49];
+const MAGIC = [82, 82, 50];                    // "RR2": every second sample is sent, the rest filled in on arrival
+const OLD = [82, 82, 49];
 const Q = 10, QY = 1000;                       // positions to 10 cm, heading to a thousandth of a radian
 
 function writer() {
@@ -44,14 +45,15 @@ export async function packChallenge({ route, car, name, time, data }) {
   const nm = new TextEncoder().encode(String(name || '').slice(0, 16));
   w.byte(nm.length); nm.forEach((v) => w.byte(v));
   w.f32(time);
-  const n = Math.floor(data.length / 5);
+  const all = Math.floor(data.length / 5), n = Math.ceil(all / 2);
   w.varint(n);
   let px = 0, py = 0, pz = 0, pa = 0, pi = 0;
-  for (let k = 0; k < n; k++) {
+  for (let j = 0; j < n; j++) {
+    const k = Math.min(all - 1, j * 2);
     const x = Math.round(data[k * 5] * Q), y = Math.round(data[k * 5 + 1] * Q), z = Math.round(data[k * 5 + 2] * Q);
     let a = Math.round(data[k * 5 + 3] * QY);
     const i = Math.round(data[k * 5 + 4]);
-    if (k) { let da = a - pa; const T = Math.round(2 * Math.PI * QY); da = ((da % T) + T + T / 2) % T - T / 2; a = pa + da; }
+    if (j) { let da = a - pa; const T = Math.round(2 * Math.PI * QY); da = ((da % T) + T + T / 2) % T - T / 2; a = pa + da; }
     w.varint(x - px); w.varint(y - py); w.varint(z - pz); w.varint(a - pa); w.varint(i - pi);
     px = x; py = y; pz = z; pa = a; pi = i;
   }
@@ -67,19 +69,29 @@ export async function unpackChallenge(code) {
     if (kind === 'z') bytes = await squash(bytes, true);
     else if (kind !== 'u') return null;
     const r = reader(bytes);
-    if (MAGIC.some((v) => r.byte() !== v)) return null;
+    const head = [r.byte(), r.byte(), r.byte()];
+    const two = MAGIC.every((v, k) => head[k] === v);
+    if (!two && OLD.some((v, k) => head[k] !== v)) return null;
     const route = r.byte(), car = r.byte();
     const name = new TextDecoder().decode(r.bytes(r.byte())).replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 16) || 'A friend';
     const time = r.f32();
     const n = r.varint();
-    if (!(n >= 50 && n < 40000) || !(time > 5 && time < 3600)) return null;
-    const data = new Array(n * 5);
+    if (!(n >= 25 && n < 40000) || !(time > 5 && time < 3600)) return null;
+    let data = new Array(n * 5);
     let x = 0, y = 0, z = 0, a = 0, i = 0;
     for (let k = 0; k < n; k++) {
       x += r.varint(); y += r.varint(); z += r.varint(); a += r.varint(); i += r.varint();
       data[k * 5] = x / Q; data[k * 5 + 1] = y / Q; data[k * 5 + 2] = z / Q; data[k * 5 + 3] = a / QY; data[k * 5 + 4] = i;
     }
-    if (data.some((v) => !Number.isFinite(v))) return null;
+    if (two) {                                   // fill in the samples between: halfway along each step
+      const full = new Array((2 * n - 1) * 5);
+      for (let k = 0; k < n; k++) {
+        for (let f = 0; f < 5; f++) full[k * 10 + f] = data[k * 5 + f];
+        if (k < n - 1) for (let f = 0; f < 5; f++) full[k * 10 + 5 + f] = (data[k * 5 + f] + data[k * 5 + 5 + f]) / 2;
+      }
+      data = full;
+    }
+    if (data.length < 250 || data.some((v) => !Number.isFinite(v))) return null;
     return { route, car, name, time, data };
   } catch { return null; }
 }

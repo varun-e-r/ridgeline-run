@@ -65,9 +65,10 @@ const ROUTE_KEY = 'ridgeline-run.route';
 const CH_KEY = 'ridgeline-run.challenge';
 let challenge = null, chFresh = false;
 {
-  const q = new URLSearchParams(location.search), code = q.get('ch');
+  // the link carries it after '#', which never goes to the server (a long address is refused there)
+  const q = new URLSearchParams(location.search), hash = /^#ch=(.+)$/.exec(location.hash), code = hash ? hash[1] : q.get('ch');
   if (code !== null) {
-    q.delete('ch'); history.replaceState(null, '', location.pathname + (q.size ? `?${q}` : '') + location.hash);
+    q.delete('ch'); history.replaceState(null, '', location.pathname + (q.size ? `?${q}` : '') + (hash ? '' : location.hash));
     const c = await unpackChallenge(code);
     if (c && ROUTES[c.route] && !q.has('room')) {
       localStorage.setItem(CH_KEY, code); localStorage.setItem(ROUTE_KEY, String(c.route)); localStorage.setItem('ridgeline-run.mode2', '2');
@@ -484,7 +485,7 @@ async function chSend() {
   let name = (localStorage.getItem('ridgeline-run.name') || '').trim();
   if (!name) { name = (prompt('Your name, so your friend knows who sent it', '') || '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 16); if (name) localStorage.setItem('ridgeline-run.name', name); }
   const code = await packChallenge({ route, car: car.index, name: name || 'A friend', time: lap.best, data });
-  const url = `${location.origin}${location.pathname}?ch=${code}`;
+  const url = `${location.origin}${location.pathname}#ch=${code}`;
   const text = `Beat my ${fmt(lap.best)} on ${ROUTES[route].name} in Ridgeline Run`;
   window.__chLink = url;
   try { if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ title: 'Ridgeline Run challenge', text, url }); note('Challenge sent'); return; } } catch (e) { if (e?.name === 'AbortError') return; }
@@ -2082,6 +2083,7 @@ car.setSetup(setup);
 ghost.load();
 el('chSend').addEventListener('click', () => { chSend(); });
 el('chDrop').addEventListener('click', chDrop);
+window.addEventListener('hashchange', () => { if (/^#ch=/.test(location.hash)) location.reload(); });   // a challenge link pasted into an open game
 if (chFresh && chOn()) setTimeout(() => note(`${challenge.name} challenges you: ${fmt(challenge.time)} on ${ROUTES[route].name}`), 600);
 setQuality([0, 1, 2, 3].includes(quality) ? quality : 2);
 applyLook(time, weather);
