@@ -38,6 +38,15 @@ for (const [name, width, height, touch] of [
             found.push(`${where} scrolls`);
         }
       }
+      // the choices that only show for races with friends
+      document.querySelector('#menuTabs [data-tab="event"]').click();
+      document.querySelector('[data-open="friends"]').click();
+      for (const event of [12, 5]) {
+        document.querySelector(`#modeRow [data-v="${event}"]`).click();
+        if (body.scrollWidth > body.clientWidth) found.push(`event ${event} runs off the side`);
+        if (body.scrollHeight > body.clientHeight + 1)
+          found.push(`event ${event} scrolls by ${body.scrollHeight - body.clientHeight}`);
+      }
       return found;
     });
     expect(tooBig).toEqual([]);

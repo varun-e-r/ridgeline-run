@@ -2,6 +2,7 @@
 // the nitro on turns the other car round. Your rivals play by the same rules as you. Online, every
 // player's own computer decides what happens to their car, and tells the others.
 import * as THREE from 'three';
+import { LIVES } from '../online/kinds.js';
 
 export const POWERS = {
   shock: {
@@ -67,8 +68,6 @@ const DRONE_REACH = 170,
   PUFFS = 9,
   HOP = 5.2,
   HIGH = 0.3;
-export const LIVES = 4; // hits a car can take when the last one running wins
-
 // game: { car, race, note, say(text), fx(kind, loud), emit, shake(k), send(a), myN(), inside(), changed() }
 export function createBattle(scene, track, info, game) {
   const { N, px, pz } = track,
@@ -279,6 +278,11 @@ export function createBattle(scene, track, info, game) {
   });
   const me = { you: true, name: 'You', b: fresh(), hits: 0, taken: 0 };
 
+  // two players on one screen: player 2 is among the rivals, but drives a car like yours (c.wheels)
+  const wheels = (c) => (c.you ? car : c.two ? c.wheels : null);
+  const pair = () => !!race.rivals[0]?.two;
+  const nameOf = (c) => (c.you && pair() ? 'Player 1' : c.name);
+
   // Everyone in the race looks the same from here: where they are, how they move, and their state b.
   function mine() {
     const s = car.state;
@@ -294,13 +298,20 @@ export function createBattle(scene, track, info, game) {
   }
   function other(r) {
     r.b ??= fresh();
+    if (r.two) {
+      const s = r.wheels.state;
+      for (const k of ['x', 'y', 'z', 'vx', 'vz', 'lat']) r[k] = s[k];
+      r.fx = Math.sin(s.yaw);
+      r.fz = Math.cos(s.yaw);
+      return r;
+    }
     r.vx = r.net && !r.stale ? r.net.vx : r.fx * r.v;
     r.vz = r.net && !r.stale ? r.net.vz : r.fz * r.v;
     return r;
   }
   const all = () => [mine(), ...race.rivals.map(other)];
   const free = (c) => !c.done && !c.out && !(c.ko > 0);
-  const high = (c) => (c.you ? car.state.air : c.hop || 0); // how far off the road: above most things that can hit it
+  const high = (c) => wheels(c)?.state.air ?? (c.hop || 0); // how far off the road: above most things that can hit it
   const local = (c) => c.you || !c.remote; // this computer decides what happens to it
   const teamOf = (c) => (c.you ? race.mine.team : c.team);
   const mates = (a, b) => !!a && !!b && a !== b && teamOf(a) !== undefined && teamOf(a) === teamOf(b); // red v blue: your own side cannot hurt you
@@ -313,7 +324,11 @@ export function createBattle(scene, track, info, game) {
     clock = 0;
     lives = race.rule === 'last' ? LIVES : 0;
     for (const c of crates) c.away = 0;
-    for (const r of race.rivals) r.b = fresh();
+    for (const r of race.rivals) {
+      r.b = fresh();
+      r.b.safe = 3;
+      r.hits = r.taken = 0;
+    }
     me.b = fresh();
     me.hits = me.taken = 0;
     me.b.safe = 3;
@@ -328,8 +343,9 @@ export function createBattle(scene, track, info, game) {
     oils = [];
     drones = [];
     clouds = [];
-    game.blind(0);
+    game.blind(0, 0);
     car.whirl = 0;
+    for (const r of race.rivals) if (r.two) r.wheels.whirl = 0;
     me.b = fresh();
     race.guide = race.onTouch = null;
     for (const r of rings) {
@@ -369,15 +385,15 @@ export function createBattle(scene, track, info, game) {
     });
     if (c.you) {
       game.send([ACT.crate, crate.k]);
-      game.fx('pick', 1);
     }
+    if (wheels(c)) game.fx('pick', 1);
     if (c.b.item) return;
     c.b.item = draws(c);
     const [a, b] = WAIT[level] ?? WAIT[1];
     c.b.wait = a + Math.random() * (b - a);
     if (c.you) game.changed();
   }
-  const loud = (c) => Math.max(0, 1 - Math.hypot(c.x - car.state.x, c.z - car.state.z) / 110);
+  const loud = (c) => (c.two ? 1 : Math.max(0, 1 - Math.hypot(c.x - car.state.x, c.z - car.state.z) / 110));
   function ahead(c, reach = LEECH_REACH) {
     let best = null,
       gap = reach;
@@ -413,7 +429,7 @@ export function createBattle(scene, track, info, game) {
     } else if (kind === 'leech') {
       const t = ahead(c);
       if (!t) {
-        if (c.you) game.note('Nobody close enough in front to steal from');
+        if (wheels(c)) game.note('Nobody close enough in front to steal from');
         return false;
       }
       leech(c, t);
@@ -421,7 +437,7 @@ export function createBattle(scene, track, info, game) {
     } else if (kind === 'drone') {
       const t = ahead(c, DRONE_REACH);
       if (!t) {
-        if (c.you) game.note('Nobody close enough in front for the drone');
+        if (wheels(c)) game.note('Nobody close enough in front for the drone');
         return false;
       }
       launch(c, t);
@@ -434,10 +450,11 @@ export function createBattle(scene, track, info, game) {
       if (c.you) game.send([ACT.smoke, Math.round(x * 100), Math.round(z * 100)]);
     } else if (kind === 'hop') {
       if (high(c) > 0) return false;
-      if (c.you) {
-        car.state.rise = HOP;
-        car.state.air = 0.01;
-        game.send([ACT.hop]);
+      const w = wheels(c);
+      if (w) {
+        w.state.rise = HOP;
+        w.state.air = 0.01;
+        if (c.you) game.send([ACT.hop]);
       } else c.b.rise = HOP;
       game.fx('hop', loud(c));
     }
@@ -468,8 +485,8 @@ export function createBattle(scene, track, info, game) {
       shown.push({ path: d.path, t: 0 });
     });
     game.fx('drone', loud(c));
-    if (t.you) {
-      game.note(`Drone behind you, from ${c.name}`);
+    if (wheels(t)) {
+      game.note(pair() ? `Drone behind ${nameOf(t)}` : `Drone behind you, from ${c.name}`);
       game.fx('warn', 1);
     }
   }
@@ -542,7 +559,7 @@ export function createBattle(scene, track, info, game) {
     }
     const blocked = t.b.shield > 0;
     if (!blocked) {
-      if (c.you) car.nitro = 1;
+      if (wheels(c)) wheels(c).nitro = 1;
       else c.b.surge = 2.6;
     }
     if (local(t)) strike(t, 'leech', c);
@@ -569,39 +586,46 @@ export function createBattle(scene, track, info, game) {
       });
       b.safe = 0.8;
       game.fx('block', loud(c));
-      if (c.you) game.note(`Your shield stopped ${by && !by.you ? `${by.name}` : 'it'}`);
+      if (pair()) game.note(`${nameOf(c)}'s shield held`);
+      else if (c.you) game.note(`Your shield stopped ${by && !by.you ? `${by.name}` : 'it'}`);
       else if (by?.you) game.note(`${c.name}'s shield stopped you`);
       return false;
     }
     if (way === 'leech') {
       b.drain = 2;
       b.safe = 1.5;
-      if (c.you) {
-        car.nitro = 0;
-        game.shake(0.3);
-      }
+      if (wheels(c)) wheels(c).nitro = 0;
+      if (c.you) game.shake(0.3);
     } else {
-      b.whirl = WHIRL * (c.you && car.spec.heavy ? 0.55 : 1);
+      b.whirl = WHIRL * (wheels(c)?.spec.heavy ? 0.55 : 1);
       b.side = Math.random() < 0.5 ? 1 : -1;
       b.safe = SAFE;
       b.drain = 0;
-      if (c.you) {
-        car.hurtBy(car.spec.heavy ? 0.015 : 0.04);
-        game.shake(1);
+      const w = wheels(c);
+      if (w) {
+        w.hurtBy(w.spec.heavy ? 0.015 : 0.04);
+        if (c.you) game.shake(1);
       } else {
         race.upset(c, 'whirl');
         c.power = Math.max(0.7, c.power * 0.985);
       }
       game.fx('spin', loud(c));
     }
-    if (c.you) {
+    if (pair()) {
+      c.taken++;
+      if (by && by !== c) by.hits++;
+      const n = nameOf(c);
+      game.note(
+        by && by !== c ? nameOf(by) + SAY[way][0].replace(/your\b/, `${n}’s`).replace(/\byou$/, n) : `${n} hit the oil`,
+      );
+    } else if (c.you) {
       me.taken++;
       game.note(by && !by.you ? by.name + SAY[way][0] : 'You hit the oil');
       game.send([ACT.hit, by?.n ?? (by?.you ? game.myN() : 0), WAYS.indexOf(way), oil?.id ?? 0]);
       game.changed();
     } else if (by?.you) scored(c, way);
     if (lives && way !== 'leech' && --b.hp <= 0) {
-      if (!c.you) game.note(`${c.name} is out`);
+      if (!c.you && !c.two) game.note(`${c.name} is out`);
       race.eliminate(c);
     }
     return true;
@@ -623,11 +647,14 @@ export function createBattle(scene, track, info, game) {
       nx = (b.x - a.x) / d,
       nz = (b.z - a.z) / d;
     const into = game.before ? game.before.x * nx + game.before.z * nz : a.vx * nx + a.vz * nz,
-      back = -(b.vx * nx + b.vz * nz);
-    const boosting = b.remote ? !!(b.net?.flags & 2) : b.b.surge > 0 || b.b.mad > 0;
+      was = b.two ? (game.before2 ?? { x: b.vx, z: b.vz }) : null,
+      back = was ? -(was.x * nx + was.z * nz) : -(b.vx * nx + b.vz * nz);
+    const pushing = wheels(b);
+    const boosting = b.remote ? !!(b.net?.flags & 2) : pushing ? pushing.state.boost : b.b.surge > 0 || b.b.mad > 0;
     if (into > back) {
       if (hit * (car.state.boost ? 1.8 : 1) * (car.spec.heavy ? 1.7 : 1) >= RAM) strike(b, 'ram', a);
-    } else if (hit * (boosting ? (b.remote ? 1.8 : 3) : 1) >= RAM) strike(a, 'ram', b);
+    } else if (hit * (boosting ? (b.remote || pushing ? 1.8 : 3) : 1) * (pushing?.spec.heavy ? 1.7 : 1) >= RAM)
+      strike(a, 'ram', b);
   }
 
   // ----- how the rivals fight -----
@@ -719,9 +746,11 @@ export function createBattle(scene, track, info, game) {
           ),
         0,
       );
-    game.blind(race.state === 'racing' && free(me) ? thick(me) : 0);
+    const two = racers.find((c) => c.two),
+      seen = (c) => (c && race.state === 'racing' && free(c) ? thick(c) : 0);
+    game.blind(seen(me), seen(two));
     for (const c of racers) {
-      if (!c.you) {
+      if (!wheels(c)) {
         if (c.b.rise || c.hop) {
           c.hop = (c.hop || 0) + c.b.rise * dt;
           c.b.rise -= 9.81 * dt;
@@ -759,10 +788,11 @@ export function createBattle(scene, track, info, game) {
               game.mark(gone);
             }
           }
-      if (!c.you) think(c, dt);
+      if (!wheels(c)) think(c, dt);
     }
-    if (me.b.whirl > 0) {
-      const s = car.state,
+    for (const c of racers) {
+      if (!wheels(c) || !(c.b.whirl > 0)) continue;
+      const s = wheels(c).state,
         k = 1 - 0.75 * dt;
       s.vx *= k;
       s.vz *= k;
@@ -770,11 +800,12 @@ export function createBattle(scene, track, info, game) {
         game.emit(s.x, s.y + 0.2, s.z, (Math.random() - 0.5) * 3, 0.9, (Math.random() - 0.5) * 3, 0.8, 1.2, 0, 0.4);
     }
     game.before = { x: car.state.vx, z: car.state.vz };
+    if (two) game.before2 = { x: two.wheels.state.vx, z: two.wheels.state.vz };
   }
   // what you may do with the controls: a car that is going round only rolls on
-  function input(inp) {
-    if (!on) return inp;
-    if (me.b.whirl > 0)
+  function input(inp, c = me) {
+    if (!on || !c.b) return inp;
+    if (c.b.whirl > 0)
       return {
         ...inp,
         throttle: 0,
@@ -783,7 +814,7 @@ export function createBattle(scene, track, info, game) {
         handbrake: false,
         boost: false,
       };
-    if (me.b.drain > 0) return { ...inp, throttle: inp.throttle * 0.5, boost: false };
+    if (c.b.drain > 0) return { ...inp, throttle: inp.throttle * 0.5, boost: false };
     return inp;
   }
   const angle = (b) => {
@@ -801,6 +832,7 @@ export function createBattle(scene, track, info, game) {
     if (!on) return;
     const a = angle(me.b);
     car.whirl = game.inside() ? Math.sin(a * 2) * 0.12 : a; // from the seat the world must not swing round
+    for (const r of race.rivals) if (r.two) r.wheels.whirl = angle(r.b);
     for (const c of crates) {
       const s = c.away > 0 ? Math.max(0, 1 - c.away / 0.5) : 1,
         t = clock * 1.8 + c.k;
@@ -997,7 +1029,8 @@ export function createBattle(scene, track, info, game) {
     replayStart,
     replayStep,
     replayEnd,
-    use: () => use(),
+    // who: player 2 of two on one screen, or nobody for yourself
+    use: (who) => use(who ? other(who) : undefined),
     get on() {
       return on;
     },
@@ -1017,7 +1050,13 @@ export function createBattle(scene, track, info, game) {
       return lives ? me.b.hp : 0;
     },
     get flags() {
-      return on && me.b.shield > 0 ? 4 : 0;
+      return on ? (me.b.shield > 0 ? 4 : 0) | (lives ? Math.max(0, me.b.hp) << 3 : 0) : 0;
+    },
+    set lives(v) {
+      if (lives && Number.isInteger(v) && v > 0 && v <= LIVES) me.b.hp = v;
+    }, // back after the page was loaded again
+    get full() {
+      return lives;
     },
     give(kind) {
       me.b.item = kind;

@@ -105,6 +105,14 @@ kbd {
 body.two #twoBox {
   display: block;
 }
+#kindTip {
+  font-size: 13px;
+  opacity: 0.85;
+  margin: 6px 2px 0;
+}
+#kindRow button:disabled {
+  opacity: 0.35;
+}
 #twoBox .small {
   font-size: 12px;
   opacity: 0.75;
@@ -131,6 +139,19 @@ body.duel .hud:not(#note):not(#flag) {
 .duelHud b {
   font-size: 26px;
   margin-right: 6px;
+}
+body.menu .duelHud,
+body.results .duelHud {
+  visibility: hidden;
+}
+.duelHud u {
+  color: #ffc46b;
+  text-decoration: none;
+}
+.duelHud kbd {
+  padding: 1px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 5px;
 }
 body.duel .duelHud {
   display: block;
@@ -419,6 +440,16 @@ body.online #go {
   border-color: #ffb347;
   color: #1a1206;
 }
+/* in a room: only what the room needs, with the start button always in sight */
+body.inroom #modeRow [data-part='friends'],
+body.inroom #onlineBox .field {
+  display: none;
+}
+body.inroom #onGo {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+}
 #onlineBox #onGo:hover {
   background: #ffc26b;
 }
@@ -555,12 +586,23 @@ body.race #racePos {
 body.chase #chase {
   display: block;
 }
-#blind {
+#blind,
+#blind2 {
   position: fixed;
   inset: 0;
   pointer-events: none;
   opacity: 0;
   background: radial-gradient(circle at 50% 60%, rgba(150, 156, 163, 0.8), rgba(120, 126, 133, 0.97) 70%);
+}
+body.duel #blind {
+  bottom: 50%;
+}
+#blind2 {
+  top: 50%;
+  display: none;
+}
+body.duel:not(.menu):not(.results) #blind2 {
+  display: block;
 }
 body.menu #blind,
 body.replay #blind,
@@ -667,6 +709,13 @@ body.touch #powerTip,
 body.touch #power kbd,
 body.touch #power.empty {
   display: none;
+}
+/* online, the quick messages are in the same place */
+body.onrace:not(.touch) #power {
+  bottom: 66px;
+}
+body.onrace.touch #power {
+  top: 96px;
 }
 body.menu #power,
 body.replay #power,
