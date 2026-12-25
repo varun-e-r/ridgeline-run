@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0 – 2026-12-25
+
+- New controls for phones and tablets: an accelerator and a brake that look like pedals, a wide steering pad, and proper pictures on every button.
+- A thumb can slide from left to right, or from one pedal to the other, without being lifted, and keeps its hold if it drifts off the button.
+- The ring round the nitro button shows how much is left. Buttons light up and give a light tap where the phone can vibrate.
+- The controls are larger on tablets.
+
 ## 1.2.0 – 2026-12-25
 
 - Every kind of race can be driven with friends, online and with two players on one screen: race, battle race, knockout, last car running, police pursuit, championship, time trial, and driving together.

@@ -17,6 +17,7 @@ import { createReplay } from './gameplay/replay.js';
 import { createChallengeCard } from './ui/challengeCard.js';
 import { el, fmt } from './ui/dom.js';
 import { createMenu } from './ui/menu.js';
+import { createTouch } from './ui/touch.js';
 import { createMinimap } from './ui/minimap.js';
 import { createPost } from './graphics/post.js';
 import { loadPeople, buildCrowd } from './people/people.js';
@@ -508,32 +509,20 @@ async function driveFromTouch(start) {
   }
   start();
 }
-for (const b of document.querySelectorAll('#touch [data-k]')) {
-  const code = b.dataset.k;
-  const press = (e) => {
-    e.preventDefault();
-    audio.start();
-    if (code === 'Escape') {
-      setMenu(!menuOpen);
-      return;
-    }
-    if (b.dataset.tap) {
+const touch = createTouch({
+  keys,
+  start: () => audio.start(),
+  buzz: () => {
+    if (pads.buzzOn) navigator.vibrate?.(8);
+  },
+  press(code) {
+    if (code === 'Escape') setMenu(!menuOpen);
+    else {
       window.dispatchEvent(new KeyboardEvent('keydown', { code }));
       keys.delete(code);
-      return;
     }
-    keys.add(code);
-    b.classList.add('down');
-  };
-  const release = (e) => {
-    e.preventDefault();
-    keys.delete(code);
-    b.classList.remove('down');
-  };
-  b.addEventListener('pointerdown', press);
-  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, release);
-  b.addEventListener('contextmenu', (e) => e.preventDefault());
-}
+  },
+});
 
 // Photo mode: the game stops, you look round the car with the mouse, and Enter saves a picture.
 const photo = {
@@ -901,6 +890,7 @@ function drawDial() {
   g.font = '700 40px ui-sans-serif, system-ui, sans-serif';
   g.fillStyle = '#fff';
   g.fillText(s.gear < 0 ? 'R' : s.gear === 0 ? 'N' : String(s.gear), c, c + 118);
+  touch.nitro(car.nitro);
   // nitro bottle: a blue bar that empties as you use it
   g.fillStyle = 'rgba(255,255,255,0.16)';
   g.fillRect(c - 46, c + 138, 92, 7);
@@ -2899,6 +2889,7 @@ function setMenu(open) {
   if (!open && mode === 5 && !online.live) open = true;
   menuOpen = open;
   document.body.classList.toggle('menu', open);
+  touch.clear();
   audio.setPaused(open);
   keys.clear();
   // drop keyboard focus from the menu, or Space / Enter while driving would press its buttons again
