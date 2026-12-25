@@ -58,7 +58,7 @@ The browser tests use your installed Chrome. Safari's engine needs one download 
 │   ├── people/         Drivers, crowds, pit crew and officers
 │   ├── styles/         How the page looks
 │   ├── track/          Routes, the road, railways and speed humps
-│   ├── ui/             Map, languages, controllers, offline saving
+│   ├── ui/             Start menu, map, languages, controllers, offline saving
 │   ├── vehicles/       Car models, driving physics, damage and stickers
 │   └── world/          Scenery, buildings, landmarks, sky and weather
 ├── scripts/            Publishing

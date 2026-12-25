@@ -1,0 +1,536 @@
+/* The start menu: a title, tabs, one tab's choices, and the start button, which is always on the screen. */
+#menu {
+  position: fixed;
+  inset: 0;
+  display: none;
+  place-items: center start;
+  padding: 0 max(4vw, env(safe-area-inset-right)) 0 max(4vw, env(safe-area-inset-left));
+  z-index: 4;
+  background: linear-gradient(90deg, rgba(8, 12, 16, 0.7), rgba(8, 12, 16, 0) 75%);
+}
+body.menu #menu {
+  display: grid;
+}
+#menuBox {
+  color-scheme: dark;
+  display: grid;
+  grid-template: 'top' auto 'tabs' auto 'body' minmax(0, 1fr) 'foot' auto / minmax(0, 1fr);
+  gap: 14px;
+  width: min(600px, 100%);
+  height: min(760px, 94vh);
+  height: min(760px, 94dvh);
+  box-sizing: border-box;
+  padding: 22px 24px;
+  background: rgba(12, 18, 24, 0.82);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+}
+#menuBox [hidden] {
+  display: none !important;
+}
+
+/* title and credits */
+#menuTop {
+  grid-area: top;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+#menuTop h1 {
+  margin: 0;
+  font-size: 30px;
+  letter-spacing: 0.01em;
+}
+#credits {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffb347;
+  white-space: nowrap;
+}
+
+/* tabs, each with what is chosen under its name */
+#menuTabs {
+  grid-area: tabs;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+}
+#menuTabs button {
+  font: inherit;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.72);
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  padding: 6px 4px 9px;
+  margin-bottom: -1px;
+  cursor: pointer;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#menuTabs small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  opacity: 0.75;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#menuTabs button:hover {
+  color: #fff;
+}
+#menuTabs button.on {
+  color: #fff;
+  border-bottom-color: #ffb347;
+}
+#menuTabs button.on small {
+  color: #ffb347;
+  opacity: 1;
+}
+
+/* the open tab */
+#menuBody {
+  grid-area: body;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  margin: 0 -6px;
+  padding: 2px 6px;
+}
+#menuBody h2 {
+  margin: 14px 0 7px;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.7;
+}
+#menuBody section > h2:first-child,
+#menuBody [data-part] > h2:first-child {
+  margin-top: 0;
+}
+.segs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 3px;
+  background: rgba(0, 0, 0, 0.28);
+  border-radius: 10px;
+}
+.segs button {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.75);
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 4px;
+  cursor: pointer;
+}
+.segs button:hover {
+  color: #fff;
+}
+.segs button.on {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
+}
+#menuBox button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
+/* rows of choices: a fixed number across, so nothing runs off the side */
+#menuBody .row {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(var(--across, 3), minmax(0, 1fr));
+  gap: 8px;
+}
+#menuBody .c2 {
+  --across: 2;
+}
+#menuBody .c4 {
+  --across: 4;
+}
+#menuBody .c5 {
+  --across: 5;
+}
+#menuBody .c6 {
+  --across: 6;
+}
+#menuBody .row + .row,
+#modeOpts > div {
+  margin-top: 8px;
+}
+#menuBody .row button {
+  overflow-wrap: break-word;
+}
+#menuBody #paintRow {
+  grid-template-columns: 1.8fr repeat(8, minmax(0, 1fr));
+}
+#menuBody .fine {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.7;
+}
+#appRow {
+  margin-top: 8px;
+}
+#goalLine {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+#goalList {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 22px;
+}
+#padBox #menuKeys {
+  margin: 0 0 10px;
+}
+
+/* how good the rivals are, and how many, share a line */
+#raceOpts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+#raceOpts > h2,
+#raceOpts > #lapsRow {
+  grid-column: 1 / -1;
+  margin-top: 0 !important;
+  margin-bottom: 0;
+}
+#raceOpts > #rivalRow {
+  margin-top: 0;
+}
+#raceOpts button {
+  padding-left: 4px;
+  padding-right: 4px;
+  text-align: center;
+}
+#raceOpts small {
+  display: none;
+}
+
+#p2Car {
+  width: 100%;
+  font: inherit;
+  font-size: 15px;
+  color: #fff;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  padding: 10px;
+  cursor: pointer;
+}
+#p2Car:hover {
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+/* the start button */
+#menuFoot {
+  grid-area: foot;
+}
+#menuFoot p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  opacity: 0.8;
+}
+#menuFoot #mapCredit {
+  margin-top: 3px;
+  font-size: 11px;
+  opacity: 0.6;
+}
+#menuFoot #go {
+  margin-top: 12px;
+}
+
+/* a low window: a little less space round everything */
+@media (max-height: 740px) and (min-width: 641px) {
+  #menuBox {
+    gap: 9px;
+    padding: 14px 22px 16px;
+  }
+  #menuTop h1 {
+    font-size: 24px;
+  }
+  .segs {
+    margin-bottom: 9px;
+  }
+  .segs button {
+    padding: 6px 4px;
+  }
+  #menuBody h2 {
+    margin: 9px 0 5px;
+  }
+  #menuBody .row {
+    gap: 6px;
+  }
+  #menuBody .row + .row,
+  #modeOpts > div {
+    margin-top: 6px;
+  }
+  .row button {
+    padding: 6px 8px;
+    font-size: 15px;
+  }
+  #menuFoot #go {
+    margin-top: 8px;
+    padding: 10px;
+  }
+}
+
+/* a phone held upright, or a narrow window */
+@media (max-width: 640px) {
+  #menu {
+    place-items: center;
+    padding: 0 3vw;
+    background: rgba(8, 12, 16, 0.45);
+  }
+  #menuBox {
+    height: 96vh;
+    height: 96dvh;
+    padding: 14px;
+    gap: 12px;
+  }
+  #menuTop h1 {
+    font-size: 24px;
+  }
+  #menuTabs button {
+    font-size: 14px;
+    padding: 8px 3px 9px;
+  }
+  #menuTabs small {
+    font-size: 11px;
+  }
+  .segs button {
+    padding: 11px 2px;
+    font-size: 13px;
+  }
+  .row button {
+    padding: 10px 9px;
+    font-size: 14px;
+  }
+  .row button small {
+    font-size: 11.5px;
+  }
+  #menuBody #modeRow,
+  #menuBody #routeRow,
+  #menuBody #carRow,
+  #menuBody #qualityRow {
+    --across: 2;
+  }
+  #menuBody #festRow {
+    --across: 3;
+  }
+  #menuBody #paintRow {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  #menuBody #paintRow > :first-child {
+    grid-column: 1 / -1;
+  }
+  #goalList {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* a small phone held upright */
+@media (max-width: 640px) and (max-height: 720px) {
+  #menuBox {
+    gap: 7px;
+    padding: 9px 12px 11px;
+  }
+  #menuTop h1 {
+    font-size: 19px;
+  }
+  #menuTabs button {
+    padding: 5px 3px 6px;
+  }
+  .segs {
+    margin-bottom: 7px;
+  }
+  .segs button {
+    padding: 9px 2px;
+  }
+  #menuBody h2 {
+    margin: 7px 0 4px;
+  }
+  #menuBody .row {
+    gap: 6px;
+  }
+  #menuBody .row + .row,
+  #modeOpts > div {
+    margin-top: 6px;
+  }
+  .row button {
+    min-height: 40px;
+    padding: 4px 8px;
+    font-size: 13px;
+  }
+  .row button small {
+    margin-top: 0;
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #menuFoot p {
+    font-size: 12px;
+  }
+  #menuFoot #turnHint {
+    margin-top: 5px;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+  #menuFoot #go {
+    margin-top: 7px;
+    padding: 10px;
+  }
+}
+
+/* a phone held sideways: the start button moves to the side, to leave the height for the choices */
+@media (max-height: 480px) and (min-width: 560px) {
+  #menu {
+    place-items: center;
+    padding: 0 max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
+  }
+  #menuBox {
+    grid-template: 'tabs top' auto 'body foot' minmax(0, 1fr) / minmax(0, 1fr) minmax(150px, 27%);
+    gap: 8px 16px;
+    width: min(860px, 100%);
+    height: 96vh;
+    height: 96dvh;
+    padding: 8px 14px 12px;
+  }
+  #menuTop {
+    display: block;
+  }
+  #menuTop h1 {
+    font-size: 18px;
+  }
+  #credits {
+    font-size: 13px;
+  }
+  #menuTabs button {
+    font-size: 14px;
+    padding: 5px 4px 6px;
+  }
+  #menuTabs small {
+    font-size: 11px;
+  }
+  .segs {
+    margin-bottom: 8px;
+  }
+  .segs button {
+    padding: 9px 4px;
+    font-size: 13px;
+  }
+  #menuBody h2 {
+    margin: 8px 0 5px;
+    font-size: 12px;
+  }
+  #menuBody .row {
+    gap: 6px;
+  }
+  .row button {
+    min-height: 40px;
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+  .row button small {
+    margin-top: 0;
+    font-size: 11px;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+  #menuBody .row + .row,
+  #modeOpts > div {
+    margin-top: 6px;
+  }
+  #menuFoot {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-height: 0;
+  }
+  #menuFoot #menuSub {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow: hidden auto;
+    font-size: 12px;
+  }
+  #menuFoot #go,
+  #menuFoot #go2 {
+    flex: none;
+    margin-top: 8px;
+    padding: 11px 6px;
+    font-size: 16px;
+  }
+}
+@media (max-height: 480px) and (min-width: 560px) {
+  .segs {
+    margin-bottom: 6px;
+  }
+  .segs button {
+    padding: 7px 4px;
+  }
+  #menuBody h2 {
+    margin: 5px 0 3px;
+  }
+  #menuBody #stickRow {
+    --across: 7;
+  }
+  #menuBody #stickRow button {
+    padding: 4px 2px;
+    font-size: 11px;
+    text-align: center;
+  }
+  .looks label {
+    margin-top: 5px !important;
+  }
+  #menuBody #routeRow button {
+    padding: 5px 6px;
+    font-size: 12.5px;
+    letter-spacing: -0.01em;
+  }
+  #fsBtn {
+    padding: 6px;
+  }
+  #appRow {
+    margin-top: 5px;
+  }
+  #fsRow {
+    margin-top: 3px;
+  }
+  #menuBody #qualityRow small {
+    display: none;
+  }
+}
+
+/* Malayalam, Tamil and Hindi words are longer */
+@media (max-width: 640px), (max-height: 480px) {
+  html:not([lang='en']) .segs button {
+    font-size: 11px;
+  }
+  html:not([lang='en']) #menuBody .row button {
+    font-size: 12px;
+    line-height: 1.25;
+  }
+  html:not([lang='en']) #menuBody .row button small {
+    font-size: 10.5px;
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+}

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 – 2026-12-25
+
+- New start menu: five tabs with short groups instead of one long list. Nothing scrolls sideways, and the start button is always on the screen.
+- The car can be seen beside the menu on wide screens.
+- While the game is being made, credits are at the maximum and every car and route is open (`FREE_PLAY` in `src/gameplay/progress.js`).
+
 ## 1.0.2 – 2026-12-22
 
 - Replays of online races show every car on its own path, also when a player left before the end.

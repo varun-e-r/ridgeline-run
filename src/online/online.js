@@ -474,7 +474,7 @@ export function createOnline(game) {
         message = `You are invited to room ${code}. Type your name and press Join.`;
         draw();
         setTimeout(() => {
-          el('onlineBox').scrollIntoView({ block: 'center' });
+          el('onlineBox').scrollIntoView({ block: 'nearest' });
           if (!game.touch()) (nameBox.value ? el('onJoin') : nameBox).focus();
         }, 60);
         return true;

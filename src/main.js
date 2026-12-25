@@ -16,6 +16,7 @@ import {
 import { createReplay } from './gameplay/replay.js';
 import { createChallengeCard } from './ui/challengeCard.js';
 import { el, fmt } from './ui/dom.js';
+import { createMenu } from './ui/menu.js';
 import { createMinimap } from './ui/minimap.js';
 import { createPost } from './graphics/post.js';
 import { loadPeople, buildCrowd } from './people/people.js';
@@ -1032,8 +1033,8 @@ function placeCamera(dt) {
     const a = s.yaw + 2.4 + showAngle;
     camera.position.set(s.x + Math.sin(a) * 8.4, s.y + 1.55, s.z + Math.cos(a) * 8.4);
     // on a wide screen, look a little to one side so the car sits to the right of the menu
-    const shift = camera.aspect > 1.15 ? 1.9 : 0;
-    camera.lookAt(s.x + Math.cos(a) * shift, s.y + 0.55, s.z - Math.sin(a) * shift);
+    const shift = camera.aspect > 1.15 ? 2.6 : 0;
+    camera.lookAt(s.x - Math.cos(a) * shift, s.y + 0.55, s.z + Math.sin(a) * shift);
     camera.fov = 38;
     camera.updateProjectionMatrix();
     camReady = false;
@@ -1725,12 +1726,16 @@ CARS.forEach((spec, i) => {
   b.dataset.v = String(i);
   carRow.append(b);
 });
+const KERALA = ['kovalam', 'city', 'ponmudi', 'kochi', 'munnar', 'varkala', 'alappuzha'];
+const routeGroup = (r) => (!r.real ? 'classic' : KERALA.includes(r.real) ? 'kerala' : 'india');
 const routeRow = el('routeRow');
 ROUTES.forEach((r, i) => {
   const b = document.createElement('button');
   b.dataset.v = String(i);
+  b.dataset.part = routeGroup(r);
   routeRow.append(b);
 });
+const menu = createMenu();
 const wire = (rowId, fn) =>
   el(rowId).addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -1812,6 +1817,7 @@ const markLang = () => {
 wire('langRow', (v) => {
   lang.set(LANGS[v][0]);
   markLang();
+  syncMenu();
 });
 markLang();
 wire('timeRow', (v) => setTime(v, true));
@@ -2783,6 +2789,22 @@ function showResults(open) {
   el('resAgain').textContent = again;
   keys.clear();
 }
+// the start menu: which group each event and route is in, and the short names shown under the tabs
+const EVENT_GROUP = {};
+for (const b of el('modeRow').children) EVENT_GROUP[b.dataset.v] = b.dataset.part;
+const EVENT_NAME = Object.fromEntries([...el('modeRow').children].map((b) => [b.dataset.v, b.dataset.name]));
+const eventNow = () =>
+  careerOn
+    ? 7
+    : dailyOn && mode === 2
+      ? 11
+      : twoOn && mode === 2
+        ? 12
+        : mode === 0 && rule
+          ? RULE_V[rule]
+          : mode === 0 && battleOn
+            ? 6
+            : mode;
 function syncMenu() {
   const mark = (rowId, v) => {
     for (const b of el(rowId).children) b.classList.toggle('on', Number(b.dataset.v) === v);
@@ -2809,30 +2831,25 @@ function syncMenu() {
   mark('weatherRow', weather);
   mark('qualityRow', quality);
   mark('festRow', festKind);
-  el('festRow').style.display = INDIAN ? '' : 'none';
+  el('festRow').style.display = el('festName').style.display = INDIAN ? '' : 'none';
   mark('gearboxRow', car.manual ? 1 : 0);
   mark('tyreRow', setup.tyres);
   mark('gearingRow', setup.gearing);
   mark('springRow', setup.springs);
   mark('balanceRow', setup.balance);
-  mark(
-    'modeRow',
-    careerOn
-      ? 7
-      : dailyOn && mode === 2
-        ? 11
-        : twoOn && mode === 2
-          ? 12
-          : mode === 0 && rule
-            ? RULE_V[rule]
-            : mode === 0 && battleOn
-              ? 6
-              : mode,
-  );
+  const event = eventNow();
+  mark('modeRow', event);
   mark('rivalRow', rivalCount);
   mark('lapsRow', raceLaps);
   mark('levelRow', level);
   mark('routeRow', route);
+  menu.sync(EVENT_GROUP[event], {
+    event: [EVENT_NAME[event]],
+    car: [car.spec.name],
+    route: [ROUTES[route].name],
+    weather: [ORD[time], WEA[weather]],
+    settings: [LANGS.find(([code]) => code === lang.lang)[1]],
+  });
   document.body.classList.toggle('two', twoOn && mode === 2 && !careerOn);
   el('p2Car').textContent = `Player 2 drives: ${CARS[ownedCar(p2Car) ? p2Car : 0].name} (change)`;
   document.body.classList.toggle('online', mode === 5);
@@ -2930,8 +2947,7 @@ function syncMenu() {
         : 'Paused.';
   if (CLIMB && mode !== 5)
     el('menuSub').textContent += ' A hill climb: one run from the bottom to the top, round the hairpins.';
-  if (ROUTES[route].real)
-    el('menuSub').textContent += ' Real roads and buildings from the map: © OpenStreetMap contributors.';
+  el('mapCredit').style.display = ROUTES[route].real ? '' : 'none';
 }
 function setMenu(open) {
   if (!open && mode === 5 && !online.live) open = true;
@@ -2946,6 +2962,7 @@ function setMenu(open) {
     document.activeElement?.blur();
   }
   syncMenu();
+  if (open) menu.reveal(EVENT_GROUP[eventNow()], routeGroup(ROUTES[route]));
 }
 
 // ---------- replay: the race again, from outside cameras ----------
@@ -3754,6 +3771,7 @@ if (localStorage.getItem('ridgeline-run.autostart')) {
 }
 if (online.open()) {
   mode = 5;
+  menu.open('event');
   setMenu(true);
 }
 requestAnimationFrame(frame);
