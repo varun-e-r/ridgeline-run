@@ -17,40 +17,148 @@
     <title>Ridgeline Run</title>
     <link rel="stylesheet" href="/src/styles/main.css" />
     <link rel="stylesheet" href="/src/styles/menu.css" />
+    <link rel="stylesheet" href="/src/styles/touch.css" />
   </head>
   <body>
     <div id="touch">
-      <button data-k="KeyA" style="left: 18px; bottom: 24px" aria-label="Steer left">◀</button>
-      <button data-k="KeyD" style="left: 108px; bottom: 24px" aria-label="Steer right">▶</button>
-      <button data-k="KeyW" style="right: 18px; bottom: 24px" aria-label="Accelerate">▲</button>
-      <button data-k="KeyS" style="right: 108px; bottom: 24px" aria-label="Brake">▼</button>
-      <button data-k="Space" class="small" style="right: 31px; bottom: 112px" aria-label="Handbrake">HB</button>
-      <button data-k="KeyC" data-tap="1" class="small" style="left: 31px; bottom: 112px" aria-label="Camera">
-        Cam
+      <button data-k="KeyA" data-pad="steer" class="steer left" aria-label="Steer left">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 19c0-7-4-11-13-11" />
+            <path d="M11.5 3.5L6.5 8l5 4.5" />
+          </g>
+        </svg>
       </button>
-      <button data-k="KeyR" data-tap="1" class="small" style="left: 92px; bottom: 112px" aria-label="Reset">Rst</button>
-      <button data-k="KeyX" class="small" style="right: 92px; bottom: 172px" aria-label="Nitro">N₂O</button>
-      <button
-        data-k="KeyZ"
-        data-tap="1"
-        class="small power"
-        id="useTouch"
-        style="right: 31px; bottom: 172px"
-        aria-label="Use power"
-      >
+      <button data-k="KeyD" data-pad="steer" class="steer right" aria-label="Steer right">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <g
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            transform="matrix(-1 0 0 1 24 0)"
+          >
+            <path d="M20 19c0-7-4-11-13-11" />
+            <path d="M11.5 3.5L6.5 8l5 4.5" />
+          </g>
+        </svg>
+      </button>
+      <button data-k="KeyW" data-pad="pedals" class="pedal gas" aria-label="Accelerate">
+        <svg viewBox="0 0 64 94" aria-hidden="true">
+          <path class="arm" d="M27 4h10v16H27z" />
+          <rect class="plate" x="14" y="12" width="36" height="78" rx="9" />
+          <g class="ribs">
+            <path d="M23 26H41" />
+            <path d="M23 38H41" />
+            <path d="M23 50H41" />
+            <path d="M23 62H41" />
+            <path d="M23 74H41" />
+          </g></svg
+        ><i>GAS</i>
+      </button>
+      <button data-k="KeyS" data-pad="pedals" class="pedal brake" aria-label="Brake">
+        <svg viewBox="0 0 80 62" aria-hidden="true">
+          <path class="arm" d="M35 2h10v16H35z" />
+          <rect class="plate" x="7" y="12" width="66" height="46" rx="9" />
+          <g class="ribs">
+            <path d="M18 25H62" />
+            <path d="M18 35H62" />
+            <path d="M18 45H62" />
+          </g></svg
+        ><i>BRAKE</i>
+      </button>
+      <button data-k="Space" class="small handbrake" aria-label="Handbrake">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="7" />
+            <path d="M4.5 5a10.5 10.5 0 0 0 0 14M19.5 5a10.5 10.5 0 0 1 0 14" />
+            <path d="M10.3 15.5v-7h2.3a2.1 2.1 0 0 1 0 4.2h-2.3" />
+          </g>
+        </svg>
+      </button>
+      <button data-k="KeyX" class="small nitro" aria-label="Nitro">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M12.5 2c.6 3.6 5.5 6 5.5 11.6A6 6 0 0 1 12 20a6 6 0 0 1-6-6.2c0-2.6 1.4-4.3 2.7-5.6.2 1.7.9 2.7 1.9 3.1C10.2 8 10.6 4.6 12.5 2z"
+          />
+        </svg>
+      </button>
+      <button data-k="KeyZ" data-tap="1" class="small power" id="useTouch" aria-label="Use power">
         <svg viewBox="0 0 24 24" aria-hidden="true"></svg>
       </button>
-      <button data-k="KeyE" data-tap="1" class="small gear" style="right: 92px; bottom: 112px" aria-label="Gear up">
-        +
+      <button data-k="KeyE" data-tap="1" class="small gear up" aria-label="Gear up">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M6 14l6-6 6 6"
+          />
+        </svg>
       </button>
-      <button data-k="KeyQ" data-tap="1" class="small gear" style="right: 153px; bottom: 112px" aria-label="Gear down">
-        −
+      <button data-k="KeyQ" data-tap="1" class="small gear down-shift" aria-label="Gear down">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M6 10l6 6 6-6"
+          />
+        </svg>
       </button>
-      <button data-k="Escape" class="small" style="left: 50%; top: 14px; margin-left: -52px" aria-label="Pause">
-        II
+      <button data-k="KeyC" data-tap="1" class="small camera" aria-label="Camera">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M3 8h4l1.5-2.5h7L17 8h4v11H3zM12 10.2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"
+          />
+        </svg>
       </button>
-      <button id="fsTouch" class="small" style="left: 50%; top: 14px; margin-left: 6px" aria-label="Full screen">
-        ⛶
+      <button data-k="KeyR" data-tap="1" class="small reset" aria-label="Back on the road">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M4.5 12a7.5 7.5 0 1 0 2.3-5.4M4 4v4.5h4.5"
+          />
+        </svg>
+      </button>
+      <button data-k="Escape" data-tap="1" class="small pause" aria-label="Pause">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M8.5 6v12M15.5 6v12"
+          />
+        </svg>
+      </button>
+      <button id="fsTouch" class="small full" aria-label="Full screen">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"
+          />
+        </svg>
       </button>
     </div>
     <canvas id="world" aria-label="Ridgeline Run driving prototype"></canvas>

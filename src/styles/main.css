@@ -675,22 +675,6 @@ body.battle #power {
 body.battle .battleHelp {
   display: block;
 }
-#touch .power {
-  display: none;
-  padding: 0;
-}
-body.battle #touch .power {
-  display: grid;
-  place-items: center;
-}
-#useTouch svg {
-  width: 26px;
-  height: 26px;
-}
-#useTouch.full {
-  background: rgba(255, 179, 71, 0.5);
-  border-color: #ffb347;
-}
 body.touch #power {
   bottom: auto;
   top: 68px;
@@ -1023,37 +1007,11 @@ body.ending .hud:not(#note),
 body.ending #touch {
   opacity: 0;
 }
-#touch button {
-  position: absolute;
-  pointer-events: auto;
-  width: 76px;
-  height: 76px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  background: rgba(15, 18, 24, 0.45);
-  color: #fff;
-  font-size: 26px;
-  touch-action: none;
-}
-#touch button.down {
-  background: rgba(255, 179, 71, 0.45);
-}
-#touch button.small {
-  width: 50px;
-  height: 50px;
-  font-size: 15px;
-}
 #menuKeys {
   margin-top: 14px;
   font-size: 12px;
   opacity: 0.7;
   line-height: 1.8;
-}
-#touch .gear {
-  display: none;
-}
-body.manual #touch .gear {
-  display: block;
 }
 .padnav button:focus {
   outline: 3px solid #ffd27a;
@@ -1375,15 +1333,6 @@ body.compact #chase {
     font-size: 12px;
     margin-bottom: 2px;
   }
-  #touch button {
-    width: 68px;
-    height: 68px;
-  }
-  #touch button.small {
-    width: 46px;
-    height: 46px;
-    font-size: 14px;
-  }
 }
 /* a phone held upright: lap and place on the left; map, buttons and dial one under another on the right */
 body.compact.portrait #laps {
@@ -1421,18 +1370,6 @@ body.compact.portrait #note {
   max-width: 86vw;
   box-sizing: border-box;
   text-align: center;
-}
-body.compact.portrait #touch button[data-k='Escape'] {
-  left: auto !important;
-  right: 66px;
-  top: 120px !important;
-  margin-left: 0 !important;
-}
-body.compact.portrait #touch #fsTouch {
-  left: auto !important;
-  right: 12px;
-  top: 120px !important;
-  margin-left: 0 !important;
 }
 @media (max-height: 350px) {
   body.compact #dial,
