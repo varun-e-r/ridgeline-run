@@ -47,6 +47,7 @@ import { createLang, LANGS } from './ui/lang.js';
 import { buildFestival, FESTIVALS } from './world/festival.js';
 import { buildTrack } from './track/track.js';
 import { buildWorld } from './world/world.js';
+import { rainOn } from './vehicles/finish.js';
 import { createCar, powertrain } from './vehicles/car.js';
 import { STRIPES, TINTS, RIMS, FLAMES, STICKERS, cleanLooks } from './vehicles/looks.js';
 import { CARS, PAINTS, glowTexture, wetShine } from './vehicles/carModel.js';
@@ -1423,6 +1424,7 @@ function applyLook(t, w, rain = w === 1 || w === 5 ? 1 : 0, wetRoad = rain, dryL
   const others = (1 - 0.2 * wetRoad * (1 - dryLine * 0.8)) * (1 - 0.28 * snow);
   race.setGrip(others);
   police.setGrip(others);
+  rainOn.value = rain;
   wetShine.value = wetRoad * lerp(0.35, 1, night);
   race.setLights(dark, car.envLevel);
   traffic.setLights(dark, car.envLevel);

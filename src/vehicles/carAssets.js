@@ -20,6 +20,7 @@ const DEFS = [
     tailMats: ['Glass_-_Red', 'Glass_-_Red_-_Rough'],
     headMats: ['Glass_-_Clear_-_Bumps'],
     paintMats: ['car-body'],
+    dash: { dials: [0, -0.238, 0.69, 0.27, 0.2], map: [-0.44, -0.225, 0.63, 0.32, 0.12] },
     seat: [0.44, 1.14, -0.42], // eyes behind the steering wheel, so its top and the hands show
   },
   {
@@ -31,6 +32,7 @@ const DEFS = [
     head: [0.56, 0.55, 2.3],
     tail: [0.78, 0.74, -2.22],
     bonnet: [0.75, 1.0],
+    dash: { build: true, dials: [0, -0.262, 0.555, 0.24, 0.12], map: [-0.42, -0.31, 0.575, 0.28, 0.1] },
     seat: [0.36, 0.95, -0.15],
     lens: [
       [0.5, 0.53, 2.275, 0.06, 0.028, 0.03],
@@ -52,15 +54,18 @@ const DEFS = [
     bonnet: [0.55, 1.0],
     paintMats: ['Body_6'],
     paintHue: 0,
+    dash: { dials: [0, -0.077, 0.42, 0.195, 0.15] },
+    trimTo: 1.05,
     seat: [0.33, 0.8, 0.02],
     wheel: { c: [0.36, 0.67, 0.5], up: [0, 0.94, 0.33], r: 0.165, fixed: true }, // the wheel moulded into this model's cabin
   },
   // three by the same maker, laid out alike. Their badges and number plates are left out.
   ...[
-    ['rally', 'Sanremo70', 2.49, null, [0.36, 0.98, -0.25]],
-    ['muscle', 'Phoenix445', 2.74, '#c8701a', [0.4, 1.02, -0.35]],
-    ['armour', 'MD84Armored', 4.0, null, [0.5, 1.9, 0.9]],
-  ].map(([file, p, wheelbase, base, seat]) => ({
+    ['rally', 'Sanremo70', 2.49, null, [0.36, 0.98, -0.25], [0, -0.128, 0.39, 0.165, 0.3]],
+    ['muscle', 'Phoenix445', 2.74, '#c8701a', [0.4, 1.02, -0.35], [-0.03, -0.15, 0.43, 0.24, 0.2]],
+    ['armour', 'MD84Armored', 4.0, null, [0.5, 2.2, 0.42], [0, -0.275, 0.6, 0.25, 0.3]],
+  ].map(([file, p, wheelbase, base, seat, dials]) => ({
+    dash: { dials },
     url: `assets/cars/${file}.glb`,
     wheelbase,
     sortWheels: true,
@@ -420,6 +425,7 @@ export async function loadCarAssets(envMap, specs) {
       by = t.dims.top * (t.def.bonnetY ?? 0.86);
     spec.cabin = [[bz - 0.3, 0, 0, by - 0.24]];
     spec.wheelDef = t.def.wheel ?? null;
+    spec.dash = t.def.dash ?? null;
     spec.seat = t.def.seat ?? [t.dims.halfW * 0.33, t.dims.top * 0.84, -0.2]; // driver's eyes: left, up, forward
   });
 }

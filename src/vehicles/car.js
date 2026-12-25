@@ -1,5 +1,6 @@
 // The car's hand-written driving physics. The 3D model itself is built in carModel.js.
 import * as THREE from 'three';
+import { buildDash, createCockpit } from './cockpit.js';
 import { ROAD_HALF, WATER_Y } from '../track/track.js';
 import { buildCarModel, disposeCar, splitBody, glowTexture, CARS } from './carModel.js';
 import { RAIL_OFFSET } from '../world/scenery.js';
@@ -58,9 +59,12 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
   let H = spec.handling; // engine, vmax, grip, brake, lock, wheelbase
   let PT = powertrain(H);
   let paintMats = [],
+    finish = null,
     heatGlow = [],
     shownDirt = -1,
     cockpit = null,
+    panel = null, // the working instruments in it
+    inside = null, // what changes when you sit in the car: see buildFromTemplate
     steerWheel = null,
     driver = null,
     wheelParts = [],
@@ -107,6 +111,9 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     lights = built.lights;
     bodyG = splitBody(built);
     paintMats = built.paintMats || [];
+    inside = built.inside ?? null;
+    finish = built.finish ?? null;
+    firstPerson = false;
     // a dull red glow inside each front wheel that shows when the brakes are hot
     heatGlow = [];
     for (const pv of pivots) {
@@ -129,49 +136,26 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     shownDirt = -1;
     // the driver, once the people models have loaded
     // A plain dashboard and a steering wheel for the driver's view, for cars whose model has no cabin.
+    panel?.dispose();
+    panel = null;
     cockpit = null;
     steerWheel = null;
-    if (spec.seat && index === 1) {
-      // the other two models have their own cabins
-      const [sx, sy, sz] = spec.seat;
+    if (spec.seat) {
+      const [sx, sy, sz] = spec.seat,
+        d = spec.dash ?? {};
+      const from = ([x, y, z, ...rest]) => [sx + x, sy + y, sz + z, ...rest];
       cockpit = new THREE.Group();
-      const dark = new THREE.MeshStandardMaterial({ color: '#15171a', roughness: 0.85 });
-      const dash = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.2, 0.5), dark);
-      dash.position.set(0, sy - 0.3, sz + 0.78);
-      dash.rotation.x = -0.25;
-      const hood = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.2, 0.2, 0.22, 20, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateX(Math.PI / 2),
-        dark,
-      );
-      hood.position.set(sx, sy - 0.25, sz + 0.68);
-      hood.scale.setScalar(0.75);
-      const face = new THREE.MeshStandardMaterial({
-        color: '#0a0b0c',
-        emissive: '#c97a2a',
-        emissiveIntensity: 0.22,
-        roughness: 0.5,
-      });
-      for (const dx of [-0.085, 0.085]) {
-        const d = new THREE.Mesh(new THREE.CircleGeometry(0.045, 24), face);
-        d.position.set(sx + dx * 0.7, sy - 0.2, sz + 0.62);
-        d.rotation.y = Math.PI;
-        cockpit.add(d);
+      if (d.build) {
+        const own = buildDash(spec.seat);
+        steerWheel = own.wheel;
+        cockpit.add(own.group);
       }
-      steerWheel = new THREE.Group();
-      const rim = new THREE.Mesh(
-        new THREE.TorusGeometry(0.17, 0.018, 10, 36),
-        new THREE.MeshStandardMaterial({ color: '#1c1d20', roughness: 0.6 }),
+      panel = createCockpit(
+        { dials: from(d.dials ?? [0, -0.22, 0.6, 0.26, 0.25]), map: d.map && from(d.map) },
+        H.vmax,
+        track,
       );
-      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.035, 0.015), dark),
-        spoke2 = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.17, 0.015), dark);
-      spoke2.position.y = -0.085;
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 20).rotateX(Math.PI / 2), dark);
-      steerWheel.add(rim, spoke, spoke2, hub);
-      const column = new THREE.Group();
-      column.position.set(sx, sy - 0.31, sz + 0.54);
-      column.rotation.x = 0.35;
-      column.add(steerWheel);
-      cockpit.add(dash, hood, column);
+      cockpit.add(panel.group);
       cockpit.visible = false;
       bodyG.add(cockpit);
     }
@@ -864,6 +848,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
         const m = o.clone(false);
         m.geometry = g[name];
         m.userData.piece = true;
+        m.onBeforeRender = o.onBeforeRender; // a copy does not take this along
         o.parent.add(m);
         made[name] = m;
       }
@@ -1010,9 +995,14 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     const level = Math.round((api.dirt * 0.55 + api.damage * 0.3) * 40) / 40;
     if (level === shownDirt) return;
     shownDirt = level;
+    if (finish) {
+      finish.dirt.value = api.dirt;
+      finish.hurt.value = api.damage;
+    }
     for (const m of paintMats) {
       const c = m.userData.clean;
       if (!c) continue;
+      if (finish) continue; // drawn where it belongs, by finish.js
       m.color
         .copy(c.color)
         .lerp(DIRT, Math.min(0.75, api.dirt * 0.6))
@@ -1094,7 +1084,9 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     liveEnv: null,
     showCockpit(on) {
       if (cockpit) cockpit.visible = on;
+      if (on !== firstPerson) inside?.(on);
       firstPerson = on;
+      if (on) panel?.update(s, s.gear, REDLINE, 0.45 + 0.4 * api.envLevel);
     },
     dentFrom,
     repairBody,

@@ -3,6 +3,7 @@
 // The body and cabin are "lofted": a rounded cross-section is swept along the car's
 // length, changing width and height as it goes. A "sculpt" pass then shapes the metal:
 // swollen wheel arches, real cut-out wheel wells, air intakes and dark trim panels.
+import { followCar, giveFinish, newFinish } from './finish.js';
 import * as THREE from 'three';
 import { carTemplates } from './carAssets.js';
 import { PLAIN, LIVERY_HEAD, LIVERY_BODY, dress, rimPaint } from './looks.js';
@@ -522,17 +523,14 @@ export const PAINTS = [
   { name: 'Silver', hue: 0.6, sat: 0.06, val: 1.9, css: '#c9ccd1' },
   { name: 'Black', hue: 0.6, sat: 0.1, val: 0.14, css: '#17181a' },
 ];
-const paintCache = new Map();
 // A copy of a paint material that recolours only the painted part of its picture.
 // With wear = { looks, dims, toCar, spots } it also draws the stripes and number; such a copy belongs to one car.
 function repainted(mat, baseHue, p, wear = null) {
-  const key = `${mat.uuid}:${p.name}`;
-  if (!wear && paintCache.has(key)) return paintCache.get(key);
   const m = mat.clone();
   m.userData.clean = { color: m.color.clone(), roughness: m.roughness }; // remembered once, before any dirt
   m.envMap = mat.envMap;
   const uPaint = { value: new THREE.Vector4(baseHue, p.hue ?? baseHue, p.sat ?? 1, p.val ?? 1) };
-  if (wear) m.userData.own = true;
+  m.userData.own = true;
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uPaint = uPaint;
     shader.fragmentShader = shader.fragmentShader
@@ -558,7 +556,6 @@ ${wear ? LIVERY_BODY : ''}`,
     if (wear) dress(shader, wear.looks, wear.dims, wear.toCar, wear.spots);
   };
   m.customProgramCacheKey = () => (wear ? 'rr-livery' : 'rr-paint');
-  if (!wear) paintCache.set(key, m);
   return m;
 }
 
@@ -641,6 +638,10 @@ export function buildFromTemplate(t, paint = 0, withBeam = false, looks = PLAIN)
   };
   const body = t.body.clone(true);
   const own = []; // this car's own repainted materials
+  const axle = (front) => t.wheels.find((w) => !!w.front === front)?.pos.z ?? (front ? 1.3 : -1.3);
+  const finish = newFinish(dims, [axle(true), axle(false)]);
+  if (!withBeam) finish.dirt.value = 0.12 + Math.random() * 0.3; // the others have been driven too
+  const glass = new Map(); // your own car's windows, which clear when you sit behind them
   const p = PAINTS[paint];
   const tails = []; // this car's own lamp materials, so one car braking does not light another's lamps
   {
@@ -686,8 +687,28 @@ export function buildFromTemplate(t, paint = 0, withBeam = false, looks = PLAIN)
           tails.push(m);
         }
         o.material = made.get(src);
+      } else if (withBeam && (src.transparent || /glass/i.test(src.name)) && !t.headMats.includes(src)) {
+        if (!glass.has(src)) {
+          const m = src.clone();
+          m.envMap = src.envMap;
+          m.userData.own = true;
+          glass.set(src, m);
+        }
+        o.material = glass.get(src);
       }
+      if (own.includes(o.material)) followCar(o, car, finish);
     });
+    for (const m of own) giveFinish(m, finish);
+  }
+  // Sitting in the car: windows you can see through, and painted parts round you become trim.
+  function inside(on) {
+    finish.cabin.value = on && t.def.seat ? t.def.seat[2] + (t.def.trimTo ?? 0.72) : -99;
+    for (const [src, m] of glass) {
+      m.transparent = on || src.transparent;
+      m.opacity = on ? 0.07 : src.opacity;
+      m.depthWrite = on ? false : src.depthWrite;
+      m.needsUpdate = true;
+    }
   }
   car.add(body);
   car.add(groundShadow(dims.halfW, dims.noseZ, dims.tailZ));
@@ -794,7 +815,7 @@ export function buildFromTemplate(t, paint = 0, withBeam = false, looks = PLAIN)
   };
   lights.set({});
   car.rotation.order = 'YXZ';
-  return { car, wheels, pivots, lights, noseZ: dims.noseZ, tailZ: dims.tailZ, paintMats: own };
+  return { car, wheels, pivots, lights, noseZ: dims.noseZ, tailZ: dims.tailZ, paintMats: own, finish, inside };
 }
 
 export function buildCarModel(envMap, spec = CARS[0], colour = 0, withBeam = false, looks = PLAIN) {

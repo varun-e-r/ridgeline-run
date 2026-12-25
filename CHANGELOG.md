@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.0 – 2026-12-25
+
+- Car paint has depth and lacquer. Mud gathers low down and behind the wheels, damage shows as scratches down to the metal, and rain stands on the paint in drops.
+- From the driver's seat: instruments that work in every car, a route screen in two of them, a new dashboard for the Tarn 8, clear windows, and a seat in the Bastion truck that can see the road.
+
 ## 1.7.0 – 2026-12-25
 
 - Evening is a real sunset: a low sun, long shadows, gold and pink clouds, and lamps coming on. "Dusk falls" passes through it on the way to night.
