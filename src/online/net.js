@@ -18,6 +18,8 @@ const CONNECT = {
   config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] },
 }; // where a browser asks for its own address
 const BUSTED = 90; // the action a runner sends when the police have caught it
+const COUNTDOWN = 3400,
+  GRID_FILM = 4400; // the first race of a kind on a route opens with the camera going down the grid
 const FINISH_WAIT = 60000; // how long the others get after the first car is home
 const SILENT = 12000; // nothing heard for this long: that player has gone
 
@@ -72,7 +74,8 @@ export function createNet(limits, on) {
     nextN = 1,
     firstHome = 0,
     set = new Set(),
-    calledAt = 0;
+    calledAt = 0,
+    filmed = '';
   let ctl = null,
     fast = null,
     heard = 0,
@@ -342,7 +345,9 @@ export function createNet(limits, on) {
       R.cars.some((c) => !c.bot && !set.has(c.n) && !R.out.includes(c.n) && !away.has(c.n))
     )
       return false;
-    R.at = Math.round(performance.now() + 3400);
+    const film = `${room.settings.route} ${R.kind}`;
+    R.at = Math.round(performance.now() + COUNTDOWN + (film === filmed ? 0 : GRID_FILM));
+    filmed = film;
     return true;
   }
   function home(n, time, best) {
