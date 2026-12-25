@@ -1,6 +1,8 @@
 // Sound. Real recordings (public/assets/sounds) do most of the work; a few quiet generated tones fill in
 // underneath, and take over if a recording cannot be loaded.
 
+import { createMusic } from './music.js';
+import { savedInt } from '../core/storage.js';
 import { ENGINE_LOOPS, engineVoice, revsAt } from './engine.js';
 
 // Seconds in each loop. The files carry a little extra at both ends, so the loop is seamless in every browser.
@@ -82,10 +84,11 @@ export function createAudio() {
     return true;
   }
   let lastHit = 0;
-  let musicOn = true,
+  const MUSIC_KEY = 'ridgeline-run.music';
+  let musicOn = savedInt(MUSIC_KEY, 0, 2, 2),
     musicGain = null,
-    nextBar = 0,
-    bar = 0;
+    music = null;
+  const mood = { tune: 'menu', heat: 0 };
   const noiseLoop = (filterType, freq, q) => {
     const src = ctx.createBufferSource();
     src.buffer = noiseBuf;
@@ -101,51 +104,15 @@ export function createAudio() {
     return [g, f];
   };
   const level = () => (on && !paused ? 1 : 0);
-  // ----- music: a slow four-chord loop played by three simple instruments -----
-  const CHORDS = [
-    [57, 60, 64],
-    [53, 57, 60],
-    [48, 52, 55],
-    [55, 59, 62],
-  ]; // A minor, F, C, G
-  const BAR = 2.5; // seconds per chord
-  const hz = (n) => 440 * 2 ** ((n - 69) / 12);
-  function voice(type, freq, at, len, vol, cutoff, attack = 0.02) {
-    const o = ctx.createOscillator();
-    o.type = type;
-    o.frequency.value = freq;
-    const f = ctx.createBiquadFilter();
-    f.type = 'lowpass';
-    f.frequency.value = cutoff;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, at);
-    g.gain.linearRampToValueAtTime(vol, at + attack);
-    g.gain.exponentialRampToValueAtTime(0.0001, at + len);
-    o.connect(f).connect(g).connect(musicGain);
-    o.start(at);
-    o.stop(at + len + 0.05);
-  }
+  // music: 0 off, 1 quiet, 2 full. In the menu it is a little quieter than in the last lap of a race.
+  const MUSIC = [0, 0.3, 0.62];
   function schedule() {
     if (!ctx || ctx.state !== 'running') return;
-    const now = ctx.currentTime;
-    musicGain.gain.setTargetAtTime(!on || !musicOn ? 0 : paused ? 0.5 : 0.16, now, 0.4);
-    if (nextBar < now) nextBar = now + 0.1;
-    while (nextBar < now + 0.6) {
-      const c = CHORDS[bar % 4],
-        t0 = nextBar;
-      for (const n of c) {
-        voice('sawtooth', hz(n), t0, BAR * 1.05, 0.045, 700, 0.5);
-        voice('sawtooth', hz(n) * 1.006, t0, BAR * 1.05, 0.035, 700, 0.5);
-      }
-      voice('triangle', hz(c[0] - 24), t0, BAR * 0.9, 0.16, 300);
-      voice('triangle', hz(c[0] - 24), t0 + BAR * 0.625, BAR * 0.3, 0.12, 300);
-      const arp = [c[0], c[1], c[2], c[1] + 12, c[2], c[1], c[2] + 12, c[1]];
-      arp.forEach((n, i) => {
-        if (bar % 8 > 1 || i % 2 === 0) voice('square', hz(n + 12), t0 + (i * BAR) / 8, 0.28, 0.03, 1800, 0.005);
-      });
-      nextBar += BAR;
-      bar++;
-    }
+    const vol = on ? MUSIC[musicOn] * (paused ? 0.8 : 0.72 + 0.28 * mood.heat) : 0;
+    musicGain.gain.setTargetAtTime(vol, ctx.currentTime, 0.4);
+    if (vol === 0) return;
+    music.set(paused ? 'menu' : mood.tune, paused ? 0 : mood.heat);
+    music.run(ctx.currentTime + 0.6);
   }
   return {
     // browsers only allow sound after a key press or click, so this is called from one
@@ -235,7 +202,11 @@ export function createAudio() {
 
         musicGain = ctx.createGain();
         musicGain.gain.value = 0;
-        musicGain.connect(ctx.destination);
+        const even = ctx.createDynamicsCompressor(); // keeps the drums from jumping out
+        even.threshold.value = -14;
+        even.ratio.value = 4;
+        musicGain.connect(even).connect(ctx.destination);
+        music = createMusic(ctx, musicGain, noiseBuf);
         setInterval(schedule, 250);
 
         // gearbox whine, the buzz of a kerb, tyres scrubbing before they squeal, and the nearest other car
@@ -386,11 +357,24 @@ export function createAudio() {
     },
     // background music on or off; it is louder in the menu than while driving
     toggleMusic() {
-      musicOn = !musicOn;
-      return musicOn;
+      this.music = musicOn ? 0 : 2;
+      return musicOn > 0;
     },
     get music() {
       return musicOn;
+    },
+    set music(v) {
+      musicOn = v;
+      localStorage.setItem(MUSIC_KEY, String(v));
+      schedule();
+    },
+    // which tune, and how hot the race is: 0 calm .. 1 the last lap
+    setMood(tune, heat) {
+      mood.tune = tune;
+      mood.heat = heat;
+    },
+    get mood() {
+      return { ...mood, playing: music?.playing ?? null };
     },
     // a police siren, rising and falling. volume 0 = silent, 1 = right behind you
     // Player 2's engine in split screen. o: { rpm, throttle, car, voice } or null for silence.

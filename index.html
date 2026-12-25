@@ -469,7 +469,7 @@
           <section data-pane="settings">
             <div class="segs">
               <button data-open="game">Game</button><button data-open="help">Help</button
-              ><button data-open="controls">Controls</button>
+              ><button data-open="sound">Sound</button><button data-open="controls">Controls</button>
             </div>
             <div data-part="game">
               <h2>Graphics</h2>
@@ -500,12 +500,18 @@
                 ><button data-v="1">Line and signs<small>Where to brake, what is coming</small></button
                 ><button data-v="2">Full help<small>Also brakes and steers a little</small></button>
               </div>
+              <h2>Lesson</h2>
+              <div class="row"><button id="lessonAgain">Start the driving lesson</button></div>
+            </div>
+            <div id="soundBox" data-part="sound">
+              <h2>Music</h2>
+              <div class="row c3" id="musicRow">
+                <button data-v="0">Off</button><button data-v="1">Quiet</button><button data-v="2">Full</button>
+              </div>
               <h2>Co-driver's voice</h2>
               <div class="row c2" id="voiceRow">
                 <button data-v="0">Silent</button><button data-v="1">Calls the bends</button>
               </div>
-              <h2>Lesson</h2>
-              <div class="row"><button id="lessonAgain">Start the driving lesson</button></div>
             </div>
             <div id="padBox" data-part="controls">
               <div class="row c3" id="steerRow">
@@ -589,6 +595,7 @@
       <p id="lessonText"></p>
       <button id="lessonSkip">Skip the lesson</button>
     </div>
+    <div id="film"><b id="filmTitle"></b><span id="filmText"></span><small id="filmSkip"></small></div>
     <div id="hello" role="dialog" aria-modal="true" aria-labelledby="helloTitle">
       <div>
         <h2 id="helloTitle">Welcome to Ridgeline Run</h2>

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0 – 2026-12-25
+
+- New music: six original tunes played live by the game. More instruments join in as a race heats up, the last lap plays faster, and a police chase has its own tune. Settings, Sound: Off, Quiet or Full.
+- The camera runs along the grid before a race, and the first three stand on a podium after it. Any key or a tap skips them.
+- Slow motion for big crashes and close finishes when you race the computer.
+
 ## 1.4.0 – 2026-12-25
 
 - Phones steer smoothly: the further your thumb slides, the more the car turns. Tilting the phone or plain buttons can be chosen under Settings, Controls.
