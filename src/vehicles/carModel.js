@@ -571,6 +571,64 @@ export function disposeCar(root) {
     if (o.isSprite || o.material?.userData?.own) o.material.dispose();
   });
 }
+// How wet the road is. The lamps of every car are mirrored in it as long streaks towards you.
+export const wetShine = { value: 0 };
+let streakTex = null;
+function streakTexture() {
+  if (streakTex) return streakTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext('2d'),
+    img = g.createImageData(128, 128);
+  for (let y = 0; y < 128; y++)
+    for (let x = 0; x < 128; x++) {
+      const v = y / 127,
+        w = 0.055 + 0.07 * v;
+      const k = [0.24, 0.76].reduce((a, m) => a + Math.exp(-(((x / 127 - m) / w) ** 2)), 0);
+      const o = (y * 128 + x) * 4;
+      // broken up a little, as the road is not a mirror
+      const rough = 0.82 + 0.18 * Math.sin(y * 1.7 + Math.sin(x * 0.9) * 2);
+      img.data[o] =
+        img.data[o + 1] =
+        img.data[o + 2] =
+          255 * Math.min(1, k) * (1 - v) ** 1.6 * Math.min(1, v * 14) * rough;
+      img.data[o + 3] = 255;
+    }
+  g.putImageData(img, 0, 0);
+  streakTex = new THREE.CanvasTexture(c);
+  streakTex.flipY = false; // the bright end is under the lamp
+  return streakTex;
+}
+// end: 1 at the nose, -1 at the tail
+function lampStreaks(car, z, end, color, wide = 1.9, long = 6) {
+  const mat = new THREE.MeshBasicMaterial({
+    map: streakTexture(),
+    color,
+    blending: THREE.AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0,
+    fog: false,
+    toneMapped: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  const geo = new THREE.PlaneGeometry(wide, long);
+  geo.rotateX(-Math.PI / 2);
+  if (end > 0) geo.rotateY(Math.PI);
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(0, 0.035, z + (end * long) / 2);
+  m.visible = false;
+  m.name = 'streaks';
+  car.add(m);
+  return (k) => {
+    mat.opacity = Math.min(1, k * wetShine.value);
+    m.visible = mat.opacity > 0.02;
+  };
+}
+
 // beam: only your own car throws real light on the road; every extra light slows the whole picture
 export function buildFromTemplate(t, paint = 0, withBeam = false, looks = PLAIN) {
   const car = new THREE.Group();
@@ -701,9 +759,11 @@ export function buildFromTemplate(t, paint = 0, withBeam = false, looks = PLAIN)
         car.add(m);
       }
   }
+  const redStreaks = lampStreaks(car, dims.tailZ, -1, '#ff2410'),
+    whiteStreaks = lampStreaks(car, dims.noseZ, 1, '#cfdcff');
   let beam = null;
   if (withBeam) {
-    beam = new THREE.SpotLight('#fff3dc', 0, 120, 0.5, 0.75, 1.5);
+    beam = new THREE.SpotLight('#fff3dc', 0, 190, 0.56, 1, 1);
     beam.position.set(0, 0.62, dims.noseZ - 0.2);
     beam.target.position.set(0, -0.6, dims.noseZ + 26);
     car.add(beam, beam.target);
@@ -720,6 +780,8 @@ export function buildFromTemplate(t, paint = 0, withBeam = false, looks = PLAIN)
       for (const m of t.headMats) m.emissiveIntensity = head ? 6 : 0.6;
       for (const m of lensMats) m.emissiveIntensity = head ? 7 : 0.5;
       if (beam) beam.intensity = head ? power : 0;
+      redStreaks(brake ? 1 : head ? 0.7 : 0);
+      whiteStreaks(head ? 0.55 : 0);
       for (const g of headGlow) {
         g.scale.setScalar(head ? 0.95 : 0.22);
         g.material.opacity = head ? 0.9 : 0.35;
@@ -926,9 +988,11 @@ export function buildCarModel(envMap, spec = CARS[0], colour = 0, withBeam = fal
   add(new THREE.BoxGeometry(rear.w * 0.62, 0.012, 0.03), tailMat, 0, rear.yt - 0.085, zR + 0.02, false); // thin bar joining the lamps
 
   // real light thrown on the road ahead
+  const redStreaks = lampStreaks(car, zR, -1, '#ff2410'),
+    whiteStreaks = lampStreaks(car, zF, 1, '#cfdcff');
   let beam = null;
   if (withBeam) {
-    beam = new THREE.SpotLight('#fff3dc', 0, 120, 0.5, 0.75, 1.5);
+    beam = new THREE.SpotLight('#fff3dc', 0, 190, 0.56, 1, 1);
     beam.position.set(0, 0.62, zF - 0.2);
     beam.target.position.set(0, -0.6, zF + 26);
     car.add(beam, beam.target);
@@ -944,6 +1008,8 @@ export function buildCarModel(envMap, spec = CARS[0], colour = 0, withBeam = fal
       tailMat.emissiveIntensity = brake ? 9 : head ? 2.4 : 1;
       reverseMat.emissiveIntensity = reverse ? 5 : 0;
       if (beam) beam.intensity = head ? power : 0;
+      redStreaks(brake ? 1 : head ? 0.7 : 0);
+      whiteStreaks(head ? 0.55 : 0);
       for (const g of headGlow) {
         g.scale.setScalar(head ? 0.95 : 0.3);
         g.material.opacity = head ? 0.9 : 0.5;

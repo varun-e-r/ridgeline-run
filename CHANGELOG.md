@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0 – 2026-12-25
+
+- Evening is a real sunset: a low sun, long shadows, gold and pink clouds, and lamps coming on. "Dusk falls" passes through it on the way to night.
+- The sky you see is the one that lights the world and is mirrored in cars, water and puddles: grey in the rain, orange at sunset.
+- Haze that is warm towards the sun, and makes far hills look far away.
+- Moonlit nights instead of near black, longer and more even headlights, and lamps mirrored in a wet road.
+
 ## 1.6.1 – 2026-12-25
 
 - The camera sweep down the grid now also opens online races: the first one of each kind on a route.

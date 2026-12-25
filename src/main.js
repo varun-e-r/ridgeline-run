@@ -26,6 +26,7 @@ import { createLesson } from './gameplay/lesson.js';
 import { bendsOf, helped, nextCall, safeSpeeds } from './gameplay/assist.js';
 import { createDriveLine } from './world/driveLine.js';
 import { createMinimap } from './ui/minimap.js';
+import { lightAt } from './world/light.js';
 import { createPost } from './graphics/post.js';
 import { loadPeople, buildCrowd } from './people/people.js';
 import { createWreck } from './vehicles/wreck.js';
@@ -48,7 +49,7 @@ import { buildTrack } from './track/track.js';
 import { buildWorld } from './world/world.js';
 import { createCar, powertrain } from './vehicles/car.js';
 import { STRIPES, TINTS, RIMS, FLAMES, STICKERS, cleanLooks } from './vehicles/looks.js';
-import { CARS, PAINTS, glowTexture } from './vehicles/carModel.js';
+import { CARS, PAINTS, glowTexture, wetShine } from './vehicles/carModel.js';
 import { loadCarAssets, loadTraffic } from './vehicles/carAssets.js';
 import { createRace } from './gameplay/race.js';
 import { createTraffic } from './gameplay/traffic.js';
@@ -1397,21 +1398,21 @@ function applyLook(t, w, rain = w === 1 || w === 5 ? 1 : 0, wetRoad = rain, dryL
   if (w === 3) w = 0;
   const monsoon = w === 5 ? 1 : 0; // a downpour: twice the rain, mist close in, the road under water
   if (monsoon) w = 1;
-  const night = Math.min(1, t),
-    late = Math.max(0, t - 1);
+  const L = lightAt(t),
+    night = L.dark;
   const snow = w === 4 ? 1 : 0;
   look = { time: Math.round(t), weather: rain > 0.35 ? 1 : w === 2 ? 2 : 0, t, rain, wetRoad, snow, dryLine, monsoon };
   world.setLook(t, w, rain, wetRoad, snow, dryLine, monsoon);
   festNight = Math.min(1, Math.max(0, (t - 0.3) * 2.5));
   festival?.setNight(festNight);
-  renderer.toneMappingExposure = lerp(lerp(0.85, 1.3, night), 1.5, late);
+  renderer.toneMappingExposure = L.exposure;
   const dark = t > 0.45 || rain > 0.3 || w === 2 || snow > 0;
   if (dark !== lookDark) {
     lookDark = dark;
     car.headlights = dark;
   }
-  car.beamPower = lerp(500, 1700, night);
-  car.envLevel = lerp(lerp(1, 0.1, night), 0.05, late) * (rain > 0.3 || w === 2 || snow ? 0.7 : 1);
+  car.beamPower = L.beam;
+  car.envLevel = L.car * (rain > 0.3 || w === 2 || snow ? 0.7 : 1);
   car.tyres.kind = setup.tyres;
   car.wetRoad = wetRoad;
   car.mods.wetLoss = (0.22 + 0.08 * monsoon) * wetRoad * TYRE_WET[setup.tyres];
@@ -1422,6 +1423,7 @@ function applyLook(t, w, rain = w === 1 || w === 5 ? 1 : 0, wetRoad = rain, dryL
   const others = (1 - 0.2 * wetRoad * (1 - dryLine * 0.8)) * (1 - 0.28 * snow);
   race.setGrip(others);
   police.setGrip(others);
+  wetShine.value = wetRoad * lerp(0.35, 1, night);
   race.setLights(dark, car.envLevel);
   traffic.setLights(dark, car.envLevel);
   police.setLights(dark, car.envLevel);

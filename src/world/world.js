@@ -28,6 +28,9 @@ import { buildPlaces } from './places.js';
 import { loadPhotos } from './photo.js';
 import { buildVillages } from './village.js';
 import { createSky } from './sky.js';
+import { lightAt } from './light.js';
+import { setHaze } from './haze.js';
+import { createSkyDome } from './skyDome.js';
 import { HORIZON, loadSky, sunDirection } from './skyPhoto.js';
 import { racingLine } from '../track/line.js';
 import { buildRoadside } from './roadside.js';
@@ -76,10 +79,7 @@ async function loadAssets(renderer) {
   const sunDir = sunDirection(),
     horizon = new THREE.Color(...HORIZON);
 
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envMap = pmrem.fromEquirectangular(sky).texture; // blurred copies of the sky for lighting and reflections
-  pmrem.dispose();
-  return { sky, envMap, sunDir, horizon, asphalt, grass, rock, photo };
+  return { sky, sunDir, horizon, asphalt, grass, rock, photo };
 }
 
 // Painted lines only, on a see-through background. Laid over the asphalt as a second layer.
@@ -1776,10 +1776,12 @@ function buildWater({ depth, size, cells }) {
   return water;
 }
 
+const CLOUDED = new THREE.Color('#e4e8ee'),
+  DUSKY = new THREE.Color(0.86, 0.52, 0.5);
+
 export async function buildWorld(scene, track, renderer) {
   const assets = await loadAssets(renderer);
-  scene.background = assets.sky;
-  scene.environment = assets.envMap; // the sky lights everything softly
+  const dome = createSkyDome(scene, renderer, assets.sky, assets.sunDir); // it also lights everything softly
   scene.environmentIntensity = 0.6;
   scene.fog = new THREE.Fog(assets.horizon, 200, 1500);
 
@@ -1797,12 +1799,27 @@ export async function buildWorld(scene, track, renderer) {
   sun.shadow.normalBias = 0.05;
   sun.shadow.radius = 2.2; // softer edges, as from a real sun
   scene.add(sun, sun.target);
-  const sunOffset = assets.sunDir.clone().multiplyScalar(150); // sunlight comes from where the sun is in the sky photo
+  const sunNow = assets.sunDir.clone(); // by day, where the sun is in the sky photo
+  const sunOffset = sunNow.clone().multiplyScalar(150);
   // rotation between world space and the sun's own view, for snapping the shadow area (see follow)
-  const fromLight = new THREE.Quaternion().setFromRotationMatrix(
-    new THREE.Matrix4().lookAt(sunOffset, new THREE.Vector3(), new THREE.Vector3(0, 1, 0)),
-  );
-  const toLight = fromLight.clone().invert();
+  const fromLight = new THREE.Quaternion(),
+    toLight = new THREE.Quaternion(),
+    turned = new THREE.Matrix4(),
+    middle = new THREE.Vector3(),
+    upward = new THREE.Vector3(0, 1, 0);
+  function aimSun(dir) {
+    sunOffset.copy(dir).multiplyScalar(150);
+    fromLight.setFromRotationMatrix(turned.lookAt(sunOffset, middle, upward));
+    toLight.copy(fromLight).invert();
+  }
+  aimSun(sunNow);
+  const noonHeight = Math.asin(assets.sunDir.y),
+    compass = Math.atan2(assets.sunDir.z, assets.sunDir.x);
+  // the sun goes down in the direction it stands in at midday. share: of its midday height
+  function sunAt(share) {
+    const a = noonHeight * share;
+    return sunNow.set(Math.cos(a) * Math.cos(compass), Math.sin(a), Math.cos(a) * Math.sin(compass));
+  }
   const snap = new THREE.Vector3();
 
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -1867,7 +1884,7 @@ export async function buildWorld(scene, track, renderer) {
     ahead = new THREE.Vector3(),
     step = new THREE.Vector3();
   scene.add(buildRocks(track, colliders, assets.rock));
-  const rails = buildRails(track, info, colliders, assets.envMap);
+  const rails = buildRails(track, info, colliders, dome.envMap);
   scene.add(rails);
   scene.add(buildSigns(track, info, knock));
   scene.add(buildWalls(track, info, colliders, assets.photo));
@@ -1894,7 +1911,8 @@ export async function buildWorld(scene, track, renderer) {
   // lightning lights everything for a moment
   const bolt = new THREE.HemisphereLight('#dfe8ff', '#9aa8c0', 0);
   scene.add(bolt);
-  let baseSky = 1;
+  let baseSky = 1,
+    glimmer = 0;
   const { along, mask, cover } = roadGroup.userData;
 
   return {
@@ -1908,7 +1926,14 @@ export async function buildWorld(scene, track, renderer) {
       return (mask[y * 64 + x] / 255) * puddles.material.opacity;
     },
     setFlash(k) {
-      bolt.intensity = k * (0.5 + 2.6 * baseSky);
+      if (k > 0) {
+        bolt.color.set('#dfe8ff');
+        bolt.groundColor.set('#9aa8c0');
+      } else {
+        bolt.color.setRGB(0.55, 0.62, 0.95);
+        bolt.groundColor.setRGB(0.2, 0.2, 0.26);
+      }
+      bolt.intensity = glimmer + k * (0.5 + 2.6 * baseSky);
       sky.setFlash(k * (0.3 + 0.7 * baseSky));
     },
     coast,
@@ -1917,7 +1942,7 @@ export async function buildWorld(scene, track, renderer) {
     seaAt(i) {
       return coast ? Math.max(0.3, Math.min(1, 1.15 - (track.py[i] - WATER_Y) / 34)) : 0;
     },
-    envMap: assets.envMap,
+    envMap: dome.envMap,
     sunDir: assets.sunDir,
     colliders,
     knock,
@@ -1937,48 +1962,67 @@ export async function buildWorld(scene, track, renderer) {
     // snowing: 0 or 1. dryLine: 0..1 how far the racing line has dried.
     setLook(t, weather, rain = weather === 1 ? 1 : 0, wetRoad = rain, snowing = 0, dryLine = 0, monsoon = 0) {
       const fog = weather === 2;
-      const i = Math.min(1, Math.floor(t)),
-        f = Math.min(1, Math.max(0, t - i));
-      const mix = (arr) => arr[i] + (arr[i + 1] - arr[i]) * f;
+      const L = lightAt(t);
+      const lamps = Math.min(1, Math.max(0, (t - 0.3) * 0.85)); // windows and street lights come up slowly through the sunset
       const dim = fog ? 0.7 : 1 - 0.55 * rain - 0.12 * snowing - 0.17 * monsoon; // cloud cover
-      const night = Math.min(1, t);
-      baseSky = mix([1, 0.06, 0.025]) * dim;
-      scene.backgroundIntensity = baseSky;
-      scene.environmentIntensity = mix([0.8, 0.11, 0.06]) * (fog ? 0.85 : 1 - 0.15 * rain);
-      sun.intensity =
-        mix([3.6, 0.3, 0.13]) * (fog ? 0.4 : Math.max(0.08, 1 - 0.75 * rain - 0.62 * snowing - 0.15 * monsoon));
-      sun.color.set(fog || rain > 0.5 || snowing ? '#e4e8ee' : '#fff0dc').lerp(new THREE.Color('#9db6ee'), night);
-      scene.fog.color.copy(assets.horizon).multiplyScalar(mix([1, 0.06, 0.025]) * dim);
-      if (snowing) scene.fog.color.lerp(new THREE.Color('#d5dce6').multiplyScalar(mix([0.8, 0.06, 0.025])), 0.7);
+      const night = L.dark;
+      const clear = fog || snowing ? 0 : 1 - Math.min(1, rain * 1.4);
+      const sunset = L.dusk * Math.max(0, clear); // clouds hide it
+      const level = L.sky + (L.glow * 0.62 - L.sky) * L.dusk; // how bright the sky is all told
+      baseSky = level * dim;
+      sunAt(L.height);
+      dome.setLook(L, sunNow, dim, 1 - Math.max(0, clear));
+      aimSun(L.moon ? assets.sunDir : sunNow);
+      setHaze(
+        sunNow,
+        [0.35 + 1.6 * sunset, 0.28 + 0.45 * sunset, 0.15 - 0.15 * sunset].map(
+          (v) => v * Math.max(0, clear) * (1 - night * 0.6),
+        ),
+        (0.00022 + 0.00025 * sunset) * (snowing ? 0 : 1),
+      );
+      scene.environmentIntensity = L.env * (fog ? 0.85 : 1 - 0.15 * rain);
+      sun.intensity = L.sun * (fog ? 0.4 : Math.max(0.08, 1 - 0.75 * rain - 0.62 * snowing - 0.15 * monsoon));
+      sun.color.setRGB(...L.colour);
+      if (!L.moon) sun.color.lerp(CLOUDED, Math.min(1, 1 - clear) * 0.8);
+      sun.shadow.normalBias = 0.05 + 0.07 * L.dusk; // long, low shadows need more room
+      sun.shadow.radius = 2.2 + 1.6 * L.dusk;
+      // moonlight and the last of the day come from the whole sky, not only from the lamp
+      glimmer = 0.6 * L.dusk * L.glow + 0.95 * night * night;
+      bolt.color.setRGB(0.55, 0.62, 0.95);
+      bolt.groundColor.setRGB(0.2, 0.2, 0.26);
+      bolt.intensity = glimmer;
+      scene.fog.color
+        .copy(assets.horizon)
+        .lerp(DUSKY, sunset)
+        .multiplyScalar(level * dim);
+      if (snowing) scene.fog.color.lerp(new THREE.Color('#d5dce6').multiplyScalar(level * 0.85), 0.7);
       scene.fog.near = fog ? 12 : 200 - 140 * rain - 165 * snowing;
       scene.fog.far = fog ? 190 : 1500 - 850 * rain - 950 * snowing;
       if (monsoon) {
         scene.fog.near = 25;
         scene.fog.far = 360;
-        scene.fog.color.lerp(new THREE.Color('#8f9a94').multiplyScalar(mix([0.75, 0.06, 0.025])), 0.5);
+        scene.fog.color.lerp(new THREE.Color('#8f9a94').multiplyScalar(level * 0.8), 0.5);
       } // grey-green monsoon mist
-      for (const m of villages.userData.wallMats) m.emissiveIntensity = 2.2 * Math.min(1, Math.max(0, (t - 0.35) * 3));
-      places.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
-      if (coast) coast.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
-      roadside.userData.setNight(Math.min(1, Math.max(0, (t - 0.35) * 3)));
-      if (city) city.userData.setNight(Math.min(1, Math.max(0, (t - 0.25) * 2.5)));
-      if (kerala) kerala.userData.setNight(Math.min(1, Math.max(0, (t - 0.3) * 2.5)));
-      if (landmarks) landmarks.userData.setNight(Math.min(1, Math.max(0, (t - 0.3) * 2.5)));
-      railway.setNight(Math.min(1, Math.max(0, (t - 0.3) * 2.5)));
-      if (THEME === 'desert')
-        scene.fog.color.lerp(new THREE.Color('#e9cfa6').multiplyScalar(mix([1, 0.08, 0.03]) * dim), 0.45);
+      for (const m of villages.userData.wallMats) m.emissiveIntensity = 2.2 * lamps;
+      places.userData.setNight(lamps);
+      if (coast) coast.userData.setNight(lamps);
+      roadside.userData.setNight(lamps);
+      if (city) city.userData.setNight(lamps);
+      if (kerala) kerala.userData.setNight(lamps);
+      if (landmarks) landmarks.userData.setNight(lamps);
+      railway.setNight(lamps);
+      if (THEME === 'desert') scene.fog.color.lerp(new THREE.Color('#e9cfa6').multiplyScalar(level * dim), 0.45);
       if (THEME === 'city')
         scene.fog.color.lerp(
-          new THREE.Color(night > 0.5 ? '#3b2c22' : '#c9ccd2').multiplyScalar(mix([1, 0.12, 0.06]) * dim),
+          new THREE.Color(night > 0.5 ? '#3b2c22' : '#c9ccd2').multiplyScalar(level * 1.5 ** night * dim),
           0.4,
         );
-      const clear = fog || snowing ? 0 : 1 - Math.min(1, rain * 1.4);
       snow.value = THEME === 'snow' ? 1 : snowing;
       snowC.value.setRGB(0.8, 0.85, 0.92).multiplyScalar(snowing || THEME !== 'snow' ? 1 : 0.6 + 0.4 * (1 - clear)); // on the pass the snow lies all the time
       cover.visible = snowing > 0;
       cover.material.opacity = 0.92 * snowing;
-      sky.setLook(night * 0.6 + Math.max(0, t - 1) * 0.4, scene.fog.color, Math.max(0, clear));
-      smoke.userData.light = mix([1, 0.12, 0.05]);
+      sky.setLook(Math.max(0, (night - 0.4) / 0.6), scene.fog.color, Math.max(0, clear));
+      smoke.userData.light = Math.max(0.05, level);
       cloudShade.value = 0.34 * Math.max(0, clear) * (1 - night);
       wetRoadU.value = wetRoad;
       dryLineU.value = dryLine;
@@ -1999,7 +2043,7 @@ export async function buildWorld(scene, track, renderer) {
       wind.value = performance.now() / 1000;
       sky.update(wind.value, p);
       if (landmarks) landmarks.userData.update(wind.value);
-      scene.backgroundRotation.y = 0.06 * Math.sin(wind.value / 150); // the clouds drift, too slowly to part from the sun
+      dome.turn(0.06 * Math.sin(wind.value / 150)); // the clouds drift, too slowly to part from the sun
       if (smoke.visible) smoke.userData.update(wind.value);
       const far = Math.min(reach.all, scene.fog.far);
       const away = (m) =>
