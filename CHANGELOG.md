@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.0 – 2026-12-25
+
+- Indian towns: balconies, sunshades, shutters, air conditioners, washing lines, water tanks, rain-streaked paint, tiled roofs with proper ridges, garden walls with gates, and shops that match their signs, with awnings and goods outside. Jaipur keeps its scalloped arches to itself.
+- Thicker verges, and grass beside the city routes too.
+- New trees and plants: old pines, poplars, ashokas, rain trees, gulmohars in flower and bananas. Leaves are finer close up.
+- Palms far from the road are drawn again.
+
 ## 1.8.0 – 2026-12-25
 
 - Car paint has depth and lacquer. Mud gathers low down and behind the wheels, damage shows as scratches down to the metal, and rain stands on the paint in drops.

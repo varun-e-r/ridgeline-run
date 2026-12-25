@@ -350,13 +350,34 @@ function makePlants(img, maxAniso) {
     return leafTexture(c, maxAniso);
   };
 
+  // Four separate clumps of verge grass side by side: ragged, thin at the edges, no two alike
+  const verge = () => {
+    const [c, g] = canvas(1024, 256),
+      rnd = rng(58);
+    for (let q = 0; q < 4; q++)
+      for (let i = 0; i < 19; i++) {
+        const s = TUFT[Math.floor(rnd() * 5)],
+          w = 50 + rnd() * 62,
+          x = w * 0.55 + rnd() * (256 - w * 1.1),
+          edge = Math.min(1, 0.35 + 1.5 * (0.5 - Math.abs(x / 256 - 0.5)));
+        const h = 250 * (0.35 + 0.62 * Math.pow(rnd(), 1.2)) * edge;
+        const im = shade(rnd() < 0.3 ? img.tuftdry : img.tuft, 0.9 + rnd() * 0.55);
+        g.save();
+        g.translate(q * 256 + x, 260);
+        g.rotate((rnd() - 0.5) * 0.2);
+        g.drawImage(im, s[0], s[1], s[2], s[3], -w / 2, -h, w, h);
+        g.restore();
+      }
+    return leafTexture(c, maxAniso);
+  };
+
   const meadow = grass(false);
   return {
     fir: fir(),
     ash: ash(),
     small: small(),
     fern: fern(),
-    grass: leafTexture(meadow, maxAniso),
+    verge: verge(),
     tall: leafTexture(grass(true), maxAniso),
     // wild flowers stand among the same photographed grass
     flowers(paint) {

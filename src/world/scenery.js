@@ -1,7 +1,7 @@
 // Roadside scenery built in code: guardrails, corner signs, the start gantry,
 // a village, rocks and grass. Also the list of solid things the car can hit.
 import * as THREE from 'three';
-import { ROAD_HALF, WATER_Y, COAST } from '../track/track.js';
+import { ROAD_HALF, WATER_Y, COAST, URBAN, DRY } from '../track/track.js';
 
 export const RAIL_OFFSET = ROAD_HALF + 1.3; // guardrail distance from the road centre line
 
@@ -679,8 +679,45 @@ export function buildGrass(track, colliders, photo) {
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx);
+  // Close to the car each tuft becomes a patch of grass: many cards at all angles, uneven in height
+  const thick = (() => {
+    const P = [],
+      U = [],
+      Q = [],
+      C = [],
+      I = [],
+      r = makeRng(77);
+    for (let k = 0; k < 11; k++) {
+      const o = P.length / 3,
+        a = r() * Math.PI,
+        far = Math.sqrt(k / 11) * 1.25,
+        g = k * 2.4;
+      const x = Math.cos(g) * far,
+        z = Math.sin(g) * far,
+        w = 0.36 + r() * 0.24,
+        h = 0.34 + r() * 0.34,
+        u = (k % 4) / 4 + 0.004;
+      const dx = Math.cos(a) * w,
+        dz = Math.sin(a) * w;
+      P.push(x - dx, -0.03, z - dz, x + dx, -0.03, z + dz, x - dx, h, z - dz, x + dx, h, z + dz);
+      U.push(u, 0, u + 0.242, 0, u, 1, u + 0.242, 1);
+      for (let e = 0; e < 4; e++) {
+        Q.push(0, 1, 0);
+        const v = e < 2 ? 0.62 : 1.05;
+        C.push(v, v, v);
+      }
+      I.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(Q, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+    g.setIndex(I);
+    return g;
+  })();
   const mat = new THREE.MeshStandardMaterial({
-    map: photo.plants.grass,
+    map: photo.plants.verge,
     vertexColors: true,
     alphaTest: 0.4,
     alphaToCoverage: true,
@@ -695,8 +732,10 @@ export function buildGrass(track, colliders, photo) {
       THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'),
     );
   };
-  const MAX = 60000;
-  const chunks = createChunker(90);
+  const thin = geo.clone();
+  for (let k = 0; k < 8; k++) thin.attributes.uv.setX(k, (k % 2) * 0.242 + (k < 4 ? 0.004 : 0.504));
+  const MAX = URBAN ? 45000 : 72000;
+  const chunks = createChunker(75);
   const { N, px, pz } = track;
   const m = new THREE.Matrix4(),
     q = new THREE.Quaternion(),
@@ -726,12 +765,20 @@ export function buildGrass(track, colliders, photo) {
     p.set(x, y - 0.04, z);
     q.setFromAxisAngle(up, rnd() * Math.PI);
     s.set(k, k * (0.7 + rnd() * 0.7), k);
-    c.setHSL(0.19 + rnd() * 0.09, 0.3 + rnd() * 0.2, 0.5 + rnd() * 0.25, THREE.SRGBColorSpace);
+    // drier in some places than in others
+    const dry = (DRY ? 0.6 : 0.25) + 0.35 * Math.sin(x * 0.021 + 1) * Math.cos(z * 0.017);
+    c.setHSL(
+      0.23 - 0.1 * dry + rnd() * 0.05,
+      0.28 + rnd() * 0.2,
+      0.56 + 0.16 * dry + rnd() * 0.2,
+      THREE.SRGBColorSpace,
+    );
     chunks.add(x, z, m.compose(p, q, s), c);
     count++;
   }
-  const group = chunks.build([[geo, mat, true]], { receiveShadow: true });
+  const group = chunks.build([[thin, mat, true]], { receiveShadow: true });
   group.userData.count = count;
+  for (const m of group.children) m.userData = { thin, thick };
 
   // Among the grass: tall seeding grass, and wild flowers in drifts of one colour.
   const tall = geo.clone().scale(0.8, 1.9, 0.8);

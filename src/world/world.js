@@ -19,6 +19,7 @@ import {
 } from '../track/track.js';
 import { buildCity } from './city.js';
 import { buildKerala, palmParts } from './kerala.js';
+import { CROWNS, bananaLeaf, bananaPlant, boughGeometry, crownGeometry, pineTrunk } from './plants.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildRailway } from '../track/railway.js';
 import { buildBumps } from '../track/bumps.js';
@@ -1010,88 +1011,6 @@ function barkTexture(pale) {
   return tex;
 }
 
-// The crown of a broadleaf tree or a bush: flat leaf clumps scattered through a few rounded
-// lobes, each facing roughly outwards. Shaded as one rounded mass, darker inside and underneath.
-function crownGeometry(lobes, cards, size, seed) {
-  const rnd = makeRng(seed);
-  const pos = [],
-    nor = [],
-    uv = [],
-    col = [],
-    idx = [];
-  const d = new THREE.Vector3(),
-    u = new THREE.Vector3(),
-    v = new THREE.Vector3(),
-    n = new THREE.Vector3(),
-    t = new THREE.Vector3();
-  let lowest = 1e9,
-    highest = -1e9;
-  for (const [, cy, , r] of lobes) {
-    lowest = Math.min(lowest, cy - r);
-    highest = Math.max(highest, cy + r);
-  }
-  for (let i = 0; i < cards; i++) {
-    const [cx, cy, cz, r] = lobes[i % lobes.length];
-    d.set(rnd() * 2 - 1, rnd() * 2 - 0.7, rnd() * 2 - 1).normalize(); // more of them on top than underneath
-    const rr = 0.5 + 0.5 * Math.sqrt(rnd());
-    const x = cx + d.x * r * rr,
-      y = cy + d.y * r * rr * 0.9,
-      z = cz + d.z * r * rr;
-    // the clump faces outwards, tipped at random so no two line up
-    n.copy(d)
-      .add(t.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(1.1))
-      .normalize();
-    u.set(n.z, 0, -n.x);
-    if (u.lengthSq() < 1e-4) u.set(1, 0, 0);
-    u.normalize();
-    v.crossVectors(n, u);
-    const h = size * (0.8 + rnd() * 0.45) * 0.5;
-    const o = pos.length / 3;
-    for (const [a, b] of [
-      [-1, -1],
-      [1, -1],
-      [-1, 1],
-      [1, 1],
-    ])
-      pos.push(x + (u.x * a + v.x * b) * h, y + (u.y * a + v.y * b) * h, z + (u.z * a + v.z * b) * h);
-    uv.push(0, 0, 1, 0, 0, 1, 1, 1);
-    t.set(d.x * 0.8, d.y * 0.8 + 0.55, d.z * 0.8).normalize();
-    const shade = (0.45 + 0.55 * rr) * (0.62 + 0.38 * ((y - lowest) / (highest - lowest)));
-    for (let k = 0; k < 4; k++) {
-      nor.push(t.x, t.y, t.z);
-      col.push(shade, shade, shade);
-    }
-    idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  geo.setIndex(idx);
-  return geo;
-}
-
-// A trunk that divides into a few boughs under the crown.
-function boughGeometry() {
-  const parts = [new THREE.CylinderGeometry(0.13, 0.32, 6.6, 8).translate(0, 3.3, 0)];
-  for (const [yaw, tilt, y, len] of [
-    [0.4, 0.7, 4.0, 3.6],
-    [2.5, 0.8, 4.7, 3.2],
-    [4.4, 0.6, 5.2, 3.4],
-    [5.6, 0.95, 3.5, 2.6],
-  ]) {
-    parts.push(
-      new THREE.CylinderGeometry(0.04, 0.12, len, 6)
-        .translate(0, len / 2, 0)
-        .rotateZ(tilt)
-        .rotateY(yaw)
-        .translate(0, y, 0),
-    );
-  }
-  return mergeGeometries(parts);
-}
-
 // Leaves and branches move a little in the wind: more the higher up they are.
 export const wind = { value: 0 };
 function leafy(mat) {
@@ -1163,117 +1082,91 @@ function buildTrees(track, photo, colliders) {
   const oakMat = new THREE.MeshStandardMaterial({ ...bark('bark_oak', 2, 3), roughness: 1 });
   const birchMat = new THREE.MeshStandardMaterial({ map: barkTexture(true), roughness: 0.9 });
   const boughs = boughGeometry();
-  const CROWN = [
-    [0, 7.3, 0, 3.0],
-    [1.7, 6.0, 0.9, 2.2],
-    [-1.5, 6.3, 1.2, 2.1],
-    [0.2, 5.9, -1.8, 2.2],
-    [0, 9.0, 0.2, 1.9],
-  ];
-  const crownNear = crownGeometry(CROWN, 70, 3.3, 31),
-    crownFar = crownGeometry(CROWN, 26, 4.4, 32);
+  const crownNear = crownGeometry(CROWNS.round, 170, 2.15, 31),
+    crownFar = crownGeometry(CROWNS.round, 26, 4.4, 32);
   const bushGeo = crownGeometry(
     [
       [0, 0.8, 0, 1.0],
       [0.8, 0.6, 0.3, 0.75],
       [-0.6, 0.55, -0.5, 0.8],
     ],
-    14,
-    1.5,
+    26,
+    1.15,
     33,
   );
 
-  // 0, 1: firs near and far. 2, 3: broadleaf. 4, 5: birch (pale trunk). 6: bushes.
-  const kinds = [
-    {
-      parts: [
-        [firFoliageGeometry(19, 6, 11), foliageMat, true],
-        [trunkGeo, trunkMat, false],
-      ],
-      chunks: createChunker(80),
-      count: 0,
-    },
-    {
-      parts: [
-        [firFoliageGeometry(13, 5, 12), foliageMat, true],
-        [trunkGeo, trunkMat, false],
-      ],
-      chunks: createChunker(260),
-      count: 0,
-    },
-    {
-      parts: [
-        [crownNear, leafMat, true],
-        [boughs, oakMat, false],
-      ],
-      chunks: createChunker(80),
-      count: 0,
-    },
-    {
-      parts: [
-        [crownFar, leafMat, true],
-        [boughs, oakMat, false],
-      ],
-      chunks: createChunker(260),
-      count: 0,
-    },
-    {
-      parts: [
-        [crownNear, smallMat, true],
-        [boughs, birchMat, false],
-      ],
-      chunks: createChunker(80),
-      count: 0,
-    },
-    {
-      parts: [
-        [crownFar, smallMat, true],
-        [boughs, birchMat, false],
-      ],
-      chunks: createChunker(260),
-      count: 0,
-    },
-    { parts: [[bushGeo, smallMat, true]], chunks: createChunker(120), count: 0 },
-  ];
+  // Each kind has a detailed shape, and a simpler one that takes over with distance. Trees that
+  // stand well away from the road only ever have the simple one.
+  const kind = (parts, simple) => {
+    const near = { parts, simple, chunks: createChunker(80), count: 0 };
+    return { near, far: { parts: simple ?? parts, chunks: createChunker(260), count: 0 } };
+  };
+  const crown = (shape, cards, size, seed, mat) => [crownGeometry(CROWNS[shape], cards, size, seed), mat, true];
+  const trunk = [trunkGeo, trunkMat, false],
+    oak = [boughs, oakMat, false],
+    pale = [boughs, birchMat, false],
+    tallPine = [pineTrunk(), trunkMat, false],
+    wide = [boughs.clone().scale(1.45, 1, 1.45), oakMat, false];
+  const kinds = {
+    fir: kind(
+      [[firFoliageGeometry(19, 6, 11), foliageMat, true], trunk],
+      [[firFoliageGeometry(13, 5, 12), foliageMat, true], trunk],
+    ),
+    broad: kind([[crownNear, leafMat, true], oak], [[crownFar, leafMat, true], oak]),
+    birch: kind([[crownNear, smallMat, true], pale], [[crownFar, smallMat, true], pale]),
+    column: kind([crown('column', 120, 1.25, 41, smallMat), trunk], [crown('column', 26, 2.1, 42, smallMat), trunk]),
+    bush: { near: { parts: [[bushGeo, smallMat, true]], chunks: createChunker(120), count: 0 } },
+  };
+  if (THEME === 'kerala')
+    kinds.umbrella = kind(
+      [crown('umbrella', 190, 2, 43, leafMat), wide],
+      [crown('umbrella', 34, 3.6, 44, leafMat), wide],
+    );
+  if (THEME !== 'kerala' || COOL)
+    kinds.pine = kind(
+      [crown('pine', 120, 1.6, 45, smallMat), tallPine],
+      [crown('pine', 26, 2.6, 46, smallMat), tallPine],
+    );
   if (THEME === 'kerala') {
-    // 7, 8: coconut palms near and far
     const near = palmParts(12, 8),
-      far = palmParts(8, 4);
-    const frondMat = leafy(
-      new THREE.MeshStandardMaterial({
-        map: near.frond,
-        vertexColors: true,
-        roughness: 0.8,
-        metalness: 0,
-        alphaTest: 0.35,
-        alphaToCoverage: true,
-        side: THREE.DoubleSide,
-        envMapIntensity: 0.7,
-      }),
-    );
+      far = palmParts(7, 3);
+    const frond = (map) =>
+      leafy(
+        new THREE.MeshStandardMaterial({
+          map,
+          vertexColors: true,
+          roughness: 0.8,
+          metalness: 0,
+          alphaTest: 0.35,
+          alphaToCoverage: true,
+          side: THREE.DoubleSide,
+          envMapIntensity: 0.7,
+        }),
+      );
+    const frondMat = frond(near.frond);
     const palmBark = new THREE.MeshStandardMaterial({ map: near.bark, roughness: 1 }),
-      nutMat = new THREE.MeshStandardMaterial({ color: '#5d6b22', roughness: 0.7 });
-    const nuts = mergeGeometries(near.nuts);
-    kinds.push(
-      {
-        parts: [
-          [near.crown, frondMat, true],
-          [near.trunk, palmBark, false],
-          [nuts, nutMat, false],
-        ],
-        chunks: createChunker(80),
-        count: 0,
-      },
-      {
-        parts: [
-          [far.crown, frondMat, true],
-          [far.trunk, palmBark, false],
-          [nuts, nutMat, false],
-        ],
-        chunks: createChunker(260),
-        count: 0,
-      },
+      nuts = [mergeGeometries(near.nuts), new THREE.MeshStandardMaterial({ color: '#5d6b22', roughness: 0.7 }), false];
+    kinds.palm = kind(
+      [[near.crown, frondMat, true], [near.trunk, palmBark, false], nuts],
+      [
+        [far.crown, frondMat, true],
+        [far.trunk, palmBark, false],
+      ],
     );
+    const banana = bananaPlant(),
+      bananaMat = frond(bananaLeaf());
+    bananaMat.roughness = 1;
+    bananaMat.envMapIntensity = 0.35;
+    kinds.banana = {
+      near: {
+        parts: [
+          [banana.leaves, bananaMat, true],
+          [banana.stem, new THREE.MeshStandardMaterial({ color: '#7f8a4a', roughness: 0.9 }), false],
+        ],
+        chunks: createChunker(120),
+        count: 0,
+      },
+    };
   }
 
   const m = new THREE.Matrix4(),
@@ -1315,7 +1208,7 @@ function buildTrees(track, photo, colliders) {
     if (THEME === 'kerala' && rnd() < palmShare()) {
       // Kerala: mostly coconut palms, thickest near the sea
       const k = 0.8 + rnd() * 0.5,
-        kind = kinds[n.d < NEAR ? 7 : 8];
+        kind = n.d < NEAR ? kinds.palm.near : kinds.palm.far;
       p.set(x, h - 0.2, z);
       q.setFromAxisAngle(up, rnd() * Math.PI * 2);
       s.set(k, k * (0.85 + rnd() * 0.35), k);
@@ -1332,17 +1225,34 @@ function buildTrees(track, photo, colliders) {
     const leafyHere =
       (THEME === 'kerala' && !COOL) ||
       (THEME !== 'snow' && rnd() < Math.max(0.06, Math.min(0.9, 0.42 + stand * 0.3 - Math.max(0, h - 35) * 0.02)));
-    const species = leafyHere ? (rnd() < (COOL ? 0.5 : 0.22) && (THEME !== 'kerala' || COOL) ? 4 : 2) : 0; // on Ooty's hills the pale-trunked ones stand for eucalyptus
-    const kind = kinds[species + (n.d < NEAR ? 0 : 1)];
+    const s1 = rnd();
+    let species;
+    if (THEME === 'kerala' && !COOL) {
+      // rain trees and gulmohars, ashokas in towns, and mangoes and neems for the rest
+      const wild = FOREST || TEA; // forest and tea hills: no trees planted by a town
+      const wideShare = DRY ? 0.12 : 0.26,
+        column = URBAN ? 0.24 : wild ? 0 : 0.08;
+      species = s1 < wideShare ? 'umbrella' : s1 < wideShare + column ? 'column' : 'broad';
+    } else if (leafyHere) {
+      const paleShare = COOL ? 0.5 : 0.2; // on Ooty's hills the pale-trunked ones stand for eucalyptus
+      species = s1 < paleShare ? 'birch' : s1 < paleShare + 0.12 ? 'column' : 'broad';
+    } else species = s1 < (COAST ? 0.55 : 0.24) && THEME !== 'snow' ? 'pine' : 'fir';
+    const kind = n.d < NEAR ? kinds[species].near : kinds[species].far;
     const k = leafyHere ? 0.7 + rnd() * 0.7 : 0.75 + rnd() * 0.85; // firs 7.5 m to 16 m tall, the others 7 m to 14 m
     p.set(x, h - 0.25, z);
     q.setFromAxisAngle(up, rnd() * Math.PI * 2);
     s.set(k * (0.85 + rnd() * 0.3), k, k * (0.85 + rnd() * 0.3));
     m.compose(p, q, s);
     // slight colour differences between trees: some bluer, some yellower, some darker
-    if (!leafyHere) c.setHSL(0.24 + rnd() * 0.1, 0.25 + rnd() * 0.2, 0.62 + rnd() * 0.25, THREE.SRGBColorSpace);
-    else if (species === 4)
+    if (species === 'fir') c.setHSL(0.24 + rnd() * 0.1, 0.25 + rnd() * 0.2, 0.62 + rnd() * 0.25, THREE.SRGBColorSpace);
+    else if (species === 'pine')
+      c.setHSL(0.27 + rnd() * 0.08, 0.2 + rnd() * 0.12, 0.42 + rnd() * 0.16, THREE.SRGBColorSpace);
+    else if (species === 'birch')
       c.setHSL(0.19 + rnd() * 0.05, 0.32 + rnd() * 0.18, 0.58 + rnd() * 0.2, THREE.SRGBColorSpace);
+    else if (species === 'column' && THEME === 'kerala')
+      c.setHSL(0.27 + rnd() * 0.05, 0.32 + rnd() * 0.12, 0.38 + rnd() * 0.14, THREE.SRGBColorSpace);
+    else if (species === 'umbrella' && !FOREST && !TEA && rnd() < 0.3)
+      c.setRGB(1.9 + rnd() * 0.5, 0.42 + rnd() * 0.25, 0.3); // a gulmohar in flower
     else c.setHSL(0.21 + rnd() * 0.1, 0.25 + rnd() * 0.2, 0.44 + rnd() * 0.26, THREE.SRGBColorSpace);
     kind.chunks.add(x, z, m, c);
     kind.count++;
@@ -1378,8 +1288,14 @@ function buildTrees(track, photo, colliders) {
     if (THEME === 'desert')
       c.setHSL(0.1 + rnd() * 0.05, 0.3 + rnd() * 0.2, 0.42 + rnd() * 0.2, THREE.SRGBColorSpace); // dry scrub
     else c.setHSL(0.2 + rnd() * 0.1, 0.25 + rnd() * 0.2, 0.4 + rnd() * 0.25, THREE.SRGBColorSpace);
-    kinds[6].chunks.add(x, z, m.compose(p, q, s), c);
-    kinds[6].count++;
+    let low = kinds.bush.near;
+    if (kinds.banana && !DRY && !COOL && !FOREST && !TEA && rnd() < 0.3) {
+      low = kinds.banana.near;
+      s.setScalar(0.75 + rnd() * 0.55);
+      c.setHSL(0.2 + rnd() * 0.05, 0.4, 0.42 + rnd() * 0.14, THREE.SRGBColorSpace);
+    }
+    low.chunks.add(x, z, m.compose(p, q, s), c);
+    low.count++;
   }
   // tea bushes close to the road on a tea-garden route, in hedges that run alongside it
   let tea = null;
@@ -1425,19 +1341,25 @@ function buildTrees(track, photo, colliders) {
   }
   // The detailed trees also have a simpler version, which takes over with distance (see follow).
   g.userData.lod = [];
-  for (const [i, k] of kinds.entries()) {
-    const hi = k.chunks.build(k.parts, { castShadow: true });
-    g.add(hi);
-    const simple = i === 0 || i === 2 || i === 4 || i === 7 ? kinds[i + 1].parts : null;
-    const lo = simple && k.chunks.build(simple, { castShadow: true });
-    if (lo) g.add(lo);
-    g.userData.lod.push({ hi: [...hi.children], lo: lo ? [...lo.children] : null, bush: i === 6 });
-    if (i === 7) {
-      kinds.splice(8, 1);
-      break;
-    } // the far palms were drawn as the simple version of the near ones
+  g.userData.counts = {};
+  for (const [name, { near, far }] of Object.entries(kinds)) {
+    const draw = (chunks, parts) => {
+      const made = chunks.build(parts, { castShadow: true }),
+        list = [...made.children];
+      g.add(made);
+      return list;
+    };
+    const lo = near.simple ? draw(near.chunks, near.simple) : null;
+    g.userData.lod.push({
+      hi: draw(near.chunks, near.parts),
+      lo,
+      bush: !far,
+      step: near.parts.length,
+      simple: near.simple?.length,
+    });
+    if (far) g.userData.lod.push({ hi: draw(far.chunks, far.parts), lo: null, bush: false, step: far.parts.length });
+    g.userData.counts[name] = near.count + (far?.count ?? 0);
   }
-  g.userData.counts = kinds.map((k) => k.count);
   return g;
 }
 
@@ -1850,10 +1772,9 @@ export async function buildWorld(scene, track, renderer) {
   if (city) scene.add(city);
   const landmarks = THEME === 'kerala' ? buildLandmarks(track, info, colliders) : null; // first, so map buildings make way for them
   if (landmarks) scene.add(landmarks);
-  const kerala = THEME === 'kerala' ? buildKerala(track, info, colliders) : null; // the buildings of a real-map route
+  const kerala = THEME === 'kerala' ? buildKerala(track, info, colliders, assets.photo) : null; // the buildings of a real-map route
   if (kerala) scene.add(kerala);
-  const grass =
-    THEME === 'city' || THEME === 'desert' || URBAN ? new THREE.Group() : buildGrass(track, colliders, assets.photo);
+  const grass = THEME === 'city' || THEME === 'desert' ? new THREE.Group() : buildGrass(track, colliders, assets.photo);
   {
     const seen = new Set();
     grass.traverse((o) => {
@@ -1874,11 +1795,12 @@ export async function buildWorld(scene, track, renderer) {
   scene.add(smoke);
   // how far things are drawn, in metres, for each graphics setting (Low, Medium, High, Ultra)
   const REACH = [
-    { tree: 0, all: 600, bush: 70, grass: 0 },
-    { tree: 40, all: 1000, bush: 150, grass: 110 },
-    { tree: 75, all: 1600, bush: 260, grass: 190 },
-    { tree: 140, all: 1600, bush: 320, grass: 230 },
+    { tree: 0, all: 450, bush: 70, grass: 0, thick: 0 },
+    { tree: 40, all: 1000, bush: 150, grass: 110, thick: 0 },
+    { tree: 75, all: 1600, bush: 260, grass: 190, thick: 45 },
+    { tree: 140, all: 1600, bush: 320, grass: 230, thick: 90 },
   ];
+  const SHADOWS = 130; // nothing further off than this can put its shadow where shadows are drawn
   let reach = REACH[2];
   const lastP = new THREE.Vector3(),
     ahead = new THREE.Vector3(),
@@ -2038,6 +1960,7 @@ export async function buildWorld(scene, track, renderer) {
       grass.visible = reach.grass > 0;
       smoke.visible = q > 0;
       sky.setDetail(q);
+      kerala?.userData.setDetail(q);
     },
     follow(p) {
       wind.value = performance.now() / 1000;
@@ -2048,21 +1971,30 @@ export async function buildWorld(scene, track, renderer) {
       const far = Math.min(reach.all, scene.fog.far);
       const away = (m) =>
         Math.hypot(m.boundingSphere.center.x - p.x, m.boundingSphere.center.z - p.z) - m.boundingSphere.radius;
-      for (const { hi, lo, bush } of trees.userData.lod) {
-        for (let k = 0; k < hi.length; k++) {
-          const d = away(hi[k]);
-          if (lo) {
-            hi[k].visible = d < reach.tree;
-            lo[k].visible = !hi[k].visible && d < far;
-          } else hi[k].visible = d < (bush ? Math.min(far, reach.bush) : far);
+      // each square of the map holds a few meshes: `step` of the detailed trees, `simple` of the plain ones
+      for (const { hi, lo, bush, step, simple } of trees.userData.lod) {
+        for (let k = 0; k * step < hi.length; k++) {
+          const d = away(hi[k * step]),
+            near = d < (lo ? reach.tree : bush ? Math.min(far, reach.bush) : far);
+          for (let j = 0; j < step; j++) {
+            hi[k * step + j].visible = near;
+            hi[k * step + j].castShadow = d < SHADOWS;
+          }
+          for (let j = 0; lo && j < simple; j++) {
+            lo[k * simple + j].visible = !near && d < far;
+            lo[k * simple + j].castShadow = d < SHADOWS;
+          }
         }
       }
       places.userData.update(wind.value);
+      kerala?.userData.follow(p);
       if (coast) coast.userData.update(wind.value, p);
       for (const ch of grass.children) {
         // grass is only drawn near the car
         const b = ch.boundingSphere;
-        ch.visible = Math.hypot(b.center.x - p.x, b.center.z - p.z) < reach.grass + b.radius;
+        const d = Math.hypot(b.center.x - p.x, b.center.z - p.z) - b.radius;
+        ch.visible = d < reach.grass;
+        if (ch.userData.thick) ch.geometry = d < reach.thick ? ch.userData.thick : ch.userData.thin;
       }
       // Move the shadow area in whole shadow-map pixels only, otherwise every shadow edge
       // shimmers while the car is moving.
