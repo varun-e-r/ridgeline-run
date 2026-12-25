@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 – 2026-12-25
+
+- Phones steer smoothly: the further your thumb slides, the more the car turns. Tilting the phone or plain buttons can be chosen under Settings, Controls.
+- Driving help, under Settings, Help: a coloured line shows where to brake, signs announce the bends, and "Full help" brakes and steers a little for you.
+- A co-driver's voice can call the bends. It uses the device's own voice, so nothing is sent anywhere.
+- A one-minute driving lesson, offered on the first visit.
+
 ## 1.3.0 – 2026-12-25
 
 - New controls for phones and tablets: an accelerator and a brake that look like pedals, a wide steering pad, and proper pictures on every button.

@@ -20,7 +20,7 @@ test('the phone controls do not cover each other on any size of screen', async (
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
     const wrong = await page.evaluate(() => {
-      const all = [...document.querySelectorAll('#touch button, #map, #dial, #racePos')].filter((e) =>
+      const all = [...document.querySelectorAll('#touch button, #bendSign, #map, #dial, #racePos')].filter((e) =>
         e.checkVisibility(),
       );
       const box = all.map((e) => [e.id || e.ariaLabel, e.getBoundingClientRect()]);
@@ -62,9 +62,13 @@ test('two thumbs drive the car, and one can slide across the steering pad', asyn
   expect(await finger('pointerdown', 1, '#touch .gas')).toEqual(['Accelerate']);
   await expect.poll(game.speed, { timeout: 20_000 }).toBeGreaterThan(3);
   expect(await finger('pointerdown', 2, '#touch .left')).toEqual(['Accelerate', 'Steer left']);
+  const steer = () => page.evaluate(() => window.__game.touch.steer);
+  expect(await steer()).toBeLessThan(-0.3);
+  expect(await steer()).toBeGreaterThan(-1); // half way out is not full lock
   expect(await finger('pointermove', 2, '#touch .right')).toEqual(['Accelerate', 'Steer right']);
   expect(await finger('pointermove', 2, '#touch .right', 90)).toEqual(['Accelerate', 'Steer right']); // drifted off
   expect(await finger('pointerup', 2, '#touch .right')).toEqual(['Accelerate']);
+  expect(await steer()).toBe(0);
   expect(await finger('pointermove', 1, '#touch .brake')).toEqual(['Brake']);
   await expect.poll(game.speed, { timeout: 20_000 }).toBeLessThan(1);
   // opening the menu lets go of everything

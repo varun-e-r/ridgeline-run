@@ -21,6 +21,7 @@
   </head>
   <body>
     <div id="touch">
+      <i id="steerDot" aria-hidden="true"></i>
       <button data-k="KeyA" data-pad="steer" class="steer left" aria-label="Steer left">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -466,7 +467,10 @@
             </div>
           </section>
           <section data-pane="settings">
-            <div class="segs"><button data-open="game">Game</button><button data-open="controls">Controls</button></div>
+            <div class="segs">
+              <button data-open="game">Game</button><button data-open="help">Help</button
+              ><button data-open="controls">Controls</button>
+            </div>
             <div data-part="game">
               <h2>Graphics</h2>
               <div class="row c4" id="qualityRow">
@@ -489,7 +493,26 @@
               </div>
               <div id="appMsg" role="status"></div>
             </div>
+            <div id="helpBox" data-part="help">
+              <h2>Help while driving</h2>
+              <div class="row c3" id="assistRow">
+                <button data-v="0">Off<small>Just the road</small></button
+                ><button data-v="1">Line and signs<small>Where to brake, what is coming</small></button
+                ><button data-v="2">Full help<small>Also brakes and steers a little</small></button>
+              </div>
+              <h2>Co-driver's voice</h2>
+              <div class="row c2" id="voiceRow">
+                <button data-v="0">Silent</button><button data-v="1">Calls the bends</button>
+              </div>
+              <h2>Lesson</h2>
+              <div class="row"><button id="lessonAgain">Start the driving lesson</button></div>
+            </div>
             <div id="padBox" data-part="controls">
+              <div class="row c3" id="steerRow">
+                <button data-v="slide">Slide to steer<small>A little or a lot</small></button
+                ><button data-v="buttons">Buttons<small>Left or right</small></button
+                ><button data-v="tilt">Tilt the phone<small>Like a steering wheel</small></button>
+              </div>
               <div id="menuKeys">
                 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive &nbsp; <kbd>Space</kbd> handbrake
                 &nbsp; <kbd>C</kbd> camera<br />
@@ -552,6 +575,29 @@
     <div id="bustFx"><b id="bustWord"></b><span id="bustSub"></span></div>
     <div id="onWait" class="panel hud" style="display: none">Waiting for everyone to load…</div>
     <div id="count"></div>
+    <div id="bendSign" role="status">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path class="hairpin" d="M7 21V9.5a5 5 0 0 1 10 0V17M13.5 14l3.5 3.5 3.5-3.5" />
+        <path class="sharp" d="M7 21V9h12M15.5 5L19.5 9l-4 4" />
+        <path class="bend" d="M7 21c0-8 3-12 11-13M13.5 4L18.5 8l-3.5 5" />
+        <path class="easy" d="M9 21c0-7 1-11 7-15M10.5 5.5L16.5 5l.5 6" />
+      </svg>
+      <b id="bendText"></b><span id="bendDist"></span>
+    </div>
+    <div id="lesson" role="status">
+      <small id="lessonStep"></small>
+      <p id="lessonText"></p>
+      <button id="lessonSkip">Skip the lesson</button>
+    </div>
+    <div id="hello" role="dialog" aria-modal="true" aria-labelledby="helloTitle">
+      <div>
+        <h2 id="helloTitle">Welcome to Ridgeline Run</h2>
+        <p id="helloText">Is this your first drive? A short lesson shows you the basics in about a minute.</p>
+        <div class="row c2">
+          <button id="helloLearn" class="on">Show me how</button><button id="helloSkip">I can drive</button>
+        </div>
+      </div>
+    </div>
     <div id="flag" class="hud"></div>
     <div id="wheelSetup">
       <div>

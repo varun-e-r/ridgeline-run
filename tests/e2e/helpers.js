@@ -10,9 +10,12 @@ export const test = base.extend({
       page,
       // saved: values to put in the browser's storage before the game starts
       async open(saved = {}) {
-        await page.addInitScript((s) => {
-          for (const [k, v] of Object.entries(s)) localStorage.setItem(`ridgeline-run.${k}`, v);
-        }, saved);
+        await page.addInitScript(
+          (s) => {
+            for (const [k, v] of Object.entries(s)) v !== null && localStorage.setItem(`ridgeline-run.${k}`, v);
+          },
+          { taught: '1', ...saved },
+        );
         await page.goto('');
         await page.waitForFunction(() => window.__game?.career, null, { timeout: 60_000 });
       },

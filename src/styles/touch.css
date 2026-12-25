@@ -242,3 +242,215 @@ body.compact.portrait #touch #fsTouch {
     bottom: calc(72 * var(--s));
   }
 }
+/* where the thumb is on the steering pad */
+#steerDot {
+  position: absolute;
+  z-index: 1;
+  left: calc(110 * var(--s) + var(--steer, 0) * 62 * var(--s));
+  bottom: calc(30 * var(--s));
+  width: calc(26 * var(--s));
+  height: calc(5 * var(--s));
+  margin-left: calc(-13 * var(--s));
+  border-radius: 9px;
+  background: #ffb347;
+  box-shadow: 0 0 8px rgba(255, 179, 71, 0.8);
+  pointer-events: none;
+}
+#touch[data-steer='tilt'] .steer,
+#touch[data-steer='tilt'] #steerDot,
+#touch[data-steer='buttons'] #steerDot {
+  display: none;
+}
+/* the button the lesson is talking about */
+#touch .hint {
+  animation: hint 0.9s ease-in-out infinite alternate;
+}
+@keyframes hint {
+  to {
+    border-color: #ffd27a;
+    box-shadow: 0 0 26px 6px rgba(255, 200, 90, 0.85);
+  }
+}
+body:not(.touch) #steerRow {
+  display: none;
+}
+
+/* the co-driver's sign */
+#bendSign {
+  position: fixed;
+  z-index: 4;
+  left: max(196px, calc(50% - 350px));
+  top: 16px;
+  display: grid;
+  grid-template-columns: 44px auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 7px 14px 7px 8px;
+  border-radius: 10px;
+  color: #16171a;
+  background: #ffd21f;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  font-size: 14px;
+  opacity: 0;
+  transform: translateY(-8px);
+  transition:
+    opacity 0.18s,
+    transform 0.18s;
+  pointer-events: none;
+}
+#bendSign.show {
+  opacity: 1;
+  transform: none;
+}
+body.menu #bendSign,
+body.results #bendSign,
+body.replay #bendSign {
+  opacity: 0;
+}
+#bendSign svg {
+  grid-row: 1 / 3;
+  width: 44px;
+  height: 44px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#bendSign.left svg {
+  transform: scaleX(-1);
+}
+#bendSign path {
+  display: none;
+}
+#bendSign[data-call='hairpin'] .hairpin,
+#bendSign[data-call='sharp'] .sharp,
+#bendSign[data-call='bend'] .bend,
+#bendSign[data-call='easy'] .easy {
+  display: inline;
+}
+#bendSign[data-call='hairpin'],
+#bendSign[data-call='sharp'] {
+  color: #fff;
+  background: #d8362a;
+}
+#bendDist {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+/* phones have room for the arrow and the distance only */
+body.touch #bendSign {
+  left: calc(50% - 126px);
+  top: 12px;
+  grid-template-columns: 1fr;
+  justify-items: center;
+  padding: 5px 8px;
+  width: 46px;
+  font-size: 12px;
+}
+body.touch #bendSign svg {
+  grid-row: auto;
+  width: 30px;
+  height: 30px;
+}
+body.touch #bendText {
+  display: none;
+}
+@media (max-width: 620px) {
+  body.touch #bendSign {
+    left: calc(50% - 118px);
+    width: 38px;
+    padding: 4px 6px;
+  }
+}
+
+/* the driving lesson */
+#lesson {
+  position: fixed;
+  z-index: 6;
+  left: 50%;
+  top: 24%;
+  transform: translateX(-50%);
+  display: none;
+  min-width: 260px;
+  max-width: min(420px, 60vw);
+  padding: 12px 20px;
+  border-radius: 14px;
+  text-align: center;
+  color: #fff;
+  background: rgba(10, 14, 18, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-sizing: border-box;
+}
+#lesson.show {
+  display: block;
+}
+body.menu #lesson,
+body.replay #lesson {
+  display: none;
+}
+#lesson.good {
+  background: rgba(24, 110, 58, 0.88);
+}
+#lesson p {
+  margin: 4px 0 8px;
+  font-size: 19px;
+  font-weight: 700;
+}
+#lesson small {
+  opacity: 0.75;
+}
+#lesson button {
+  padding: 5px 14px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
+  cursor: pointer;
+}
+#hello {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  display: none;
+  place-items: center;
+  padding: 16px;
+  background: rgba(8, 12, 16, 0.66);
+}
+#hello.show {
+  display: grid;
+}
+#hello > div {
+  max-width: 420px;
+  padding: 22px 24px;
+  border-radius: 16px;
+  color: #fff;
+  background: #151b22;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+#hello h2 {
+  margin: 0 0 8px;
+  font-size: 22px;
+}
+#hello button {
+  padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+}
+#hello button.on {
+  color: #16171a;
+  background: #ffb347;
+}
+/* a phone on its side has no room for the long explanation of a controller */
+@media (max-height: 480px) {
+  body.touch #padBox .fine {
+    display: none;
+  }
+}
