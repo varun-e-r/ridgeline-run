@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.1 – 2026-12-25
+
+- Phones: a much sharper picture, better shadows and thicker grass on Medium. A phone that finds Medium easy is moved up to High by itself, unless you have chosen a setting.
+- A phone that shows only 30 pictures a second (Low Power Mode, for one) no longer has its picture made worse and worse for nothing.
+
 ## 1.9.0 – 2026-12-25
 
 - Indian towns: balconies, sunshades, shutters, air conditioners, washing lines, water tanks, rain-streaked paint, tiled roofs with proper ridges, garden walls with gates, and shops that match their signs, with awnings and goods outside. Jaipur keeps its scalloped arches to itself.

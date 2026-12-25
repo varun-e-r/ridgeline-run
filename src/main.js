@@ -1,4 +1,5 @@
 // Game entry point: sets up the renderer, reads input, runs the loop, drives the camera and HUD.
+import { LAST, STEPS, createPace, sharpness } from './graphics/pace.js';
 import * as THREE from 'three';
 import { savedInt, savedJson } from './core/storage.js';
 import { createGhost } from './gameplay/ghost.js';
@@ -1499,107 +1500,57 @@ function setWeather(w) {
   syncMenu();
 }
 const setEvening = (on, quiet) => setTime(on ? 1 : 0, quiet);
-let quality = savedInt('ridgeline-run.quality', 0, 3, window.matchMedia('(pointer: coarse)').matches ? 1 : 2); // phones start on Medium
-// Keeping the picture smooth. Every second of driving the frames that came late are counted; when there
-// are too many, the picture is drawn a little less sharply, then with less detail, until it keeps up.
-// It is sharpened again if there turns out to be time to spare, and what suited this computer is remembered.
-const PACE_KEY = 'ridgeline-run.pace';
-const SHARP = [1, 1.25, 1.5, 2]; // the sharpest each graphics setting goes
-const STEPS = [1, 0.88, 0.77, 0.67, 0.58]; // then one step with less detail, then one without shadows
-const LAST = STEPS.length + 1;
-const pace = {
-  level: 0,
-  best: 0,
-  frames: 0,
-  late: 0,
-  quick: 0,
-  calm: 0,
-  settle: 30,
-  gaps: [],
-  refresh: 1 / 60,
-  halve: false,
-  odd: false,
-};
+const onTouch = window.matchMedia('(pointer: coarse)').matches;
+let quality = savedInt('ridgeline-run.quality', 0, 3, onTouch ? 1 : 2); // phones start on Medium
+const PACE_KEY = 'ridgeline-run.pace',
+  PICKED_KEY = 'ridgeline-run.qualityPicked'; // set once the player, or a try at High, has settled the matter
+const pace = createPace({ apply: () => applyPace(), save: () => savePace() });
 function applyPace() {
-  const q = quality,
-    sharp = Math.min(window.devicePixelRatio, SHARP[q]) * STEPS[Math.min(pace.level, STEPS.length - 1)];
-  renderer.setPixelRatio(sharp);
+  const q = quality;
+  const screen = { dots: window.devicePixelRatio, w: window.innerWidth, h: window.innerHeight, touch: onTouch };
+  renderer.setPixelRatio(sharpness(q, screen) * STEPS[Math.min(pace.level, STEPS.length - 1)]);
   world.setDetail(pace.level >= STEPS.length ? Math.max(0, q - 1) : q);
   world.sun.castShadow = q > 0 && pace.level < LAST;
-  pace.settle = 30; // changing it costs a moment, which must not be counted
-  pace.frames = pace.late = pace.quick = 0;
+  pace.rest();
   resize();
 }
-function keepUp(dt) {
-  if (dt > 0.09 || document.hidden) {
-    pace.settle = 20;
-    return;
-  } // a one-off pause, not a slow computer
-  if (pace.settle > 0) {
-    pace.settle--;
-    return;
-  }
-  pace.frames++;
-  if (dt > 0.0225) pace.late++;
-  if (!pace.halve) {
-    if (dt < pace.refresh * 1.4) pace.quick++;
-    pace.gaps.push(dt);
-    if (pace.gaps.length >= 90) {
-      pace.gaps.sort((a, b) => a - b);
-      pace.refresh = Math.max(1 / 240, Math.min(1 / 50, pace.gaps[12]));
-      pace.gaps.length = 0;
-    }
-  }
-  if (pace.frames < 60) return;
-  const { late, quick, frames } = pace;
-  pace.frames = pace.late = pace.quick = 0;
-  // A fast screen (100 Hz and up) the game only sometimes keeps up with looks jerky: an even 60 looks better.
-  if (!pace.halve && pace.refresh < 0.0105 && quick < frames * 0.9) {
-    if (++pace.uneven >= 3) {
-      pace.halve = true;
-      pace.settle = 20;
-      return;
-    }
-  } else pace.uneven = 0;
-  if (late > frames * 0.1) {
-    pace.calm = 0;
-    if (pace.level < LAST) {
-      pace.level++;
-      pace.best = Math.max(pace.best, pace.tried ? pace.level : 0);
-      pace.tried = false;
-      applyPace();
-      savePace();
-    }
-  } else if (late <= 1) {
-    if (++pace.calm >= 25 && pace.level > pace.best) {
-      pace.calm = 0;
-      pace.level--;
-      pace.tried = true;
-      applyPace();
-      savePace();
-    }
-  } else pace.calm = 0;
-}
-pace.uneven = 0;
-pace.tried = false;
 function savePace() {
-  localStorage.setItem(PACE_KEY, JSON.stringify({ q: quality, level: pace.level }));
+  localStorage.setItem(PACE_KEY, JSON.stringify({ v: 2, q: quality, level: pace.level, slow: pace.slow }));
+}
+// A phone that finds Medium easy is moved up to High between events, and back again if that is too much.
+const TRIAL_KEY = 'ridgeline-run.trial';
+let onTrial = localStorage.getItem(TRIAL_KEY) === '1';
+function setTrial(on) {
+  onTrial = on;
+  if (on) localStorage.setItem(TRIAL_KEY, '1');
+  else localStorage.removeItem(TRIAL_KEY);
+}
+function suitPhone() {
+  if (!onTouch) return;
+  if (onTrial) {
+    if (quality === 2 && (pace.level > 2 || pace.slow)) {
+      setTrial(false);
+      localStorage.setItem(PICKED_KEY, '1');
+      setQuality(1);
+    }
+  } else if (quality === 1 && pace.easy >= 20 && !localStorage.getItem(PICKED_KEY)) {
+    setTrial(true);
+    setQuality(2);
+  }
 }
 
 function setQuality(q) {
   quality = q;
   localStorage.setItem('ridgeline-run.quality', String(q));
-  const size = q >= 2 ? 2048 : 1024;
+  const size = q >= 2 ? 2048 : q === 1 ? 1536 : 1024;
   if (world.sun.shadow.mapSize.x !== size) {
     world.sun.shadow.mapSize.set(size, size);
     world.sun.shadow.map?.dispose();
     world.sun.shadow.map = null;
   }
   const kept = savedJson(PACE_KEY);
-  pace.level = kept?.q === q && Number.isInteger(kept.level) ? Math.min(LAST, Math.max(0, kept.level)) : 0;
-  pace.best = 0;
-  pace.calm = 0;
-  pace.tried = false;
+  const same = kept?.v === 2 && kept.q === q && Number.isInteger(kept.level);
+  pace.begin(same ? kept.level : 0, same && kept.slow === true);
   savePace();
   if (q === 3 && !post) {
     try {
@@ -1923,7 +1874,11 @@ wire('springRow', (v) => setSetup({ springs: v }));
 wire('balanceRow', (v) => setSetup({ balance: v }));
 wire('weatherRow', (v) => setWeather(v));
 wire('festRow', (v) => setFestival(v));
-wire('qualityRow', (v) => setQuality(v));
+wire('qualityRow', (v) => {
+  setTrial(false);
+  localStorage.setItem(PICKED_KEY, '1');
+  setQuality(v);
+});
 wire('modeRow', (v) => {
   if (v !== 5 && online.room) {
     note('Leave the online room first');
@@ -2149,6 +2104,7 @@ function startSession(on = null) {
   careerSaid = '';
   resetSky();
   applyLook(L.time, L.weather);
+  suitPhone();
   pace.halve = false;
   pace.uneven = 0;
   pace.settle = 30; // each event gets a fresh chance at the screen's full speed
@@ -4023,7 +3979,7 @@ function frame(now) {
     replay.update(dt);
   } else if (online.live || (!menuOpen && !resultsOpen && !photo.on)) {
     // an online race waits for nobody
-    if (!menuOpen && !resultsOpen) keepUp(dt);
+    if (!menuOpen && !resultsOpen && !document.hidden) pace.tick(dt);
     updateSky(dt);
     updateFlag(dt);
     runLater(dt);
