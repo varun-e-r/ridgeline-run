@@ -1796,7 +1796,7 @@ export async function buildWorld(scene, track, renderer) {
   // how far things are drawn, in metres, for each graphics setting (Low, Medium, High, Ultra)
   const REACH = [
     { tree: 0, all: 450, bush: 70, grass: 0, thick: 0 },
-    { tree: 40, all: 1000, bush: 150, grass: 110, thick: 0 },
+    { tree: 55, all: 1000, bush: 150, grass: 120, thick: 28 },
     { tree: 75, all: 1600, bush: 260, grass: 190, thick: 45 },
     { tree: 140, all: 1600, bush: 320, grass: 230, thick: 90 },
   ];
