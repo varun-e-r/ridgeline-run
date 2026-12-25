@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.0 – 2026-12-25
+
+- Computer drivers in online rooms: the host can fill the empty places with easy, normal or hard ones. They race, fight in battle races, score points in a championship, and can be knocked out. Even one person can start a room race now.
+- When you are home or out in an online race, you watch the others: arrows change the car, and the results are one tap away.
+- Everyone in a room needs this version: refresh the page if a room says so.
+
 ## 1.5.0 – 2026-12-25
 
 - New music: six original tunes played live by the game. More instruments join in as a race heats up, the last lap plays faster, and a police chase has its own tune. Settings, Sound: Off, Quiet or Full.

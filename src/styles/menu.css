@@ -586,3 +586,19 @@ body.inroom #onlineBox #onGo:disabled {
   background: #2b333b;
   opacity: 1;
 }
+.onLabel {
+  margin: 8px 0 4px;
+  font-size: 13px;
+  opacity: 0.8;
+}
+#onBots button {
+  padding-left: 8px;
+  padding-right: 8px;
+  text-align: center;
+}
+#onList > .bots {
+  display: block;
+}
+#onList .bots small {
+  display: block;
+}

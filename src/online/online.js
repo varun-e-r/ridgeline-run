@@ -18,6 +18,7 @@ export function createOnline(game) {
     bad = false,
     same = true,
     teams = false,
+    bots = 0,
     emoAt = 0,
     reported = 0;
   const ready = () => {
@@ -33,12 +34,12 @@ export function createOnline(game) {
   const players = new Map(); // who is here, to say who comes and goes
 
   const net = createNet(
-    { ...game.limits, route: game.route, settings: () => ({ ...game.settings(), same, teams }) },
+    { ...game.limits, route: game.route, settings: () => ({ ...game.settings(), same, teams, bots }) },
     {
       change(room) {
         const before = new Map(players);
         players.clear();
-        for (const p of room.players) players.set(p.n, p.name);
+        for (const p of room.players) if (!p.bot) players.set(p.n, p.name);
         if (before.size) {
           for (const [n, name] of players)
             if (!before.has(n) && n !== net.n) {
@@ -49,6 +50,7 @@ export function createOnline(game) {
         }
         same = room.settings.same;
         teams = room.settings.teams;
+        bots = room.settings.bots;
         const R = room.race;
         const inIt = R && R.cars.some((c) => c.n === net.n);
         if (R && inIt && !R.final && !R.out.includes(net.n) && R.done[net.n] === undefined && ran !== R.id) {
@@ -89,6 +91,7 @@ export function createOnline(game) {
       route(v) {
         game.changeRoute(v);
       },
+      botResult: (n) => game.botResult(n),
       act(n, a) {
         if (live && a[0] === live && net.room?.race?.at) game.act(n, a.slice(1));
       },
@@ -165,6 +168,14 @@ export function createOnline(game) {
       draw();
     }
   });
+  el('onBots').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b) {
+      bots = Number(b.dataset.v);
+      push();
+      draw();
+    }
+  });
   for (const bar of document.querySelectorAll('.emoBar')) {
     EMOJI.forEach((ch, i) => {
       const b = document.createElement('button');
@@ -227,7 +238,7 @@ export function createOnline(game) {
   function push() {
     if (!net.room) return;
     net.setMe({ ...game.look(), name: cleanName(nameBox.value) || net.mine?.name });
-    if (net.host && !live) net.setSettings({ ...game.settings(), same, teams });
+    if (net.host && !live) net.setSettings({ ...game.settings(), same, teams, bots });
   }
 
   const racing = () => {
@@ -256,7 +267,8 @@ export function createOnline(game) {
       el('onRoom').textContent = room.code;
       const list = el('onList');
       list.textContent = '';
-      for (const p of [...room.players].sort((a, b) => b.pts - a.pts || a.n - b.n)) {
+      const bots = room.players.filter((p) => p.bot);
+      for (const p of room.players.filter((p) => !p.bot).sort((a, b) => b.pts - a.pts || a.n - b.n)) {
         const row = text('div', '', p.n === net.n ? 'you' : ''),
           dot = text('i', '');
         dot.style.background = N.paints[p.paint].css;
@@ -284,11 +296,23 @@ export function createOnline(game) {
         }
         list.append(row);
       }
-      const free = MAX_PLAYERS - room.players.length;
+      if (bots.length) {
+        // the computer drivers share one line, so the list stays short on a phone
+        const row = text('div', '', 'bots');
+        row.append(
+          text('b', `${bots.length} computer driver${bots.length > 1 ? 's' : ''}`),
+          text('small', bots.map((b) => (b.pts ? `${b.name} ${b.pts}` : b.name)).join(', ')),
+        );
+        list.append(row);
+      }
+      const free = MAX_PLAYERS - room.players.filter((p) => !p.bot).length;
       list.append(text('div', free ? `${free} more can join` : 'The room is full', 'free'));
       el('onPlan').textContent =
         `${S.teams ? 'Red v blue · ' : ''}${kindOf(S.kind).name}${S.kind === 'cup' ? ` round ${((room.cup?.round ?? 0) % CUP.length) + 1} of ${CUP.length}` : ''} · ${N.routes[S.route]}${kindOf(S.kind).laps ? ` · ${S.laps} lap${S.laps > 1 ? 's' : ''}` : ''}${S.kind === 'cup' ? '' : ` · ${N.times[S.time]} · ${N.weathers[S.weather]}`}${net.host ? '' : ' (the host chooses)'}`;
       el('onSame').style.display = net.host ? '' : 'none';
+      for (const id of ['onBots', 'onBotsLabel'])
+        el(id).style.display = net.host && !['chase', 'cruise'].includes(S.kind) ? '' : 'none';
+      for (const b of el('onBots').children) b.classList.toggle('on', Number(b.dataset.v) === S.bots);
       el('onTeams').style.display = net.host && ['race', 'battle', 'cup'].includes(S.kind) ? '' : 'none';
       for (const b of el('onTeams').children) b.classList.toggle('on', (b.dataset.v === '1') === S.teams);
       for (const b of el('onSame').children) b.classList.toggle('on', (b.dataset.v === '1') === S.same);
@@ -345,9 +369,10 @@ export function createOnline(game) {
       if (live) return { text: 'Back to the race' };
       if (racing()) return { text: 'A race is on — you are in the next one', off: true };
       if (net.host) {
-        const n = r.players.length,
-          k = r.players.filter((p) => p.ready).length;
-        return n < 2
+        const people = r.players.filter((p) => !p.bot),
+          n = people.length,
+          k = people.filter((p) => p.ready).length;
+        return r.players.length < 2
           ? { text: 'Waiting for someone to join', off: true }
           : { text: `Start the race (${k} of ${n} ready)` };
       }

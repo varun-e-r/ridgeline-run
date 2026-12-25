@@ -340,15 +340,20 @@
                   <input id="onLink" readonly style="display: none" aria-label="Invite link" />
                   <div id="onList"></div>
                   <div id="onPlan"></div>
-                  <div class="row" id="onSame">
+                  <div class="row c2" id="onSame">
                     <button data-v="1">Same car for all<small>Everyone drives the host's car</small></button
                     ><button data-v="0">Any car<small>Each player picks</small></button>
                   </div>
-                  <div class="row" id="onTeams">
+                  <div class="row c2" id="onTeams">
                     <button data-v="0">Every driver for themselves</button
                     ><button data-v="1">
                       Red v blue<small>Two teams: points add up, no hitting your own side</small>
                     </button>
+                  </div>
+                  <div class="onLabel" id="onBotsLabel">Computer drivers in the empty places</div>
+                  <div class="row c4" id="onBots">
+                    <button data-v="0">None</button><button data-v="1">Easy</button><button data-v="2">Normal</button
+                    ><button data-v="3">Hard</button>
                   </div>
                   <div class="emoBar" aria-label="Quick messages"></div>
                   <button id="onGo"></button>
@@ -595,6 +600,12 @@
       <p id="lessonText"></p>
       <button id="lessonSkip">Skip the lesson</button>
     </div>
+    <div id="watch">
+      <button id="watchPrev" aria-label="Car before">‹</button>
+      <span><small>Watching</small><b id="watchName"></b></span>
+      <button id="watchNext" aria-label="Next car">›</button>
+      <button id="watchEnd">Results</button>
+    </div>
     <div id="film"><b id="filmTitle"></b><span id="filmText"></span><small id="filmSkip"></small></div>
     <div id="hello" role="dialog" aria-modal="true" aria-labelledby="helloTitle">
       <div>
@@ -631,8 +642,8 @@
         <p id="resSub"></p>
         <table id="resTable"></table>
         <div class="row">
-          <button id="resAgain">Race again</button><button id="resReplay">Replay</button
-          ><button id="resMenu">Menu</button>
+          <button id="resAgain">Race again</button><button id="resWatch" style="display: none">Watch the race</button
+          ><button id="resReplay">Replay</button><button id="resMenu">Menu</button>
         </div>
       </div>
     </div>
