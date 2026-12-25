@@ -168,12 +168,10 @@ export function createPads({ key, onFound, onLost, onWizard, menuRoot }) {
 
   // ----- moving round the menu with the stick or the cross -----
   const choices = () =>
-    [...(menuRoot()?.querySelectorAll('button, summary') || [])].filter(
-      (e) => e.offsetParent && !e.disabled && (e.tagName === 'SUMMARY' || !e.closest('details:not([open])')),
-    );
+    [...(menuRoot()?.querySelectorAll('button') || [])].filter((e) => e.offsetParent && !e.disabled);
   const current = () => {
     const a = document.activeElement;
-    return a && menuRoot()?.contains(a) && /BUTTON|SUMMARY/.test(a.tagName) && a.offsetParent ? a : null;
+    return a && menuRoot()?.contains(a) && a.tagName === 'BUTTON' && a.offsetParent ? a : null;
   };
   function move(dir) {
     const all = choices();

@@ -37,12 +37,6 @@ for (const [name, width, height] of [
     const page = await context.newPage();
     await page.goto('');
     await page.waitForFunction(() => window.__game?.career, null, { timeout: 60_000 });
-    const headings = await page.evaluate(() =>
-      [...document.querySelectorAll('#menu summary')]
-        .filter((e) => e.checkVisibility())
-        .map((e) => e.getBoundingClientRect().height),
-    );
-    expect(Math.min(...headings)).toBeGreaterThanOrEqual(40);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
     await page.evaluate(() => {

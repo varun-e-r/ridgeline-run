@@ -21,17 +21,18 @@ If drawing gets slow, the game lowers its own graphics quality.
 
 ## The main parts
 
-| Part             | Files                                        | Notes                                                            |
-| ---------------- | -------------------------------------------- | ---------------------------------------------------------------- |
-| Driving physics  | `vehicles/car.js`                            | Grip, gears, suspension, damage                                  |
-| Races            | `gameplay/race.js`                           | Rivals, race rules, results                                      |
-| Engine sound     | `audio/engine.js`                            | Loops cut at exact revs and blended as the revs change           |
-| Other sound      | `audio/audio.js`                             | Tyres, weather, crashes, music                                   |
-| Ghost and replay | `gameplay/ghost.js`, `gameplay/replay.js`    | Your best lap, and the last race seen again                      |
-| Progress         | `gameplay/progress.js`, `gameplay/career.js` | Prices, credits, what you own, the career                        |
-| Online play      | `online/net.js`, `online/online.js`          | Browser to browser with PeerJS. The host's browser runs the room |
-| Challenge links  | `gameplay/challenge.js`                      | A whole lap packed into a link                                   |
-| Offline play     | `public/sw.js`, `ui/offline.js`              | The build writes the list of files into `sw.js`                  |
+| Part             | Files                                         | Notes                                                                                            |
+| ---------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Driving physics  | `vehicles/car.js`                             | Grip, gears, suspension, damage                                                                  |
+| Races            | `gameplay/race.js`                            | Rivals, race rules, results                                                                      |
+| Engine sound     | `audio/engine.js`                             | Loops cut at exact revs and blended as the revs change                                           |
+| Other sound      | `audio/audio.js`                              | Tyres, weather, crashes, music                                                                   |
+| Ghost and replay | `gameplay/ghost.js`, `gameplay/replay.js`     | Your best lap, and the last race seen again                                                      |
+| Progress         | `gameplay/progress.js`, `gameplay/career.js`  | Prices, credits, what you own, the career                                                        |
+| Online play      | `online/net.js`, `online/online.js`           | Browser to browser with PeerJS. The host's browser runs the room                                 |
+| Challenge links  | `gameplay/challenge.js`                       | A whole lap packed into a link                                                                   |
+| Start menu       | `index.html`, `ui/menu.js`, `styles/menu.css` | Five tabs, each split into short groups with `data-part`. Every group must fit without scrolling |
+| Offline play     | `public/sw.js`, `ui/offline.js`               | The build writes the list of files into `sw.js`                                                  |
 
 ## Data from other people
 

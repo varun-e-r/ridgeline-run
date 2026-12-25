@@ -16,6 +16,7 @@
     <link rel="apple-touch-icon" href="icon-192.png" />
     <title>Ridgeline Run</title>
     <link rel="stylesheet" href="/src/styles/main.css" />
+    <link rel="stylesheet" href="/src/styles/menu.css" />
   </head>
   <body>
     <div id="touch">
@@ -136,243 +137,287 @@
 
     <div id="menu">
       <div id="menuBox">
-        <h1>
-          Ridgeline Run
-          <span
-            id="credits"
-            style="float: right; font-size: 14px; font-weight: 600; color: #ffb347; margin-top: 14px"
-          ></span>
-        </h1>
-        <p id="menuSub">A 5.8 km mountain road. Set your best lap.</p>
-        <h2>Car</h2>
-        <div class="row" id="carRow"></div>
-        <div
-          class="row"
-          id="paintRow"
-          style="margin-top: 8px; grid-auto-flow: row; grid-template-columns: 1.6fr repeat(8, 1fr)"
-        ></div>
-        <details id="lookBox">
-          <summary>Looks <small>stripes, number, wheels, nitro flame, sticker</small></summary>
-          <small>Stripes</small>
-          <div class="row" id="stripeRow" style="grid-auto-flow: row; grid-template-columns: repeat(3, 1fr)"></div>
-          <div class="row" id="tintRow" style="margin-top: 6px"></div>
-          <label
-            >Race number <input id="numBox" type="number" min="0" max="99" inputmode="numeric" placeholder="none"
-          /></label>
-          <small>Wheels</small>
-          <div class="row" id="rimRow" style="grid-template-columns: 1.6fr repeat(5, 1fr); grid-auto-flow: row"></div>
-          <small>Nitro flame</small>
-          <div class="row" id="flameRow"></div>
-          <small>Bonnet sticker</small>
-          <div class="row" id="stickRow" style="grid-template-columns: repeat(4, 1fr); grid-auto-flow: row"></div>
-        </details>
-        <h2>Event</h2>
-        <div class="row" id="modeRow" style="grid-auto-flow: row; grid-template-columns: 1fr 1fr">
-          <button data-v="7" style="grid-column: 1 / -1">
-            Career<small id="careerLine">One event after another</small>
-          </button>
-          <button data-v="11" style="grid-column: 1 / -1">
-            Daily challenge<small id="dailyLine">A new route, car and sky every day</small>
-          </button>
-          <button data-v="0">Race<small>Against three rivals</small></button
-          ><button data-v="6">Battle race<small>Attack the others as you race</small></button
-          ><button data-v="8">Knockout<small>Last place goes out every 30 seconds</small></button
-          ><button data-v="9">Last car running<small>Four hits and you are out</small></button
-          ><button data-v="10">Police pursuit<small>You are the police: bust the racers</small></button
-          ><button data-v="1">Championship<small>Four rounds, points</small></button>
-          <button data-v="2">Time trial<small>Chase your best lap</small></button
-          ><button data-v="3">Free drive<small>Open road with traffic</small></button>
-          <button data-v="4">Police chase<small>Lose the patrol cars before they box you in</small></button>
-          <button data-v="12" style="grid-column: 1 / -1">
-            Two players<small>Split screen on one computer: keyboard or two controllers</small>
-          </button>
-          <button data-v="5" style="grid-column: 1 / -1">
-            Race friends online<small>Up to six players, live. Send them a link</small>
-          </button>
+        <div id="menuTop">
+          <h1>Ridgeline Run</h1>
+          <span id="credits"></span>
         </div>
-        <div id="twoBox">
-          <button id="p2Car" class="wide"></button>
-          <p class="small">
-            Player 1 (top): W A S D, Space handbrake, X nitro. Player 2 (bottom): arrow keys, full stop handbrake, slash
-            nitro. Or a controller each.
-          </p>
+        <div id="menuTabs" role="tablist">
+          <button role="tab" data-tab="event">Event<small></small></button
+          ><button role="tab" data-tab="car">Car<small></small></button
+          ><button role="tab" data-tab="route" class="hostOnly">Route<small></small></button
+          ><button role="tab" data-tab="weather" class="hostOnly">Weather<small></small></button
+          ><button role="tab" data-tab="settings">Settings<small></small></button>
         </div>
-        <div id="onlineBox">
-          <h2>Online room</h2>
-          <label class="field"
-            >Your name
-            <input id="onName" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Driver"
-          /></label>
-          <div id="onOut">
-            <button id="onCreate" class="wide">Create a room</button>
-            <div class="pair">
-              <input
-                id="onCode"
-                maxlength="5"
-                autocomplete="off"
-                autocapitalize="characters"
-                spellcheck="false"
-                placeholder="ROOM CODE"
-                aria-label="Room code"
-              /><button id="onJoin">Join</button>
+        <div id="menuBody">
+          <section data-pane="event">
+            <div class="segs">
+              <button data-open="race">Race</button><button data-open="solo">Solo</button
+              ><button data-open="police">Police</button><button data-open="friends">Friends</button
+              ><button data-open="goals">Goals</button>
             </div>
-          </div>
-          <button id="onCancel" class="wide">Cancel</button>
-          <div id="onMsg" role="status"></div>
-          <div id="onIn">
-            <div class="codeLine">Room <b id="onRoom"></b></div>
-            <button id="onShare" class="wide">Copy invite link</button>
-            <input id="onLink" readonly style="display: none" aria-label="Invite link" />
-            <div id="onList"></div>
-            <div id="onPlan"></div>
-            <div class="row" id="onSame">
-              <button data-v="1">Same car for all<small>Everyone drives the host's car</small></button
-              ><button data-v="0">Any car<small>Each player picks</small></button>
-            </div>
-            <div class="row" id="onBattle" style="margin-top: 8px">
-              <button data-v="0">Classic race<small>Only driving counts</small></button
-              ><button data-v="1">Battle race<small>Shockwaves, oil, shields</small></button>
-            </div>
-            <div class="row" id="onChase" style="margin-top: 8px">
-              <button data-v="0">Race</button
-              ><button data-v="1">
-                Police pursuit<small>The last car on the grid is the police: get caught and you are out</small>
+            <div class="row c3" id="modeRow">
+              <button data-v="7" data-part="solo" data-name="Career">
+                Career<small id="careerLine">One event after another</small>
+              </button>
+              <button data-v="11" data-part="solo" data-name="Daily challenge">
+                Daily challenge<small id="dailyLine">A new route, car and sky every day</small>
+              </button>
+              <button data-v="0" data-part="race" data-name="Race">Race<small>Against three rivals</small></button
+              ><button data-v="6" data-part="race" data-name="Battle race">
+                Battle race<small>Attack the others as you race</small></button
+              ><button data-v="8" data-part="race" data-name="Knockout">
+                Knockout<small>Last place goes out every 30 seconds</small></button
+              ><button data-v="9" data-part="race" data-name="Last car running">
+                Last car running<small>Four hits and you are out</small></button
+              ><button data-v="10" data-part="police" data-name="Police pursuit">
+                Police pursuit<small>You are the police: bust the racers</small></button
+              ><button data-v="1" data-part="race" data-name="Championship">
+                Championship<small>Four rounds, points</small>
+              </button>
+              <button data-v="2" data-part="solo" data-name="Time trial">
+                Time trial<small>Chase your best lap</small></button
+              ><button data-v="3" data-part="solo" data-name="Free drive">
+                Free drive<small>Open road with traffic</small>
+              </button>
+              <button data-v="4" data-part="police" data-name="Police chase">
+                Police chase<small>Lose the patrol cars before they box you in</small>
+              </button>
+              <button data-v="12" data-part="friends" data-name="Two players">
+                Two players<small>Split screen on one computer: keyboard or two controllers</small>
+              </button>
+              <button data-v="5" data-part="friends" data-name="Race friends online">
+                Race friends online<small>Up to six players, live. Send them a link</small>
               </button>
             </div>
-            <div class="row" id="onTeams" style="margin-top: 8px">
-              <button data-v="0">Every driver for themselves</button
-              ><button data-v="1">Red v blue<small>Two teams: points add up, no hitting your own side</small></button>
+            <div id="modeOpts">
+              <div id="twoBox">
+                <button id="p2Car" class="wide"></button>
+                <p class="small">
+                  Player 1 (top): W A S D, Space handbrake, X nitro. Player 2 (bottom): arrow keys, full stop handbrake,
+                  slash nitro. Or a controller each.
+                </p>
+              </div>
+              <div id="onlineBox">
+                <h2>Online room</h2>
+                <label class="field"
+                  >Your name
+                  <input id="onName" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Driver"
+                /></label>
+                <div id="onOut">
+                  <button id="onCreate" class="wide">Create a room</button>
+                  <div class="pair">
+                    <input
+                      id="onCode"
+                      maxlength="5"
+                      autocomplete="off"
+                      autocapitalize="characters"
+                      spellcheck="false"
+                      placeholder="ROOM CODE"
+                      aria-label="Room code"
+                    /><button id="onJoin">Join</button>
+                  </div>
+                </div>
+                <button id="onCancel" class="wide">Cancel</button>
+                <div id="onMsg" role="status"></div>
+                <div id="onIn">
+                  <div class="codeLine">Room <b id="onRoom"></b></div>
+                  <button id="onShare" class="wide">Copy invite link</button>
+                  <input id="onLink" readonly style="display: none" aria-label="Invite link" />
+                  <div id="onList"></div>
+                  <div id="onPlan"></div>
+                  <div class="row" id="onSame">
+                    <button data-v="1">Same car for all<small>Everyone drives the host's car</small></button
+                    ><button data-v="0">Any car<small>Each player picks</small></button>
+                  </div>
+                  <div class="row" id="onBattle">
+                    <button data-v="0">Classic race<small>Only driving counts</small></button
+                    ><button data-v="1">Battle race<small>Shockwaves, oil, shields</small></button>
+                  </div>
+                  <div class="row" id="onChase">
+                    <button data-v="0">Race</button
+                    ><button data-v="1">
+                      Police pursuit<small>The last car on the grid is the police: get caught and you are out</small>
+                    </button>
+                  </div>
+                  <div class="row" id="onTeams">
+                    <button data-v="0">Every driver for themselves</button
+                    ><button data-v="1">
+                      Red v blue<small>Two teams: points add up, no hitting your own side</small>
+                    </button>
+                  </div>
+                  <div class="emoBar" aria-label="Quick messages"></div>
+                  <button id="onGo"></button>
+                  <div class="pair">
+                    <button id="onEnd">End this race</button><button id="onLeave">Leave the room</button>
+                  </div>
+                </div>
+              </div>
+              <div id="raceOpts">
+                <h2 id="raceOptsName">Rivals</h2>
+                <div class="row c3" id="levelRow">
+                  <button data-v="0">Easy</button><button data-v="1">Normal</button><button data-v="2">Hard</button>
+                </div>
+                <div class="row c3" id="rivalRow">
+                  <button data-v="3">3 rivals</button><button data-v="5">5 rivals</button
+                  ><button data-v="7">7 rivals<small>Full grid</small></button>
+                </div>
+                <div class="row c5" id="lapsRow">
+                  <button data-v="1">1 lap</button><button data-v="2">2 laps</button><button data-v="3">3 laps</button
+                  ><button data-v="5">5 laps</button><button data-v="8">8 laps<small>Needs a pit stop</small></button>
+                </div>
+              </div>
+              <div class="row c2" id="chRow" style="display: none">
+                <button id="chSend">Send a challenge<small>Your best lap and ghost, as a link</small></button
+                ><button id="chDrop">Stop the challenge<small>Back to your own ghost</small></button>
+              </div>
             </div>
-            <div class="emoBar" aria-label="Quick messages"></div>
-            <button id="onGo"></button>
-            <div class="pair">
-              <button id="onEnd">End this race</button><button id="onLeave">Leave the room</button>
+            <div id="goalBox" data-part="goals">
+              <p id="goalLine"></p>
+              <div id="goalList"></div>
             </div>
-          </div>
+          </section>
+          <section data-pane="car">
+            <div class="segs">
+              <button data-open="choose">Choose</button><button data-open="looks">Looks</button
+              ><button data-open="wheels">Wheels</button><button data-open="upgrades">Upgrades</button
+              ><button data-open="setup">Setup</button>
+            </div>
+            <div data-part="choose">
+              <div class="row c3" id="carRow"></div>
+              <h2>Colour</h2>
+              <div class="row" id="paintRow"></div>
+            </div>
+            <div class="looks" data-part="looks">
+              <h2>Stripes</h2>
+              <div class="row c3" id="stripeRow"></div>
+              <div class="row c6" id="tintRow"></div>
+              <h2>Bonnet sticker</h2>
+              <div class="row c4" id="stickRow"></div>
+              <label
+                >Race number <input id="numBox" type="number" min="0" max="99" inputmode="numeric" placeholder="none"
+              /></label>
+            </div>
+            <div class="looks" data-part="wheels">
+              <h2>Wheels</h2>
+              <div class="row c6" id="rimRow"></div>
+              <h2>Nitro flame</h2>
+              <div class="row c6" id="flameRow"></div>
+            </div>
+            <div id="upBox" data-part="upgrades">
+              <div class="row c2" id="upRow"></div>
+              <p class="fine">
+                Upgrades belong to the car you have chosen. Online everyone drives standard cars, so it stays fair.
+              </p>
+            </div>
+            <div id="setupBox" data-part="setup">
+              <div class="row c2" id="gearboxRow">
+                <button data-v="0">Automatic<small>Changes gear for you</small></button
+                ><button data-v="1">Manual<small>E up, Q down</small></button>
+              </div>
+              <div class="row c3" id="tyreRow">
+                <button data-v="0">Road tyres<small>All-round</small></button
+                ><button data-v="1">Sport tyres<small>Best when dry</small></button
+                ><button data-v="2">Wet tyres<small>Best in rain and snow</small></button>
+              </div>
+              <div class="row c3" id="gearingRow">
+                <button data-v="0">Short gears<small>Quicker away</small></button><button data-v="1">Standard</button
+                ><button data-v="2">Long gears<small>Higher top speed</small></button>
+              </div>
+              <div class="row c3" id="springRow">
+                <button data-v="0">Soft springs<small>Calm, leans more</small></button><button data-v="1">Normal</button
+                ><button data-v="2">Stiff springs<small>Sharp, bumpier</small></button>
+              </div>
+              <div class="row c3" id="balanceRow">
+                <button data-v="0">Brakes to front<small>Stable</small></button><button data-v="1">Even</button
+                ><button data-v="2">Brakes to rear<small>Turns in, slides</small></button>
+              </div>
+            </div>
+          </section>
+          <section data-pane="route" class="hostOnly">
+            <div class="segs">
+              <button data-open="classic">Classic</button><button data-open="kerala">Kerala</button
+              ><button data-open="india">India</button>
+            </div>
+            <div class="row c3" id="routeRow"></div>
+          </section>
+          <section data-pane="weather" class="hostOnly">
+            <h2>Time of day</h2>
+            <div class="row c4" id="timeRow">
+              <button data-v="0">Day</button><button data-v="1">Evening</button><button data-v="2">Night</button
+              ><button data-v="3">Dusk falls</button>
+            </div>
+            <h2>Weather</h2>
+            <div class="row c3" id="weatherRow">
+              <button data-v="0">Clear</button><button data-v="1">Rain<small>Puddles, thunder</small></button
+              ><button data-v="2">Fog</button><button data-v="3">Changeable</button
+              ><button data-v="4">Snow<small>Slippery</small></button
+              ><button data-v="5">Monsoon<small>Downpour, floods</small></button>
+            </div>
+            <h2 id="festName">Festival</h2>
+            <div class="row c5" id="festRow">
+              <button data-v="0">No festival</button><button data-v="1">Diwali<small>Lamps, fireworks</small></button
+              ><button data-v="2">Onam<small>Flower carpets</small></button
+              ><button data-v="3">Holi<small>Colours</small></button
+              ><button data-v="4">Pooram<small>Elephants</small></button>
+            </div>
+          </section>
+          <section data-pane="settings">
+            <div class="segs"><button data-open="game">Game</button><button data-open="controls">Controls</button></div>
+            <div data-part="game">
+              <h2>Graphics</h2>
+              <div class="row c4" id="qualityRow">
+                <button data-v="0">Low<small>Fastest</small></button
+                ><button data-v="1">Medium<small>Balanced</small></button
+                ><button data-v="2">High<small>Sharp</small></button
+                ><button data-v="3">Ultra<small>Glow, reflections · slower</small></button>
+              </div>
+              <h2>Language</h2>
+              <div class="row c4" id="langRow"></div>
+              <h2>Screen and offline play</h2>
+              <div id="fsRow"><button id="fsBtn">Full screen</button></div>
+              <div id="fsHint">
+                This browser cannot go full screen from a button. Tap Share, then <b>Add to Home Screen</b>, and open
+                the game from that icon: it then fills the whole screen.
+              </div>
+              <div class="row c2" id="appRow">
+                <button id="appInstall">Install the app<small>Its own icon, full screen</small></button
+                ><button id="appSave">Save for offline play<small>About 36 MB</small></button>
+              </div>
+              <div id="appMsg" role="status"></div>
+            </div>
+            <div id="padBox" data-part="controls">
+              <div id="menuKeys">
+                <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive &nbsp; <kbd>Space</kbd> handbrake
+                &nbsp; <kbd>C</kbd> camera<br />
+                <kbd>L</kbd> headlights &nbsp; <kbd>N</kbd> time of day &nbsp; <kbd>R</kbd> reset &nbsp;
+                <kbd>M</kbd> sound &nbsp; <kbd>B</kbd> music &nbsp; <kbd>Esc</kbd> pause
+              </div>
+
+              <p id="padStatus"></p>
+              <div class="row c3" id="feelRow">
+                <button data-v="0">Calm stick<small>Gentle near the middle</small></button
+                ><button data-v="1">Normal</button><button data-v="2">Direct stick<small>Turns at once</small></button>
+              </div>
+              <div class="row c2" id="buzzRow">
+                <button data-v="1">Vibration on</button><button data-v="0">Vibration off</button>
+              </div>
+              <div class="row c2">
+                <button id="wheelBtn">Set up a steering wheel</button><button id="wheelForget">Forget my wheel</button>
+              </div>
+              <p class="fine">
+                <b>Controller</b> (Xbox / PlayStation): right trigger drives, left trigger brakes, left stick steers. A
+                / ✕ handbrake, X / □ nitro, Y / △ camera, B / ○ back on the road, shoulder buttons change gear, View /
+                Share headlights, Menu / Options pauses.
+              </p>
+            </div>
+          </section>
         </div>
-        <div id="raceOpts">
-          <h2 id="raceOptsName">Rivals</h2>
-          <div class="row" id="levelRow">
-            <button data-v="0">Easy</button><button data-v="1">Normal</button><button data-v="2">Hard</button>
-          </div>
-          <div class="row" id="rivalRow" style="margin-top: 8px">
-            <button data-v="3">3 rivals</button><button data-v="5">5 rivals</button
-            ><button data-v="7">7 rivals<small>Full grid</small></button>
-          </div>
-          <div class="row" id="lapsRow" style="margin-top: 8px">
-            <button data-v="1">1 lap</button><button data-v="2">2 laps</button><button data-v="3">3 laps</button
-            ><button data-v="5">5 laps</button><button data-v="8">8 laps<small>Needs a pit stop</small></button>
-          </div>
-        </div>
-        <details id="upBox">
-          <summary>Upgrades <small id="upLine">engine, grip, brakes, nitro, armour</small></summary>
-          <div class="row" id="upRow" style="grid-auto-flow: row; grid-template-columns: 1fr 1fr"></div>
-          <p class="fine">
-            Upgrades belong to the car you have chosen. Online everyone drives standard cars, so it stays fair.
-          </p>
-        </details>
-        <details id="goalBox">
-          <summary>Goals <small id="goalLine"></small></summary>
-          <div id="goalList"></div>
-        </details>
-        <details id="setupBox">
-          <summary>Car setup <small>gears, tyres, springs, brakes</small></summary>
-          <div class="row" id="gearboxRow">
-            <button data-v="0">Automatic<small>Changes gear for you</small></button
-            ><button data-v="1">Manual<small>E up, Q down</small></button>
-          </div>
-          <div class="row" id="tyreRow" style="margin-top: 8px">
-            <button data-v="0">Road tyres<small>All-round</small></button
-            ><button data-v="1">Sport tyres<small>Best when dry</small></button
-            ><button data-v="2">Wet tyres<small>Best in rain and snow</small></button>
-          </div>
-          <div class="row" id="gearingRow" style="margin-top: 8px">
-            <button data-v="0">Short gears<small>Quicker away</small></button><button data-v="1">Standard</button
-            ><button data-v="2">Long gears<small>Higher top speed</small></button>
-          </div>
-          <div class="row" id="springRow" style="margin-top: 8px">
-            <button data-v="0">Soft springs<small>Calm, leans more</small></button><button data-v="1">Normal</button
-            ><button data-v="2">Stiff springs<small>Sharp, bumpier</small></button>
-          </div>
-          <div class="row" id="balanceRow" style="margin-top: 8px">
-            <button data-v="0">Brakes to front<small>Stable</small></button><button data-v="1">Even</button
-            ><button data-v="2">Brakes to rear<small>Turns in, slides</small></button>
-          </div>
-        </details>
-        <details id="padBox">
-          <summary>Controls <small>controller, steering wheel, vibration</small></summary>
-          <p id="padStatus"></p>
-          <div class="row" id="feelRow">
-            <button data-v="0">Calm stick<small>Gentle near the middle</small></button><button data-v="1">Normal</button
-            ><button data-v="2">Direct stick<small>Turns at once</small></button>
-          </div>
-          <div class="row" id="buzzRow" style="margin-top: 8px">
-            <button data-v="1">Vibration on</button><button data-v="0">Vibration off</button>
-          </div>
-          <div class="row" style="margin-top: 8px">
-            <button id="wheelBtn">Set up a steering wheel</button><button id="wheelForget">Forget my wheel</button>
-          </div>
-          <p class="fine">
-            <b>Controller</b> (Xbox / PlayStation): right trigger drives, left trigger brakes, left stick steers. A / ✕
-            handbrake, X / □ nitro, Y / △ camera, B / ○ back on the road, shoulder buttons change gear, View / Share
-            headlights, Menu / Options pauses.
-          </p>
-        </details>
-        <div class="hostOnly">
-          <h2>Route</h2>
-          <div class="row" id="routeRow"></div>
-          <h2>Time and weather</h2>
-          <div class="row" id="timeRow">
-            <button data-v="0">Day</button><button data-v="1">Evening</button><button data-v="2">Night</button
-            ><button data-v="3">Dusk falls</button>
-          </div>
-          <div class="row" id="weatherRow" style="margin-top: 8px">
-            <button data-v="0">Clear</button><button data-v="1">Rain<small>Puddles, thunder</small></button
-            ><button data-v="2">Fog</button><button data-v="3">Changeable</button
-            ><button data-v="4">Snow<small>Slippery</small></button
-            ><button data-v="5">Monsoon<small>Downpour, floods</small></button>
-          </div>
-          <div
-            class="row"
-            id="festRow"
-            style="margin-top: 8px; grid-template-columns: repeat(5, 1fr); grid-auto-flow: row"
-          >
-            <button data-v="0">No festival</button><button data-v="1">Diwali<small>Lamps, fireworks</small></button
-            ><button data-v="2">Onam<small>Flower carpets</small></button
-            ><button data-v="3">Holi<small>Colours</small></button
-            ><button data-v="4">Pooram<small>Elephants</small></button>
-          </div>
-        </div>
-        <h2>Graphics</h2>
-        <div class="row" id="qualityRow">
-          <button data-v="0">Low<small>Fastest</small></button><button data-v="1">Medium<small>Balanced</small></button
-          ><button data-v="2">High<small>Sharp</small></button
-          ><button data-v="3">Ultra<small>Glow, reflections · slower</small></button>
-        </div>
-        <h2>Language</h2>
-        <div class="row" id="langRow"></div>
-        <button id="go">Drive</button>
-        <button id="go2">Start again</button>
-        <div class="row" id="chRow" style="margin-top: 8px; display: none">
-          <button id="chSend">Send a challenge<small>Your best lap and ghost, as a link</small></button
-          ><button id="chDrop">Stop the challenge<small>Back to your own ghost</small></button>
-        </div>
-        <div id="turnHint">Turn your phone sideways to drive.</div>
-        <div id="fsRow"><button id="fsBtn">Full screen</button></div>
-        <div class="row" id="appRow" style="margin-top: 8px">
-          <button id="appInstall">Install the app<small>Its own icon, full screen</small></button
-          ><button id="appSave">Save for offline play<small>About 36 MB</small></button>
-        </div>
-        <div id="appMsg" role="status"></div>
-        <div id="fsHint">
-          This browser cannot go full screen from a button. Tap Share, then <b>Add to Home Screen</b>, and open the game
-          from that icon: it then fills the whole screen.
-        </div>
-        <div id="menuKeys">
-          <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive &nbsp; <kbd>Space</kbd> handbrake &nbsp;
-          <kbd>C</kbd> camera<br />
-          <kbd>L</kbd> headlights &nbsp; <kbd>N</kbd> time of day &nbsp; <kbd>R</kbd> reset &nbsp; <kbd>M</kbd> sound
-          &nbsp; <kbd>B</kbd> music &nbsp; <kbd>Esc</kbd> pause
+        <div id="menuFoot">
+          <p id="menuSub"></p>
+          <p id="mapCredit">Map data © OpenStreetMap contributors</p>
+          <div id="turnHint">Turn your phone sideways to drive.</div>
+          <button id="go">Drive</button>
+          <button id="go2">Start again</button>
         </div>
       </div>
     </div>

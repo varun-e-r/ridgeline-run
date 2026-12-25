@@ -1,3 +1,6 @@
+#resultsBox {
+  color-scheme: dark; /* dark scroll bars too */
+}
 html,
 body {
   margin: 0;
@@ -221,48 +224,6 @@ body.menu .hud {
 }
 .hud {
   transition: opacity 0.3s;
-}
-#menu {
-  position: fixed;
-  inset: 0;
-  display: none;
-  place-items: center start;
-  padding: 0 4vw;
-  z-index: 4;
-  background: linear-gradient(90deg, rgba(8, 12, 16, 0.7), rgba(8, 12, 16, 0) 70%);
-}
-body.menu #menu {
-  display: grid;
-}
-#menuBox {
-  width: min(440px, calc(92vw - 40px));
-  background: rgba(12, 18, 24, 0.78);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 16px;
-  padding: 24px 26px;
-}
-#menuBox,
-#resultsBox {
-  color-scheme: dark;
-} /* dark scroll bars too */
-#menuBox h1 {
-  margin: 0;
-  font-size: 34px;
-  letter-spacing: 0.02em;
-}
-#menuBox p {
-  margin: 4px 0 18px;
-  opacity: 0.75;
-  font-size: 14px;
-}
-#menuBox h2 {
-  margin: 16px 0 8px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  opacity: 0.6;
 }
 #onWait {
   left: 50%;
@@ -521,12 +482,6 @@ body.online #go {
 }
 #go:hover {
   background: #ffc46e;
-}
-@media (max-width: 900px) {
-  #menu {
-    place-items: center;
-    background: rgba(8, 12, 16, 0.55);
-  }
 }
 #go2 {
   margin-top: 8px;
@@ -1039,17 +994,6 @@ body.ending #touch {
   height: 50px;
   font-size: 15px;
 }
-#menuBox h2 {
-  margin-top: 12px;
-}
-#menuBox {
-  max-height: 94vh;
-  max-height: 94dvh;
-  overflow-y: auto;
-  box-sizing: border-box;
-  touch-action: pan-y;
-  overscroll-behavior: contain;
-}
 #menuKeys {
   margin-top: 14px;
   font-size: 12px;
@@ -1062,11 +1006,7 @@ body.ending #touch {
 body.manual #touch .gear {
   display: block;
 }
-#setupBox {
-  margin-top: 14px;
-}
-.padnav button:focus,
-.padnav summary:focus {
+.padnav button:focus {
   outline: 3px solid #ffd27a;
   outline-offset: 2px;
 }
@@ -1121,10 +1061,6 @@ body.manual #touch .gear {
   padding: 10px;
   cursor: pointer;
 }
-#weatherRow {
-  grid-auto-flow: row;
-  grid-template-columns: repeat(3, 1fr);
-}
 #goalList div {
   display: flex;
   justify-content: space-between;
@@ -1175,15 +1111,7 @@ body.touch #style {
   bottom: 26px;
   font-size: 14px;
 }
-#lookBox {
-  margin-top: 8px;
-}
-#lookBox > small {
-  display: block;
-  opacity: 0.7;
-  margin: 8px 0 4px;
-}
-#lookBox label {
+.looks label {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1198,41 +1126,6 @@ body.touch #style {
   border: 1px solid rgba(255, 255, 255, 0.18);
   background: rgba(255, 255, 255, 0.06);
   color: inherit;
-}
-#lookBox summary,
-#upBox summary,
-#goalBox summary,
-#padBox summary,
-#setupBox summary {
-  cursor: pointer;
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  opacity: 0.75;
-  padding: 6px 0;
-}
-/* fingers need more room than a mouse */
-@media (pointer: coarse) {
-  #lookBox summary,
-  #upBox summary,
-  #goalBox summary,
-  #padBox summary,
-  #setupBox summary {
-    padding: 15px 0;
-  }
-}
-#lookBox summary small,
-#upBox summary small,
-#goalBox summary small,
-#padBox summary small,
-#setupBox summary small {
-  text-transform: none;
-  letter-spacing: 0;
-  opacity: 0.7;
-  margin-left: 6px;
-}
-#setupBox .row:first-of-type {
-  margin-top: 6px;
 }
 #vignette {
   position: fixed;
@@ -1395,69 +1288,8 @@ body.compact #chase {
   top: 128px;
   padding: 6px 11px;
 }
-/* narrow screens (a phone held upright): menu rows wrap so the labels fit */
-@media (max-width: 520px) {
-  #menu {
-    padding: 0 3vw;
-  }
-  #menuBox {
-    width: 94vw;
-    padding: 16px 16px 18px;
-    border-radius: 14px;
-  }
-  #menuBox h1 {
-    font-size: 26px;
-  }
-  #menuBox h1 #credits {
-    margin-top: 9px;
-  }
-  .row button {
-    padding: 9px 7px;
-    font-size: 14px;
-  }
-  .row button small {
-    font-size: 11px;
-  }
-  #timeRow,
-  #weatherRow,
-  #qualityRow {
-    grid-auto-flow: row;
-    grid-template-columns: 1fr 1fr;
-  }
-  #paintRow {
-    grid-template-columns: repeat(5, 1fr) !important;
-  }
-  #paintRow > :first-child {
-    grid-column: 1 / -1;
-  }
-}
 /* short screens (a phone held sideways): everything a size smaller */
 @media (max-height: 480px) {
-  #menu {
-    place-items: center start;
-  }
-  #menuBox {
-    padding: 14px 18px;
-    max-height: 96vh;
-    max-height: 96dvh;
-  }
-  #menuBox h1 {
-    font-size: 24px;
-  }
-  #menuBox p {
-    margin-bottom: 8px;
-  }
-  #menuBox h2 {
-    margin: 9px 0 5px;
-  }
-  .row button {
-    padding: 7px 8px;
-    font-size: 14px;
-  }
-  #go {
-    margin-top: 12px;
-    padding: 10px;
-  }
   #resultsBox {
     padding: 14px 20px;
   }

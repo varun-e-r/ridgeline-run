@@ -5,8 +5,15 @@ import { savedJson } from '../core/storage.js';
 export const CAR_PRICE = [0, 6000, 2000, 3500, 5500, 7000];
 export const ROUTE_PRICE = [0, 1500, 3000, 2500, 3500, 4000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const PROFILE_KEY = 'ridgeline-run.profile';
+
+// While the game is being made, everything is open and credits never run out. Set this to false to
+// bring prices back: free play is saved apart, so what each player had really earned is still there.
+export const FREE_PLAY = true;
+export const MOST_CREDITS = 999999;
+const FREE_KEY = 'ridgeline-run.profile.free';
+
 export function loadProfile() {
-  let p = savedJson(PROFILE_KEY);
+  let p = (FREE_PLAY && savedJson(FREE_KEY)) || savedJson(PROFILE_KEY);
   if (!p || typeof p !== 'object' || !Array.isArray(p.cars))
     p = { credits: 500, cars: [true, false, false], routes: [true, false], v: 2 };
   // Everything was free while the game was being made: whoever played then keeps what they had.
@@ -22,11 +29,17 @@ export function loadProfile() {
   p.routes = ROUTE_PRICE.map((pr, i) => p.routes[i] === true || pr === 0); // free routes are open to everyone
   p.cars[0] = true;
   p.routes[0] = true;
+  if (FREE_PLAY) {
+    p.credits = MOST_CREDITS;
+    p.cars.fill(true);
+    p.routes.fill(true);
+  }
   return p;
 }
 
 export function storeProfile(profile) {
-  localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  if (FREE_PLAY) profile.credits = MOST_CREDITS; // whatever was just spent or won
+  localStorage.setItem(FREE_PLAY ? FREE_KEY : PROFILE_KEY, JSON.stringify(profile));
 }
 
 // the championship: four rounds, points for each finishing place
