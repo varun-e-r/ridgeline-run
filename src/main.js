@@ -18,6 +18,11 @@ import { createChallengeCard } from './ui/challengeCard.js';
 import { el, fmt } from './ui/dom.js';
 import { createMenu } from './ui/menu.js';
 import { createTouch } from './ui/touch.js';
+import { createTilt } from './ui/tilt.js';
+import { createCoDriver } from './ui/coDriver.js';
+import { createLesson } from './gameplay/lesson.js';
+import { bendsOf, helped, nextCall, safeSpeeds } from './gameplay/assist.js';
+import { createDriveLine } from './world/driveLine.js';
 import { createMinimap } from './ui/minimap.js';
 import { createPost } from './graphics/post.js';
 import { loadPeople, buildCrowd } from './people/people.js';
@@ -628,6 +633,144 @@ for (const b of document.querySelectorAll('#buzzRow button'))
     if (pads.buzzOn) pads.buzz(0.4, 0.7);
     syncPads();
   });
+// ---------- driving help and the way a phone steers ----------
+const HELP_KEY = 'ridgeline-run.help',
+  VOICE_KEY = 'ridgeline-run.voice',
+  STEER_KEY = 'ridgeline-run.steering',
+  TAUGHT_KEY = 'ridgeline-run.taught';
+let helpLevel = savedInt(HELP_KEY, 0, 2, 1), // 0 none, 1 the line and the signs, 2 also a little braking and steering
+  coVoice = savedInt(VOICE_KEY, 0, 1, 0);
+const tilt = createTilt(),
+  coDriver = createCoDriver();
+let steering = 'slide';
+function syncHelp() {
+  for (const [row, v] of [
+    ['assistRow', String(helpLevel)],
+    ['voiceRow', String(coVoice)],
+    ['steerRow', steering],
+  ])
+    for (const b of el(row).children) b.classList.toggle('on', b.dataset.v === v);
+}
+async function setSteering(v) {
+  if (v === 'tilt' && !(await tilt.start())) {
+    note('This phone does not let the game feel it tilt');
+    v = steering === 'tilt' ? 'slide' : steering;
+  }
+  if (v !== 'tilt') tilt.stop();
+  steering = v;
+  touch.kind = v;
+  localStorage.setItem(STEER_KEY, v);
+  syncHelp();
+}
+function setHelp(v) {
+  helpLevel = v;
+  localStorage.setItem(HELP_KEY, String(v));
+  syncHelp();
+}
+el('assistRow').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b) setHelp(Number(b.dataset.v));
+});
+el('voiceRow').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  coVoice = Number(b.dataset.v);
+  localStorage.setItem(VOICE_KEY, b.dataset.v);
+  if (coVoice) coDriver.say('Sharp left');
+  syncHelp();
+});
+el('steerRow').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b) setSteering(b.dataset.v);
+});
+const driveLine = createDriveLine(scene, track, world.info.curv, world.line),
+  bends = bendsOf(world.info.curv, track.spacing).filter((b) => !track.off(b.apex)),
+  safeHere = new Float32Array(1);
+const lesson = createLesson({
+  car,
+  isTouch: () => isTouch(),
+  show(s) {
+    el('lesson').classList.toggle('show', !!s);
+    el('lesson').classList.toggle('good', !!s?.good);
+    for (const b of document.querySelectorAll('#touch .hint')) b.classList.remove('hint');
+    if (!s) return;
+    el('lessonStep').textContent = `Lesson ${s.n + 1} of ${s.of}`;
+    el('lessonText').textContent = s.text;
+    if (s.mark) for (const b of document.querySelectorAll(`#touch ${s.mark}`)) b.classList.add('hint');
+    if (s.good) audio.beep(880, 0.25);
+  },
+  finish() {
+    note('You are ready to race!');
+    later = { t: 2.2, fn: endLesson };
+  },
+});
+let lessonNext = false; // the next start is the lesson
+function startLesson() {
+  localStorage.setItem(TAUGHT_KEY, '1');
+  el('hello').classList.remove('show');
+  if (localStorage.getItem(HELP_KEY) === null) setHelp(2);
+  const go = () => {
+    lessonNext = true;
+    startSession();
+  };
+  if (isTouch()) driveFromTouch(go);
+  else go();
+}
+function endLesson() {
+  lesson.stop();
+  dirty = true;
+  setMenu(true);
+}
+el('helloLearn').addEventListener('click', startLesson);
+el('lessonAgain').addEventListener('click', startLesson);
+el('lessonSkip').addEventListener('click', endLesson);
+el('helloSkip').addEventListener('click', () => {
+  localStorage.setItem(TAUGHT_KEY, '1');
+  el('hello').classList.remove('show');
+});
+// what the driver gets to see and feel of all this, once a frame
+function driverHelp(inp) {
+  const cs = car.state,
+    drives =
+      !menuOpen &&
+      !resultsOpen &&
+      !replay.playing &&
+      !photo.on &&
+      !duel.on &&
+      !ending &&
+      !(online.live && race.mine.done) &&
+      !(race.state === 'finished');
+  if (!drives) {
+    driveLine.hide();
+    coDriver.hide();
+    return inp;
+  }
+  const grip = car.spec.handling.grip * car.mods.grip,
+    i = cs.idx,
+    along = cs.vx * world.info.fx[i] + cs.vz * world.info.fz[i],
+    right = Math.abs(cs.speed) < 3 || along > 0; // not while going the wrong way round
+  if ((helpLevel > 0 && !lesson.on) || lesson.line) {
+    if (right) driveLine.update(i, Math.max(0, cs.speed), grip * 0.85);
+    else driveLine.hide();
+    coDriver.show(right ? nextCall(bends, track.N, track.spacing, i, cs.speed, grip * 0.8) : null, coVoice);
+  } else {
+    driveLine.hide();
+    coDriver.hide();
+  }
+  if (helpLevel < 2 || !right || cs.offRoad || cs.air > 0.05 || race.count > 0) return inp;
+  safeSpeeds(world.info.curv, track.spacing, i, 1, grip * 0.85, 7, safeHere);
+  // aim along the road at the side of it you are on, a little in from the edge
+  const j = (i + Math.round((6 + cs.speed * 0.4) / track.spacing)) % track.N,
+    dx = world.info.fx[j],
+    dz = world.info.fz[j],
+    here = (cs.x - track.px[i]) * -world.info.fz[i] + (cs.z - track.pz[i]) * world.info.fx[i],
+    lat = Math.max(-2.6, Math.min(2.6, here)),
+    tx = track.px[j] - dz * lat - cs.x,
+    tz = track.pz[j] + dx * lat - cs.z;
+  let a = Math.atan2(tx, tz) - cs.yaw;
+  a -= Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
+  return helped(inp, { speed: cs.speed, safe: safeHere[0], aim: Math.max(-1, Math.min(1, -a * 4)) });
+}
 const GEARBOX_KEY = 'ridgeline-run.manual';
 function setGearbox(manual) {
   car.manual = manual;
@@ -651,7 +794,7 @@ function readInput() {
   } else {
     input.throttle = k('KeyW', 'ArrowUp');
     input.brake = k('KeyS', 'ArrowDown');
-    input.steer = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft');
+    input.steer = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') || touch.steer || tilt.steer;
   }
   input.handbrake = keys.has('Space');
   input.boost = keys.has('KeyX');
@@ -1791,6 +1934,13 @@ el('resReplay').addEventListener('click', () => replay.play());
 // Puts everything on the start line for a fresh race, championship round, time trial or free drive.
 // on: an online race, as the room describes it
 function startSession(on = null) {
+  const learn = lessonNext && !on;
+  lessonNext = false;
+  lesson.stop();
+  if (learn) {
+    openRoad();
+    return;
+  }
   if (mode === 5 && !on) {
     go();
     return;
@@ -1958,6 +2108,38 @@ function startSession(on = null) {
   else if (mode === 1) note(`Round ${champ.round + 1} of ${ROUNDS.length}: ${ROUNDS[champ.round].name}`);
   if (mode === 3) note('Free drive — watch for traffic');
   if (mode === 4 && !careerOn) note('Police behind you — lose them!');
+}
+// The lesson's empty road: your own car, a clear day, nobody else about.
+function openRoad() {
+  if (photo.on) photo.set(false);
+  if (replay.playing) replay.stop();
+  showResults(false);
+  keys.clear();
+  replay.clear();
+  race.stop();
+  duel.stop();
+  battle.stop();
+  traffic.stop();
+  police.stop();
+  heli.stop();
+  patrolBar(false);
+  ending = later = null;
+  lap.running = false;
+  lap.time = 0;
+  car.nitro = car.fuel = 1;
+  car.damage = car.dirt = 0;
+  car.repairBody();
+  wreck.reset();
+  crew.reset(car);
+  car.freshTyres(48);
+  tuneCar();
+  cond = { time: 0, weather: 0 };
+  resetSky();
+  applyLook(0, 0);
+  car.placeOnRoad(HOME);
+  lap.lastIdx = car.state.idx;
+  setMenu(false);
+  lesson.start();
 }
 const nth = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
 let resultsOpen = false;
@@ -3012,6 +3194,7 @@ function tick(dt, inp) {
   inp = battle.input(inp);
   car.step(dt, inp);
   if (duel.on) duel.step(dt, input2);
+  lesson.update(dt, inp);
   const r = race.update(dt, car);
   battle.update(dt);
   if (r.bust) {
@@ -3580,6 +3763,7 @@ function frame(now) {
   online.frame(took);
   let inp = readInput();
   if (ending && !ending.away) inp = { ...inp, throttle: 0, brake: 0, steer: 0, handbrake: true, boost: false }; // busted: the car is held
+  inp = driverHelp(inp);
   if (replay.playing) {
     replay.update(dt);
   } else if (online.live || (!menuOpen && !resultsOpen && !photo.on)) {
@@ -3709,6 +3893,19 @@ if (localStorage.getItem('ridgeline-run.autostart')) {
   localStorage.removeItem('ridgeline-run.autostart');
   if (!isTouch()) startSession();
 }
+{
+  const v = localStorage.getItem(STEER_KEY);
+  touch.kind = steering = v === 'buttons' ? v : 'slide';
+  if (v === 'tilt') {
+    // iPhones ask again on every visit, and only after a tap
+    if (window.DeviceOrientationEvent?.requestPermission)
+      window.addEventListener('click', () => setSteering('tilt'), { once: true });
+    else setSteering('tilt');
+  }
+  syncHelp();
+}
+if (localStorage.getItem(TAUGHT_KEY) === null && !chFresh && !/room|join/i.test(location.hash + location.search))
+  el('hello').classList.add('show');
 if (online.open()) {
   mode = 5;
   menu.open('event');
@@ -3756,6 +3953,17 @@ window.__game = {
     return menuOpen;
   },
   battle,
+  lesson,
+  driveLine,
+  bends,
+  touch,
+  get help() {
+    return helpLevel;
+  },
+  set help(v) {
+    setHelp(v);
+  },
+  driverHelp,
   career,
   style,
   set rule(v) {
