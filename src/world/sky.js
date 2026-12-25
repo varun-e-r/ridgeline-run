@@ -188,7 +188,7 @@ export function createSky(scene, sunDir, coast = false) {
     // night 0..1, fogColor = the colour of the haze now, clear 0..1 (0 = overcast, raining or fog)
     setLook(night, fogColor, clear) {
       starMat.opacity = Math.max(0, night * 1.25 - 0.25) * clear;
-      moon.material.opacity = Math.max(0, night * 1.3 - 0.3) * (0.25 + 0.75 * clear);
+      moon.material.opacity = Math.max(0, night * 1.3 - 0.3) ** 1.5 * (0.25 + 0.75 * clear);
       // mountains take the colour of the haze, with a little of their own rock showing through
       const light = Math.max(fogColor.r, fogColor.g, fogColor.b);
       for (const r of ranges) r.mat.color.copy(fogColor).lerp(tmp.copy(rock).multiplyScalar(light * 1.1), r.depth);
