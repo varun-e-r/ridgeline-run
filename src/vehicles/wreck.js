@@ -1,5 +1,6 @@
 // What a crash leaves behind: sparks, flying glass, car parts that come off and tumble down the road,
 // roadside things that get knocked over, and guardrails that stay bent until the next start.
+import { looseFinish } from './finish.js';
 import * as THREE from 'three';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -298,6 +299,11 @@ export function createWreck(scene, track, world, sound) {
 
   // ---------- parts that have come off the car ----------
   const loose = [];
+  const carOf = (o) => {
+    let top = o;
+    while (top.parent && top.parent !== scene) top = top.parent;
+    return top;
+  };
   // part: the group of meshes as it hangs on the car; it is copied, so the car can be repaired later
   function dropPart(part, half, s, away) {
     part.updateWorldMatrix(true, true);
@@ -313,6 +319,7 @@ export function createWreck(scene, track, world, sound) {
       m.matrixAutoUpdate = false;
       m.matrix.multiplyMatrices(inv, o.matrixWorld);
       m.castShadow = true;
+      looseFinish(m, o, carOf(o));
       g.add(m);
     });
     g.matrixAutoUpdate = false;
@@ -339,6 +346,7 @@ export function createWreck(scene, track, world, sound) {
     scene.remove(l.g);
     l.g.traverse((o) => {
       if (o.isMesh) o.geometry.dispose();
+      if (o.userData.ownPaint) o.material.dispose();
     });
     const k = bodies.indexOf(l.b);
     if (k >= 0) bodies.splice(k, 1);
