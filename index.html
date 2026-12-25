@@ -1,0 +1,683 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-HnnLkID8Yy7IMrFC9/YsET7kbtR6VSsuB+PR7ZKs8sM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob: https://0.peerjs.com wss://0.peerjs.com; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#10151a" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Ridgeline Run" />
+    <link rel="icon" href="icon-192.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icon-192.png" />
+    <title>Ridgeline Run</title>
+    <script type="module" crossorigin src="./assets/index-C-g7HcVi.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CxpHPjO2.css">
+  </head>
+  <body>
+    <div id="touch">
+      <i id="steerDot" aria-hidden="true"></i>
+      <button data-k="KeyA" data-pad="steer" class="steer left" aria-label="Steer left">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 19c0-7-4-11-13-11" />
+            <path d="M11.5 3.5L6.5 8l5 4.5" />
+          </g>
+        </svg>
+      </button>
+      <button data-k="KeyD" data-pad="steer" class="steer right" aria-label="Steer right">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <g
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            transform="matrix(-1 0 0 1 24 0)"
+          >
+            <path d="M20 19c0-7-4-11-13-11" />
+            <path d="M11.5 3.5L6.5 8l5 4.5" />
+          </g>
+        </svg>
+      </button>
+      <button data-k="KeyW" data-pad="pedals" class="pedal gas" aria-label="Accelerate">
+        <svg viewBox="0 0 64 94" aria-hidden="true">
+          <path class="arm" d="M27 4h10v16H27z" />
+          <rect class="plate" x="14" y="12" width="36" height="78" rx="9" />
+          <g class="ribs">
+            <path d="M23 26H41" />
+            <path d="M23 38H41" />
+            <path d="M23 50H41" />
+            <path d="M23 62H41" />
+            <path d="M23 74H41" />
+          </g></svg
+        ><i>GAS</i>
+      </button>
+      <button data-k="KeyS" data-pad="pedals" class="pedal brake" aria-label="Brake">
+        <svg viewBox="0 0 80 62" aria-hidden="true">
+          <path class="arm" d="M35 2h10v16H35z" />
+          <rect class="plate" x="7" y="12" width="66" height="46" rx="9" />
+          <g class="ribs">
+            <path d="M18 25H62" />
+            <path d="M18 35H62" />
+            <path d="M18 45H62" />
+          </g></svg
+        ><i>BRAKE</i>
+      </button>
+      <button data-k="Space" class="small handbrake" aria-label="Handbrake">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="7" />
+            <path d="M4.5 5a10.5 10.5 0 0 0 0 14M19.5 5a10.5 10.5 0 0 1 0 14" />
+            <path d="M10.3 15.5v-7h2.3a2.1 2.1 0 0 1 0 4.2h-2.3" />
+          </g>
+        </svg>
+      </button>
+      <button data-k="KeyX" class="small nitro" aria-label="Nitro">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M12.5 2c.6 3.6 5.5 6 5.5 11.6A6 6 0 0 1 12 20a6 6 0 0 1-6-6.2c0-2.6 1.4-4.3 2.7-5.6.2 1.7.9 2.7 1.9 3.1C10.2 8 10.6 4.6 12.5 2z"
+          />
+        </svg>
+      </button>
+      <button data-k="KeyZ" data-tap="1" class="small power" id="useTouch" aria-label="Use power">
+        <svg viewBox="0 0 24 24" aria-hidden="true"></svg>
+      </button>
+      <button data-k="KeyE" data-tap="1" class="small gear up" aria-label="Gear up">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M6 14l6-6 6 6"
+          />
+        </svg>
+      </button>
+      <button data-k="KeyQ" data-tap="1" class="small gear down-shift" aria-label="Gear down">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M6 10l6 6 6-6"
+          />
+        </svg>
+      </button>
+      <button data-k="KeyC" data-tap="1" class="small camera" aria-label="Camera">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M3 8h4l1.5-2.5h7L17 8h4v11H3zM12 10.2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"
+          />
+        </svg>
+      </button>
+      <button data-k="KeyR" data-tap="1" class="small reset" aria-label="Back on the road">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M4.5 12a7.5 7.5 0 1 0 2.3-5.4M4 4v4.5h4.5"
+          />
+        </svg>
+      </button>
+      <button data-k="Escape" data-tap="1" class="small pause" aria-label="Pause">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M8.5 6v12M15.5 6v12"
+          />
+        </svg>
+      </button>
+      <button id="fsTouch" class="small full" aria-label="Full screen">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"
+          />
+        </svg>
+      </button>
+    </div>
+    <canvas id="world" aria-label="Ridgeline Run driving prototype"></canvas>
+    <div id="vignette"></div>
+    <svg id="crack" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <g fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="0.18" stroke-linecap="round">
+        <path
+          d="M31 38 L22 21 L18 6 M31 38 L45 27 L62 22 L80 9 M31 38 L14 41 L0 36 M31 38 L27 55 L33 74 L29 100 M31 38 L44 47 L58 66 L77 80 M45 27 L43 12 M22 21 L9 17 M27 55 L12 62 M44 47 L60 44 L74 50 M62 22 L70 34"
+        />
+        <path
+          stroke-width="0.1"
+          d="M26 30 L37 31 L39 42 L30 46 L23 40 Z M20 24 L42 22 L48 40 L36 54 L20 50 L14 36 Z M24 34 L28 28 M38 36 L46 36 M29 47 L26 58"
+        />
+      </g>
+    </svg>
+    <div id="loading">Loading the route…</div>
+    <div
+      id="noStart"
+      role="alert"
+      style="
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        place-items: center;
+        background: #10151a;
+        text-align: center;
+        padding: 24px;
+        line-height: 1.5;
+      "
+    >
+      <div>
+        <h2 id="noStartTitle" style="margin: 0 0 8px">The game could not start</h2>
+        <p id="noStartWhy" style="margin: 0 auto 18px; max-width: 420px"></p>
+        <button
+          id="noStartAgain"
+          style="
+            font: inherit;
+            padding: 12px 22px;
+            border-radius: 10px;
+            border: 0;
+            background: #ffb347;
+            color: #10151a;
+            cursor: pointer;
+          "
+        >
+          Try again
+        </button>
+      </div>
+    </div>
+    <script>
+      // If the game cannot start, say so instead of leaving an empty page.
+      (function () {
+        function failed() {
+          setTimeout(function () {
+            if (window.__game) return;
+            var gl = null;
+            try {
+              gl = document.createElement('canvas').getContext('webgl2');
+            } catch (e) {
+              /* none */
+            }
+            document.getElementById('noStartWhy').textContent = gl
+              ? 'Something went wrong while loading. Check your internet connection and try again.'
+              : 'This browser cannot show 3D graphics. Turn on hardware acceleration in its settings, or try another browser.';
+            document.getElementById('noStart').style.display = 'grid';
+          }, 1200);
+        }
+        window.addEventListener(
+          'error',
+          function (e) {
+            if (!window.__game && (e.target === window || e.target.tagName === 'SCRIPT')) failed();
+          },
+          true,
+        );
+        window.addEventListener('unhandledrejection', function () {
+          if (!window.__game) failed();
+        });
+        document.getElementById('noStartAgain').addEventListener('click', function () {
+          location.reload();
+        });
+      })();
+    </script>
+
+    <div id="menu">
+      <div id="menuBox">
+        <div id="menuTop">
+          <h1>Ridgeline Run</h1>
+          <span id="credits"></span>
+        </div>
+        <div id="menuTabs" role="tablist">
+          <button role="tab" data-tab="event">Event<small></small></button
+          ><button role="tab" data-tab="car">Car<small></small></button
+          ><button role="tab" data-tab="route" class="hostOnly">Route<small></small></button
+          ><button role="tab" data-tab="weather" class="hostOnly">Weather<small></small></button
+          ><button role="tab" data-tab="settings">Settings<small></small></button>
+        </div>
+        <div id="menuBody">
+          <section data-pane="event">
+            <div class="segs">
+              <button data-open="race">Race</button><button data-open="solo">Solo</button
+              ><button data-open="police">Police</button><button data-open="friends">Friends</button
+              ><button data-open="goals">Goals</button>
+            </div>
+            <div class="row c3" id="modeRow">
+              <button data-v="7" data-part="solo" data-name="Career">
+                Career<small id="careerLine">One event after another</small>
+              </button>
+              <button data-v="11" data-part="solo" data-name="Daily challenge">
+                Daily challenge<small id="dailyLine">A new route, car and sky every day</small>
+              </button>
+              <button data-v="0" data-part="race" data-name="Race">Race<small>Against three rivals</small></button
+              ><button data-v="6" data-part="race" data-name="Battle race">
+                Battle race<small>Attack the others as you race</small></button
+              ><button data-v="8" data-part="race" data-name="Knockout">
+                Knockout<small>Last place goes out every 30 seconds</small></button
+              ><button data-v="9" data-part="race" data-name="Last car running">
+                Last car running<small>Four hits and you are out</small></button
+              ><button data-v="10" data-part="police" data-name="Police pursuit">
+                Police pursuit<small>You are the police: bust the racers</small></button
+              ><button data-v="1" data-part="race" data-name="Championship">
+                Championship<small>Four rounds, points</small>
+              </button>
+              <button data-v="2" data-part="solo" data-name="Time trial">
+                Time trial<small>Chase your best lap</small></button
+              ><button data-v="3" data-part="solo" data-name="Free drive">
+                Free drive<small>Open road with traffic</small>
+              </button>
+              <button data-v="4" data-part="police" data-name="Police chase">
+                Police chase<small>Lose the patrol cars before they box you in</small>
+              </button>
+              <button data-v="12" data-part="friends" data-name="Two players">
+                Two players<small>Every kind of race on one screen: keyboard or two controllers</small>
+              </button>
+              <button data-v="5" data-part="friends" data-name="Race friends online">
+                Race friends online<small>Every kind of race, up to six players. Send a link</small>
+              </button>
+            </div>
+            <div id="modeOpts">
+              <div id="kindBox" class="hostOnly">
+                <h2>Kind of race</h2>
+                <div class="row c4" id="kindRow"></div>
+                <p class="small" id="kindTip"></p>
+              </div>
+              <div id="twoBox">
+                <button id="p2Car" class="wide"></button>
+                <p class="small onKeys">
+                  Player 1 (top): W A S D · Space handbrake · X nitro · Z power<br />Player 2 (bottom): arrows · full
+                  stop handbrake · slash nitro · comma power · Enter back on the road
+                </p>
+                <p class="small onTouch">Needs a keyboard, or a controller for each player.</p>
+              </div>
+              <div id="onlineBox">
+                <h2>Online room</h2>
+                <label class="field"
+                  >Your name
+                  <input id="onName" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Driver"
+                /></label>
+                <div id="onOut">
+                  <button id="onCreate" class="wide">Create a room</button>
+                  <div class="pair">
+                    <input
+                      id="onCode"
+                      maxlength="5"
+                      autocomplete="off"
+                      autocapitalize="characters"
+                      spellcheck="false"
+                      placeholder="ROOM CODE"
+                      aria-label="Room code"
+                    /><button id="onJoin">Join</button>
+                  </div>
+                </div>
+                <button id="onCancel" class="wide">Cancel</button>
+                <div id="onMsg" role="status"></div>
+                <div id="onIn">
+                  <div class="codeLine">Room <b id="onRoom"></b></div>
+                  <button id="onShare" class="wide">Copy invite link</button>
+                  <input id="onLink" readonly style="display: none" aria-label="Invite link" />
+                  <div id="onList"></div>
+                  <div id="onPlan"></div>
+                  <div class="row c2" id="onSame">
+                    <button data-v="1">Same car for all<small>Everyone drives the host's car</small></button
+                    ><button data-v="0">Any car<small>Each player picks</small></button>
+                  </div>
+                  <div class="row c2" id="onTeams">
+                    <button data-v="0">Every driver for themselves</button
+                    ><button data-v="1">
+                      Red v blue<small>Two teams: points add up, no hitting your own side</small>
+                    </button>
+                  </div>
+                  <div class="onLabel" id="onBotsLabel">Computer drivers in the empty places</div>
+                  <div class="row c4" id="onBots">
+                    <button data-v="0">None</button><button data-v="1">Easy</button><button data-v="2">Normal</button
+                    ><button data-v="3">Hard</button>
+                  </div>
+                  <div class="emoBar" aria-label="Quick messages"></div>
+                  <button id="onGo"></button>
+                  <div class="pair">
+                    <button id="onEnd">End this race</button><button id="onLeave">Leave the room</button>
+                  </div>
+                </div>
+              </div>
+              <div id="raceOpts">
+                <h2 id="raceOptsName">Rivals</h2>
+                <div class="row c3" id="levelRow">
+                  <button data-v="0">Easy</button><button data-v="1">Normal</button><button data-v="2">Hard</button>
+                </div>
+                <div class="row c3" id="rivalRow">
+                  <button data-v="3">3 rivals</button><button data-v="5">5 rivals</button
+                  ><button data-v="7">7 rivals<small>Full grid</small></button>
+                </div>
+                <div class="row c5" id="lapsRow">
+                  <button data-v="1">1 lap</button><button data-v="2">2 laps</button><button data-v="3">3 laps</button
+                  ><button data-v="5">5 laps</button><button data-v="8">8 laps<small>Needs a pit stop</small></button>
+                </div>
+              </div>
+              <div class="row c2" id="chRow" style="display: none">
+                <button id="chSend">Send a challenge<small>Your best lap and ghost, as a link</small></button
+                ><button id="chDrop">Stop the challenge<small>Back to your own ghost</small></button>
+              </div>
+            </div>
+            <div id="goalBox" data-part="goals">
+              <p id="goalLine"></p>
+              <div id="goalList"></div>
+            </div>
+          </section>
+          <section data-pane="car">
+            <div class="segs">
+              <button data-open="choose">Choose</button><button data-open="looks">Looks</button
+              ><button data-open="wheels">Wheels</button><button data-open="upgrades">Upgrades</button
+              ><button data-open="setup">Setup</button>
+            </div>
+            <div data-part="choose">
+              <div class="row c3" id="carRow"></div>
+              <h2>Colour</h2>
+              <div class="row" id="paintRow"></div>
+            </div>
+            <div class="looks" data-part="looks">
+              <h2>Stripes</h2>
+              <div class="row c3" id="stripeRow"></div>
+              <div class="row c6" id="tintRow"></div>
+              <h2>Bonnet sticker</h2>
+              <div class="row c4" id="stickRow"></div>
+              <label
+                >Race number <input id="numBox" type="number" min="0" max="99" inputmode="numeric" placeholder="none"
+              /></label>
+            </div>
+            <div class="looks" data-part="wheels">
+              <h2>Wheels</h2>
+              <div class="row c6" id="rimRow"></div>
+              <h2>Nitro flame</h2>
+              <div class="row c6" id="flameRow"></div>
+            </div>
+            <div id="upBox" data-part="upgrades">
+              <div class="row c2" id="upRow"></div>
+              <p class="fine">
+                Upgrades belong to the car you have chosen. Online everyone drives standard cars, so it stays fair.
+              </p>
+            </div>
+            <div id="setupBox" data-part="setup">
+              <div class="row c2" id="gearboxRow">
+                <button data-v="0">Automatic<small>Changes gear for you</small></button
+                ><button data-v="1">Manual<small>E up, Q down</small></button>
+              </div>
+              <div class="row c3" id="tyreRow">
+                <button data-v="0">Road tyres<small>All-round</small></button
+                ><button data-v="1">Sport tyres<small>Best when dry</small></button
+                ><button data-v="2">Wet tyres<small>Best in rain and snow</small></button>
+              </div>
+              <div class="row c3" id="gearingRow">
+                <button data-v="0">Short gears<small>Quicker away</small></button><button data-v="1">Standard</button
+                ><button data-v="2">Long gears<small>Higher top speed</small></button>
+              </div>
+              <div class="row c3" id="springRow">
+                <button data-v="0">Soft springs<small>Calm, leans more</small></button><button data-v="1">Normal</button
+                ><button data-v="2">Stiff springs<small>Sharp, bumpier</small></button>
+              </div>
+              <div class="row c3" id="balanceRow">
+                <button data-v="0">Brakes to front<small>Stable</small></button><button data-v="1">Even</button
+                ><button data-v="2">Brakes to rear<small>Turns in, slides</small></button>
+              </div>
+            </div>
+          </section>
+          <section data-pane="route" class="hostOnly">
+            <div class="segs">
+              <button data-open="classic">Classic</button><button data-open="kerala">Kerala</button
+              ><button data-open="india">India</button>
+            </div>
+            <div class="row c3" id="routeRow"></div>
+          </section>
+          <section data-pane="weather" class="hostOnly">
+            <h2>Time of day</h2>
+            <div class="row c4" id="timeRow">
+              <button data-v="0">Day</button><button data-v="1">Evening</button><button data-v="2">Night</button
+              ><button data-v="3">Dusk falls</button>
+            </div>
+            <h2>Weather</h2>
+            <div class="row c3" id="weatherRow">
+              <button data-v="0">Clear</button><button data-v="1">Rain<small>Puddles, thunder</small></button
+              ><button data-v="2">Fog</button><button data-v="3">Changeable</button
+              ><button data-v="4">Snow<small>Slippery</small></button
+              ><button data-v="5">Monsoon<small>Downpour, floods</small></button>
+            </div>
+            <h2 id="festName">Festival</h2>
+            <div class="row c5" id="festRow">
+              <button data-v="0">No festival</button><button data-v="1">Diwali<small>Lamps, fireworks</small></button
+              ><button data-v="2">Onam<small>Flower carpets</small></button
+              ><button data-v="3">Holi<small>Colours</small></button
+              ><button data-v="4">Pooram<small>Elephants</small></button>
+            </div>
+          </section>
+          <section data-pane="settings">
+            <div class="segs">
+              <button data-open="game">Game</button><button data-open="help">Help</button
+              ><button data-open="sound">Sound</button><button data-open="controls">Controls</button>
+            </div>
+            <div data-part="game">
+              <h2>Graphics</h2>
+              <div class="row c4" id="qualityRow">
+                <button data-v="0">Low<small>Fastest</small></button
+                ><button data-v="1">Medium<small>Balanced</small></button
+                ><button data-v="2">High<small>Sharp</small></button
+                ><button data-v="3">Ultra<small>Glow, reflections · slower</small></button>
+              </div>
+              <h2>Language</h2>
+              <div class="row c4" id="langRow"></div>
+              <h2>Screen and offline play</h2>
+              <div id="fsRow"><button id="fsBtn">Full screen</button></div>
+              <div id="fsHint">
+                This browser cannot go full screen from a button. Tap Share, then <b>Add to Home Screen</b>, and open
+                the game from that icon: it then fills the whole screen.
+              </div>
+              <div class="row c2" id="appRow">
+                <button id="appInstall">Install the app<small>Its own icon, full screen</small></button
+                ><button id="appSave">Save for offline play<small>About 36 MB</small></button>
+              </div>
+              <div id="appMsg" role="status"></div>
+            </div>
+            <div id="helpBox" data-part="help">
+              <h2>Help while driving</h2>
+              <div class="row c3" id="assistRow">
+                <button data-v="0">Off<small>Just the road</small></button
+                ><button data-v="1">Line and signs<small>Where to brake, what is coming</small></button
+                ><button data-v="2">Full help<small>Also brakes and steers a little</small></button>
+              </div>
+              <h2>Lesson</h2>
+              <div class="row"><button id="lessonAgain">Start the driving lesson</button></div>
+            </div>
+            <div id="soundBox" data-part="sound">
+              <h2>Music</h2>
+              <div class="row c3" id="musicRow">
+                <button data-v="0">Off</button><button data-v="1">Quiet</button><button data-v="2">Full</button>
+              </div>
+              <h2>Co-driver's voice</h2>
+              <div class="row c2" id="voiceRow">
+                <button data-v="0">Silent</button><button data-v="1">Calls the bends</button>
+              </div>
+            </div>
+            <div id="padBox" data-part="controls">
+              <div class="row c3" id="steerRow">
+                <button data-v="slide">Slide to steer<small>A little or a lot</small></button
+                ><button data-v="buttons">Buttons<small>Left or right</small></button
+                ><button data-v="tilt">Tilt the phone<small>Like a steering wheel</small></button>
+              </div>
+              <div id="menuKeys">
+                <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows to drive &nbsp; <kbd>Space</kbd> handbrake
+                &nbsp; <kbd>C</kbd> camera<br />
+                <kbd>L</kbd> headlights &nbsp; <kbd>N</kbd> time of day &nbsp; <kbd>R</kbd> reset &nbsp;
+                <kbd>M</kbd> sound &nbsp; <kbd>B</kbd> music &nbsp; <kbd>Esc</kbd> pause
+              </div>
+
+              <p id="padStatus"></p>
+              <div class="row c3" id="feelRow">
+                <button data-v="0">Calm stick<small>Gentle near the middle</small></button
+                ><button data-v="1">Normal</button><button data-v="2">Direct stick<small>Turns at once</small></button>
+              </div>
+              <div class="row c2" id="buzzRow">
+                <button data-v="1">Vibration on</button><button data-v="0">Vibration off</button>
+              </div>
+              <div class="row c2">
+                <button id="wheelBtn">Set up a steering wheel</button><button id="wheelForget">Forget my wheel</button>
+              </div>
+              <p class="fine">
+                <b>Controller</b> (Xbox / PlayStation): right trigger drives, left trigger brakes, left stick steers. A
+                / ✕ handbrake, X / □ nitro, Y / △ camera, B / ○ back on the road, shoulder buttons change gear, View /
+                Share headlights, Menu / Options pauses.
+              </p>
+            </div>
+          </section>
+        </div>
+        <div id="menuFoot">
+          <p id="menuSub"></p>
+          <p id="mapCredit">Map data © OpenStreetMap contributors</p>
+          <div id="turnHint">Turn your phone sideways to drive.</div>
+          <button id="go">Drive</button>
+          <button id="go2">Start again</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="laps" class="panel hud">
+      <div>Lap <b id="lapTime">--:--.--</b> <span id="delta"></span></div>
+      <div>Best <span id="bestTime">--:--.--</span></div>
+      <div id="dist">0.0 km</div>
+      <div id="damage">Car 100%</div>
+      <div id="tyreInfo">Tyres 100%</div>
+      <div id="fuelInfo">Fuel 100%</div>
+    </div>
+
+    <div id="racePos" class="panel hud">
+      <b id="posText">1st</b> <span id="posOf">of 4</span>
+      <div id="raceLap">Lap 1 / 1</div>
+    </div>
+    <div id="chase" class="panel hud">
+      <b id="chaseTop">Pursuit</b>
+      <div id="chaseInfo"></div>
+      <div id="bustRow" class="meter">
+        <span>Busted</span><i><u id="bustBar"></u></i>
+      </div>
+      <div id="escRow" class="meter">
+        <span>Escape</span><i><u id="escBar" style="background: #3fd06f"></u></i>
+      </div>
+    </div>
+    <div id="bustFx"><b id="bustWord"></b><span id="bustSub"></span></div>
+    <div id="onWait" class="panel hud" style="display: none">Waiting for everyone to load…</div>
+    <div id="count"></div>
+    <div id="bendSign" role="status">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path class="hairpin" d="M7 21V9.5a5 5 0 0 1 10 0V17M13.5 14l3.5 3.5 3.5-3.5" />
+        <path class="sharp" d="M7 21V9h12M15.5 5L19.5 9l-4 4" />
+        <path class="bend" d="M7 21c0-8 3-12 11-13M13.5 4L18.5 8l-3.5 5" />
+        <path class="easy" d="M9 21c0-7 1-11 7-15M10.5 5.5L16.5 5l.5 6" />
+      </svg>
+      <b id="bendText"></b><span id="bendDist"></span>
+    </div>
+    <div id="lesson" role="status">
+      <small id="lessonStep"></small>
+      <p id="lessonText"></p>
+      <button id="lessonSkip">Skip the lesson</button>
+    </div>
+    <div id="watch">
+      <button id="watchPrev" aria-label="Car before">‹</button>
+      <span><small>Watching</small><b id="watchName"></b></span>
+      <button id="watchNext" aria-label="Next car">›</button>
+      <button id="watchEnd">Results</button>
+    </div>
+    <div id="film"><b id="filmTitle"></b><span id="filmText"></span><small id="filmSkip"></small></div>
+    <div id="hello" role="dialog" aria-modal="true" aria-labelledby="helloTitle">
+      <div>
+        <h2 id="helloTitle">Welcome to Ridgeline Run</h2>
+        <p id="helloText">Is this your first drive? A short lesson shows you the basics in about a minute.</p>
+        <div class="row c2">
+          <button id="helloLearn" class="on">Show me how</button><button id="helloSkip">I can drive</button>
+        </div>
+      </div>
+    </div>
+    <div id="flag" class="hud"></div>
+    <div id="wheelSetup">
+      <div>
+        <small id="wheelStep"></small>
+        <p id="wheelText"></p>
+        <p id="wheelExtra"></p>
+        <div class="row"><button id="wheelSkip">Skip this one</button><button id="wheelCancel">Cancel</button></div>
+      </div>
+    </div>
+    <div id="chBox" role="dialog" aria-label="Challenge link">
+      <div>
+        <h2 style="margin: 0 0 4px">Challenge a friend</h2>
+        <p id="chText" style="margin: 0 0 10px; opacity: 0.8; font-size: 14px"></p>
+        <canvas id="chQr" width="300" height="300" aria-label="QR code of the challenge link"></canvas>
+        <p id="chQrHint" style="margin: 6px 0 10px; font-size: 13px; opacity: 0.75"></p>
+        <div class="row">
+          <button id="chCopy">Copy link</button><button id="chShare">Share…</button><button id="chClose">Close</button>
+        </div>
+      </div>
+    </div>
+    <div id="results">
+      <div id="resultsBox">
+        <h1 id="resTitle">Finished</h1>
+        <p id="resSub"></p>
+        <table id="resTable"></table>
+        <div class="row">
+          <button id="resAgain">Race again</button><button id="resWatch" style="display: none">Watch the race</button
+          ><button id="resReplay">Replay</button><button id="resMenu">Menu</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="blind"></div>
+    <div id="blind2"></div>
+    <div id="power" class="panel hud">
+      <svg viewBox="0 0 24 24" aria-hidden="true"></svg>
+      <div>
+        <b id="powerName"></b>
+        <div id="powerTip"></div>
+      </div>
+      <kbd>Z</kbd>
+    </div>
+    <div id="style" class="panel hud"></div>
+    <div id="note" class="panel hud"></div>
+    <div id="duel1" class="duelHud"></div>
+    <div id="duel2" class="duelHud"></div>
+    <div id="duelLine"></div>
+    <div id="emoRace" class="emoBar hud" aria-label="Quick messages"></div>
+
+    <canvas id="map" class="panel hud" width="360" height="360" aria-label="Route map"></canvas>
+
+    <div id="help" class="panel hud">
+      <div><kbd>W</kbd> Drive &nbsp; <kbd>S</kbd> Brake / reverse</div>
+      <div><kbd>A</kbd><kbd>D</kbd> Steer &nbsp; <kbd>Space</kbd> Handbrake</div>
+      <div><kbd>C</kbd> Camera &nbsp; <kbd>L</kbd> Lights &nbsp; <kbd>R</kbd> Reset</div>
+      <div>Stop in the yellow PIT box to repair</div>
+      <div class="battleHelp"><kbd>Z</kbd> Use your power &nbsp; Ram with <kbd>X</kbd></div>
+      <div><kbd>X</kbd> Nitro &nbsp; <kbd>T</kbd> Auto / manual &nbsp; <kbd>E</kbd><kbd>Q</kbd> Gears</div>
+      <div><kbd>F</kbd> Photo &nbsp; <kbd>Esc</kbd> Menu &nbsp; <kbd>H</kbd> Hide this</div>
+    </div>
+
+    <canvas id="dial" class="panel hud" width="380" height="380" aria-label="Speed and revs"></canvas>
+
+  </body>
+</html>
