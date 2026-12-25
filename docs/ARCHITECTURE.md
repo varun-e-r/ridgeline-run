@@ -33,6 +33,8 @@ If drawing gets slow, the game lowers its own graphics quality.
 | Challenge links  | `gameplay/challenge.js`                                                            | A whole lap packed into a link                                                                   |
 | Kinds of race    | `online/kinds.js`                                                                  | What can be driven with friends, and who came where. Shared by online play and split screen      |
 | Two players      | `gameplay/duel.js`                                                                 | Split screen. Its `arena` lets the battle code see the two players as it sees any race           |
+| Music            | `audio/music.js`                                                                   | The tunes, written as notes, and the player that follows the race                                |
+| Film moments     | `gameplay/cinema.js`                                                               | The grid, the podium                                                                             |
 | Driving help     | `gameplay/assist.js`, `gameplay/lesson.js`, `world/driveLine.js`, `ui/coDriver.js` | Safe speeds, bends, the line on the road, the lesson                                             |
 | Phone controls   | `index.html`, `ui/touch.js`, `styles/touch.css`                                    | Pedals, steering pad and buttons. All sizes follow `--s`                                         |
 | Start menu       | `index.html`, `ui/menu.js`, `styles/menu.css`                                      | Five tabs, each split into short groups with `data-part`. Every group must fit without scrolling |

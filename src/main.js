@@ -20,6 +20,8 @@ import { createMenu } from './ui/menu.js';
 import { createTouch } from './ui/touch.js';
 import { createTilt } from './ui/tilt.js';
 import { createCoDriver } from './ui/coDriver.js';
+import { createCinema } from './gameplay/cinema.js';
+import { RACE_TUNES } from './audio/music.js';
 import { createLesson } from './gameplay/lesson.js';
 import { bendsOf, helped, nextCall, safeSpeeds } from './gameplay/assist.js';
 import { createDriveLine } from './world/driveLine.js';
@@ -235,6 +237,7 @@ loadPeople()
     scene.add(crowd);
     race.setPeople(people);
     car.setPeople(people);
+    folk = people;
     if (warmed) warmUp();
   })
   .catch((e) => console.warn('People could not be loaded', e));
@@ -331,6 +334,10 @@ window.addEventListener('keydown', (e) => {
   if (e.target?.tagName === 'INPUT') return; // typing a name or a room code
   if (GAME_KEYS.has(e.code)) e.preventDefault();
   if (e.repeat) return;
+  if (cinema.on) {
+    cinema.skip();
+    return;
+  }
   if (e.code === 'Enter' && ending && !ending.away && ending.t > 1.5 && later && !resultsOpen && !menuOpen) {
     later.t = 0;
     return;
@@ -419,7 +426,10 @@ window.addEventListener('keydown', (e) => {
     else chooseCar(pick !== undefined ? pick : car.index + 1);
   }
   if (e.code === 'KeyM') note(audio.toggle() ? 'Sound on' : 'Sound off');
-  if (e.code === 'KeyB') note(audio.toggleMusic() ? 'Music on' : 'Music off');
+  if (e.code === 'KeyB') {
+    note(audio.toggleMusic() ? 'Music on' : 'Music off');
+    syncHelp();
+  }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
@@ -648,6 +658,7 @@ function syncHelp() {
     ['assistRow', String(helpLevel)],
     ['voiceRow', String(coVoice)],
     ['steerRow', steering],
+    ['musicRow', String(audio.music)],
   ])
     for (const b of el(row).children) b.classList.toggle('on', b.dataset.v === v);
 }
@@ -679,6 +690,13 @@ el('voiceRow').addEventListener('click', (e) => {
   if (coVoice) coDriver.say('Sharp left');
   syncHelp();
 });
+el('musicRow').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  audio.start();
+  audio.music = Number(b.dataset.v);
+  syncHelp();
+});
 el('steerRow').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (b) setSteering(b.dataset.v);
@@ -704,6 +722,93 @@ const lesson = createLesson({
     later = { t: 2.2, fn: endLesson };
   },
 });
+// ---------- film moments: the grid, the podium, slow motion ----------
+let folk = null; // the people, once they have loaded
+const cinema = createCinema({ scene, track, info: world.info, camera, car, race });
+window.addEventListener('pointerdown', () => {
+  if (cinema.on) cinema.skip();
+});
+function caption(title, text) {
+  el('filmTitle').textContent = title;
+  el('filmText').textContent = text;
+  el('filmSkip').textContent = isTouch() ? 'Tap to skip' : 'Any key to skip';
+}
+let seenGrid = ''; // the same race again: straight to the lights
+function showGrid(live) {
+  const what = [route, mode, ruleNow(), battle.on].join();
+  if (!live && what === seenGrid) return;
+  seenGrid = what;
+  const long = live ? Math.min(4.2, -race.clock - 3.4) : 4.2;
+  if (long < 2) return;
+  caption(ROUTES[route].name, `${race.rivals.length + 1} cars on the grid`);
+  cinema.grid({
+    long,
+    live,
+    end: () => {
+      camReady = false;
+      seenGrid = what;
+    },
+  });
+}
+// After a race: the first three, then the results.
+function showPodium() {
+  const R = race.results;
+  if (!R || race.rule === 'hunt' || race.state !== 'finished') return showResults(true);
+  const top = R.slice(0, 3),
+    mine = R.find((r) => r.you);
+  caption(
+    mine.place === 1 ? 'You win!' : mine.place <= 3 ? `You are ${nth(mine.place)}!` : `${top[0].name} wins`,
+    top.map((r, k) => `${k + 1}  ${r.you ? 'You' : r.name}`).join('     '),
+  );
+  audio.shot('cheer', 0.9);
+  audio.update({ rpm: 0, throttle: 0, speed: 0, slip: 0, offRoad: false, crowd: 1 });
+  cinema.podium({
+    i: CLIMB ? car.state.idx : Math.round(10 / track.spacing),
+    people: folk,
+    mine: mine.place <= 3,
+    dark: !!lookDark,
+    end: () => {
+      camReady = false;
+      if (race.state === 'finished') showResults(true);
+    },
+  });
+}
+// Slow motion: big crashes close by, and a finish with somebody alongside. Only when you race the computer.
+const slow = { t: 0, rest: 0 };
+function slowDown(seconds, force = false) {
+  if (online.live || duel.on || lesson.on || menuOpen || (slow.rest > 0 && !force)) return;
+  slow.t = seconds;
+  slow.rest = 18;
+}
+function pacedTime(dt) {
+  slow.rest -= dt;
+  if (race.state === 'racing' && !race.rule && slow.rest <= 0 && race.laps && race.lap >= race.laps) {
+    const left = (track.N - car.state.idx) * track.spacing;
+    if (left > 4 && left < 30 && car.state.speed > 15) {
+      const close = race.rivals.some((r) => {
+        const gap = (((r.u - car.state.idx + track.N * 1.5) % track.N) - track.N / 2) * track.spacing;
+        return !r.done && !r.out && Math.abs(gap) < 9;
+      });
+      if (close) slowDown(1.6);
+    }
+  }
+  if (slow.t <= 0) return dt;
+  slow.t -= dt;
+  return dt * (slow.t > 0.35 ? 0.3 : 0.3 + 0.7 * (1 - Math.max(0, slow.t) / 0.35));
+}
+// The music follows the race.
+let raceTune = 0;
+function setMood() {
+  if (police.active || race.rule === 'hunt' || chase.on) audio.setMood('chase', police.state === 'busted' ? 0.2 : 0.8);
+  else if (race.state === 'racing' || race.state === 'countdown') {
+    const last = !!race.laps && !race.rule && race.lap >= race.laps && race.laps > 1,
+      far = race.laps ? (race.lap - 1 + car.state.idx / track.N) / race.laps : 0.5;
+    audio.setMood(
+      RACE_TUNES[raceTune % RACE_TUNES.length],
+      race.state === 'countdown' ? 0.05 : last ? 1 : Math.min(0.95, 0.35 + 0.6 * Math.max(0, far)),
+    );
+  } else audio.setMood('cruise', Math.min(0.6, Math.abs(car.state.speed) / 70));
+}
 let lessonNext = false; // the next start is the lesson
 function startLesson() {
   localStorage.setItem(TAUGHT_KEY, '1');
@@ -738,6 +843,7 @@ function driverHelp(inp) {
       !photo.on &&
       !duel.on &&
       !ending &&
+      !cinema.on &&
       !(online.live && race.mine.done) &&
       !(race.state === 'finished');
   if (!drives) {
@@ -1935,6 +2041,7 @@ el('resReplay').addEventListener('click', () => replay.play());
 // on: an online race, as the room describes it
 function startSession(on = null) {
   const learn = lessonNext && !on;
+  cinema.stop();
   lessonNext = false;
   lesson.stop();
   if (learn) {
@@ -2098,7 +2205,10 @@ function startSession(on = null) {
     if (mode === 4 && !CLIMB) traffic.start(7, track.N - 14);
   }
   lap.lastIdx = car.state.idx;
+  slow.t = 0;
+  raceTune++;
   setMenu(!!on && upright());
+  if (race.state === 'countdown' && !menuOpen && !duel.on) showGrid(!!on);
   if (careerOn && !on)
     note(
       career.event.story
@@ -3072,6 +3182,7 @@ function setMenu(open) {
   menuOpen = open;
   document.body.classList.toggle('menu', open);
   touch.clear();
+  if (open) cinema.stop();
   audio.setPaused(open);
   keys.clear();
   // drop keyboard focus from the menu, or Space / Enter while driving would press its buttons again
@@ -3209,6 +3320,7 @@ function tick(dt, inp) {
   if (r.sore && !r.ko) note(`${r.sore.name} will not forget that`);
   if (r.beep) audio.beep(r.beep, r.beep > 500 ? 0.5 : 0.18);
   knock(r.impact);
+  if (r.impact > 9) slowDown(1);
   if (r.penalty) note(`Corner cut: +${r.penalty} s penalty`);
   if (r.finalLap) showFlag('white', 'Final lap', 4);
   if (r.hurry) note(`The others have finished — ${r.hurry} seconds to reach the line`);
@@ -3230,6 +3342,7 @@ function tick(dt, inp) {
     bendRail(x, z, rx, rz, r.crash.v * 0.5);
     wreck.spark(x, o.y + 0.5, z, o.fx * o.v, 1.5, o.fz * o.v, 26, 5);
     if (near > 0.03) audio.shot('crash_big', 0.8 * near);
+    if (near > 0.72) slowDown(1.2);
     note(`${o.name} has crashed!`);
   }
   for (const o of race.rivals) {
@@ -3337,7 +3450,9 @@ function tick(dt, inp) {
     audio.beep(990, 0.6);
     audio.shot('cheer', 0.8);
     after(1.2, () => {
-      if (race.state === 'finished') showResults(true);
+      if (race.state !== 'finished' || menuOpen) return;
+      if (duel.on) showResults(true);
+      else showPodium();
     });
   }
   if (!duel.on) updateLap(dt);
@@ -3764,7 +3879,13 @@ function frame(now) {
   let inp = readInput();
   if (ending && !ending.away) inp = { ...inp, throttle: 0, brake: 0, steer: 0, handbrake: true, boost: false }; // busted: the car is held
   inp = driverHelp(inp);
-  if (replay.playing) {
+  if (cinema.on) cinema.update(dt);
+  setMood();
+  if (cinema.holds) {
+    // the race waits
+    acc = 0;
+    crowd?.userData.update(Math.min(dt, 0.05), car.mesh.position);
+  } else if (replay.playing) {
     replay.update(dt);
   } else if (online.live || (!menuOpen && !resultsOpen && !photo.on)) {
     // an online race waits for nobody
@@ -3772,7 +3893,7 @@ function frame(now) {
     updateSky(dt);
     updateFlag(dt);
     runLater(dt);
-    acc += dt;
+    acc += pacedTime(dt);
     while (acc >= STEP) {
       tick(STEP, inp);
       acc -= STEP;
@@ -3850,7 +3971,7 @@ function frame(now) {
   car.showCockpit(cameraMode === 2 && !menuOpen && !replay.playing && !photo.on && !(ending && !ending.away));
   ghostDelta = ghost.update();
   updateEffects((menuOpen && !online.live) || replay.playing ? 0 : dt, inp);
-  if (!replay.playing) updateCamera(dt);
+  if (!replay.playing && !cinema.on) updateCamera(dt);
   rainFx.update(dt, camera, car.state.vx, car.state.vz);
   snowFx.update(dt, camera, renderer.domElement.height);
   if (!menuOpen && !resultsOpen && !photo.on && !replay.playing) storm.update(dt, look.rain, camera);
@@ -3953,6 +4074,10 @@ window.__game = {
     return menuOpen;
   },
   battle,
+  cinema,
+  audio,
+  slow,
+  showPodium,
   lesson,
   driveLine,
   bends,
@@ -3998,7 +4123,6 @@ window.__game = {
   updateHeli,
   pace,
   warmUp,
-  audio,
   set mode(v) {
     mode = v;
     dirty = true;
