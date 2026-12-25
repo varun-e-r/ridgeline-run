@@ -249,6 +249,7 @@ export const ROUTES = [
     r11: 0,
   },
   {
+    arches: true, // the scalloped windows of the old city
     name: 'Jaipur Pink City',
     blurb: 'Real streets of the Pink City past the Hawa Mahal',
     theme: 'kerala',
@@ -320,6 +321,7 @@ export function regionOf() {
   return lo > 79 ? 'ta' : la > 17 ? 'mr' : la > 14 ? 'kok' : 'ml';
 }
 // how many of the trees are coconut palms (a share of 0 to 1) on an Indian route
+export const hasArches = () => !!SHAPE.arches;
 export const wallColours = () => SHAPE.walls ?? null;
 export const busBoards = () => SHAPE.boards ?? null;
 export const palmShare = () => SHAPE.palms ?? (FOREST ? 0.12 : TEA ? 0.04 : 0.72);
