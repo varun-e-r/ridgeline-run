@@ -1,6 +1,6 @@
 // Race mode: three rival cars that drive the road by themselves, a start countdown,
 // positions, laps and the finishing order.
-import { racingLine } from '../track/line.js';
+import { racingLine, speedProfile, BRAKE } from '../track/line.js';
 import * as THREE from 'three';
 import { buildCarModel, disposeCar, CARS } from '../vehicles/carModel.js';
 import { ROAD_LIFT, powertrain } from '../vehicles/car.js';
@@ -20,7 +20,6 @@ export const MAX_RIVALS = DRIVERS.length;
 // Rivals are given the same performance as the car you chose, so a faster car does not make the
 // race a walkover. The level is how much of the car's cornering grip the best rival dares to use.
 const LEVELS = [0.5, 0.62, 0.78]; // easy, normal, hard
-const BRAKE = 9; // m/s^2 the rivals brake at
 const slotOf = (k) => [10 + 7 * k, k % 2 ? 1.8 : -1.8]; // [samples before the line, metres to the right]; against the computer the last slot is yours
 const LEN = 1.15,
   RADIUS = 1.0; // each car is two circles, this far ahead of / behind its centre
@@ -128,23 +127,6 @@ export function createRace(scene, track, info, envMap) {
     HUNT_TIME = 240,
     HOLD = 3,
     AWAY = 650; // a pursuit: four minutes; three seconds held close to bust a racer; this far ahead and they have got away
-
-  // How fast each bit of road can be taken: limited by the bend, and by having to brake for the next one.
-  function speedProfile(aLat, top) {
-    const v = new Float32Array(N);
-    for (let i = 0; i < N; i++) {
-      let c = 0;
-      for (let k = -3; k <= 6; k++) c = Math.max(c, Math.abs(info.curv[(i + k + N) % N]));
-      v[i] = Math.min(top, Math.sqrt(aLat / Math.max(1e-4, c)));
-    }
-    for (let pass = 0; pass < 2; pass++) {
-      for (let i = N - 1; i >= 0; i--) {
-        const next = v[(i + 1) % N];
-        v[i] = Math.min(v[i], Math.sqrt(next * next + 2 * BRAKE * ds));
-      }
-    }
-    return v;
-  }
 
   const line = racingLine(info, N, ds);
 
@@ -573,7 +555,7 @@ export function createRace(scene, track, info, envMap) {
         built,
         spec,
         hasDriver,
-        profile: speedProfile(H.grip * k * d.skill * gripK, H.vmax * (0.9 + 0.08 * d.skill)),
+        profile: speedProfile(info, N, ds, H.grip * k * d.skill * gripK, H.vmax * (0.9 + 0.08 * d.skill)),
         pull: powertrain(H),
         power: 0.84 + 0.1 * d.skill,
         grip: H.grip * gripK,
@@ -1168,6 +1150,7 @@ export function createRace(scene, track, info, envMap) {
     },
     say,
     standings,
+    slot,
     upset,
     setLights,
     setGrip,

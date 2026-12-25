@@ -312,7 +312,13 @@ export function createBattle(scene, track, info, game) {
   const all = () => [mine(), ...race.rivals.map(other)];
   const free = (c) => !c.done && !c.out && !(c.ko > 0);
   const high = (c) => wheels(c)?.state.air ?? (c.hop || 0); // how far off the road: above most things that can hit it
-  const local = (c) => c.you || !c.remote; // this computer decides what happens to it
+  const local = (c) => c.you || !c.remote || !!c.bot; // this computer decides what happens to it
+  const tell = (c, a) => {
+    // the others hear what you do, and what the computer drivers do if this is the host
+    if (c.you) game.send(a);
+    else if (c.bot) game.sendAs(c.n, a);
+  };
+  const numberOf = (c) => (c?.you ? game.myN() : (c?.n ?? 0));
   const teamOf = (c) => (c.you ? race.mine.team : c.team);
   const mates = (a, b) => !!a && !!b && a !== b && teamOf(a) !== undefined && teamOf(a) === teamOf(b); // red v blue: your own side cannot hurt you
 
@@ -383,9 +389,7 @@ export function createBattle(scene, track, info, game) {
     game.mark(() => {
       crate.away = BACK_AFTER;
     });
-    if (c.you) {
-      game.send([ACT.crate, crate.k]);
-    }
+    tell(c, [ACT.crate, crate.k]);
     if (wheels(c)) game.fx('pick', 1);
     if (c.b.item) return;
     c.b.item = draws(c);
@@ -412,14 +416,14 @@ export function createBattle(scene, track, info, game) {
     if (!on || !kind || race.state !== 'racing' || !free(c) || c.b.whirl > 0) return false;
     if (kind === 'shock') {
       shock(c);
-      if (c.you) game.send([ACT.shock]);
+      tell(c, [ACT.shock]);
     } else if (kind === 'oil') {
       const f = c.you ? [Math.sin(car.state.yaw), Math.cos(car.state.yaw)] : [c.fx, c.fz],
         x = c.x - f[0] * 3.6,
         z = c.z - f[1] * 3.6,
-        id = (c.you ? game.myN() * 10000 : 0) + (++oilN % 10000);
+        id = numberOf(c) * 10000 + (++oilN % 10000);
       pour(x, z, c, id);
-      if (c.you) game.send([ACT.oil, Math.round(x * 100), Math.round(z * 100), id]);
+      tell(c, [ACT.oil, Math.round(x * 100), Math.round(z * 100), id]);
     } else if (kind === 'shield') {
       c.b.shield = SHIELD_LASTS;
       game.mark(() => {
@@ -433,7 +437,7 @@ export function createBattle(scene, track, info, game) {
         return false;
       }
       leech(c, t);
-      if (c.you && t.remote) game.send([ACT.leech, t.n]);
+      if (t.remote || c.bot) tell(c, [ACT.leech, numberOf(t)]);
     } else if (kind === 'drone') {
       const t = ahead(c, DRONE_REACH);
       if (!t) {
@@ -441,13 +445,13 @@ export function createBattle(scene, track, info, game) {
         return false;
       }
       launch(c, t);
-      if (c.you) game.send([ACT.drone, t.n ?? 0]);
+      tell(c, [ACT.drone, numberOf(t)]);
     } else if (kind === 'smoke') {
       const f = c.you ? [Math.sin(car.state.yaw), Math.cos(car.state.yaw)] : [c.fx, c.fz],
         x = c.x - f[0] * 6,
         z = c.z - f[1] * 6;
       puff(x, z, c);
-      if (c.you) game.send([ACT.smoke, Math.round(x * 100), Math.round(z * 100)]);
+      tell(c, [ACT.smoke, Math.round(x * 100), Math.round(z * 100)]);
     } else if (kind === 'hop') {
       if (high(c) > 0) return false;
       const w = wheels(c);
@@ -455,7 +459,10 @@ export function createBattle(scene, track, info, game) {
         w.state.rise = HOP;
         w.state.air = 0.01;
         if (c.you) game.send([ACT.hop]);
-      } else c.b.rise = HOP;
+      } else {
+        c.b.rise = HOP;
+        tell(c, [ACT.hop]);
+      }
       game.fx('hop', loud(c));
     }
     c.b.item = null;
@@ -605,7 +612,8 @@ export function createBattle(scene, track, info, game) {
       if (w) {
         w.hurtBy(w.spec.heavy ? 0.015 : 0.04);
         if (c.you) game.shake(1);
-      } else {
+      } else if (c.bot) game.botHit(c.n, b.whirl);
+      else {
         race.upset(c, 'whirl');
         c.power = Math.max(0.7, c.power * 0.985);
       }
@@ -621,10 +629,14 @@ export function createBattle(scene, track, info, game) {
     } else if (c.you) {
       me.taken++;
       game.note(by && !by.you ? by.name + SAY[way][0] : 'You hit the oil');
-      game.send([ACT.hit, by?.n ?? (by?.you ? game.myN() : 0), WAYS.indexOf(way), oil?.id ?? 0]);
+      tell(c, [ACT.hit, numberOf(by), WAYS.indexOf(way), oil?.id ?? 0]);
       game.changed();
-    } else if (by?.you) scored(c, way);
+    } else {
+      if (c.bot) tell(c, [ACT.hit, numberOf(by), WAYS.indexOf(way), oil?.id ?? 0]);
+      if (by?.you) scored(c, way);
+    }
     if (lives && way !== 'leech' && --b.hp <= 0) {
+      if (c.bot) return true; // the room's referee puts it out
       if (!c.you && !c.two) game.note(`${c.name} is out`);
       race.eliminate(c);
     }
@@ -762,10 +774,9 @@ export function createBattle(scene, track, info, game) {
         had = b.shield > 0;
       for (const k of ['safe', 'drain', 'surge', 'mad']) if (b[k] > 0) b[k] = Math.max(0, b[k] - dt);
       if (b.whirl > 0) b.whirl = Math.max(0, b.whirl - dt);
-      if (c.remote) {
-        b.shield = c.net?.flags & 4 ? 1 : 0;
-        c.turn = angle(b);
-      } else if (b.shield > 0) b.shield = Math.max(0, b.shield - dt);
+      if (c.remote) c.turn = angle(b);
+      if (c.remote && !c.bot) b.shield = c.net?.flags & 4 ? 1 : 0;
+      else if (b.shield > 0) b.shield = Math.max(0, b.shield - dt);
       if (c.you && had !== b.shield > 0) game.changed();
       if (race.state !== 'racing' || !free(c) || !local(c)) continue;
       for (const k of crates)
@@ -789,6 +800,14 @@ export function createBattle(scene, track, info, game) {
             }
           }
       if (!wheels(c)) think(c, dt);
+      if (c.bot)
+        for (const o of racers)
+          if (o.remote && !o.bot && o.net?.flags & 2 && free(o) && Math.hypot(o.x - c.x, o.z - c.z) < 3.1) {
+            // another player drives into it with the nitro on
+            const d = Math.hypot(o.x - c.x, o.z - c.z) || 1,
+              shove = ((o.vx - c.vx) * (c.x - o.x) + (o.vz - c.vz) * (c.z - o.z)) / d;
+            if (shove * 1.8 > RAM) strike(c, 'ram', o);
+          }
     }
     for (const c of racers) {
       if (!wheels(c) || !(c.b.whirl > 0)) continue;
@@ -1026,6 +1045,9 @@ export function createBattle(scene, track, info, game) {
     draw,
     input,
     act,
+    // host: where a computer driver would like to be, and the state it tells the others
+    guide: (r) => guide(r),
+    flagsOf: (r) => (on && r.b ? (r.b.shield > 0 ? 4 : 0) | (lives ? Math.max(0, r.b.hp) << 3 : 0) : 0),
     replayStart,
     replayStep,
     replayEnd,

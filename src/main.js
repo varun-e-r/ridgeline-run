@@ -33,6 +33,7 @@ import { createCrew } from './people/crew.js';
 import { createPads } from './ui/pads.js';
 import { createOfficers } from './people/officers.js';
 import { makeRng } from './world/scenery.js';
+import { createBots } from './online/bots.js';
 import { createOnline } from './online/online.js';
 import { createBattle, POWERS } from './gameplay/battle.js';
 import { createDuel } from './gameplay/duel.js';
@@ -45,7 +46,7 @@ import { createLang, LANGS } from './ui/lang.js';
 import { buildFestival, FESTIVALS } from './world/festival.js';
 import { buildTrack } from './track/track.js';
 import { buildWorld } from './world/world.js';
-import { createCar } from './vehicles/car.js';
+import { createCar, powertrain } from './vehicles/car.js';
 import { STRIPES, TINTS, RIMS, FLAMES, STICKERS, cleanLooks } from './vehicles/looks.js';
 import { CARS, PAINTS, glowTexture } from './vehicles/carModel.js';
 import { loadCarAssets, loadTraffic } from './vehicles/carAssets.js';
@@ -336,6 +337,12 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (cinema.on) {
     cinema.skip();
+    return;
+  }
+  if (watch.n) {
+    if (['ArrowLeft', 'KeyA'].includes(e.code)) watchMove(-1);
+    else if (['ArrowRight', 'KeyD', 'Space'].includes(e.code)) watchMove(1);
+    else if (['Escape', 'Enter'].includes(e.code)) watchEnd();
     return;
   }
   if (e.code === 'Enter' && ending && !ending.away && ending.t > 1.5 && later && !resultsOpen && !menuOpen) {
@@ -844,6 +851,7 @@ function driverHelp(inp) {
       !duel.on &&
       !ending &&
       !cinema.on &&
+      !watch.n &&
       !(online.live && race.mine.done) &&
       !(race.state === 'finished');
   if (!drives) {
@@ -2178,6 +2186,7 @@ function startSession(on = null) {
       battle.lives = online.where(track.N)?.lives;
     }
     chaseStart(on);
+    botsBegin(online.room.race);
   } else if (mode < 2) {
     const slot = race.start({
       laps,
@@ -2287,9 +2296,11 @@ const online = createOnline({
     );
     toldOut = new Set(Object.keys(R.ko).map(Number)); // back after a reload: old news
   },
+  botResult: (n) => bots.result(n),
   stop: () => offRoad(),
   sync: (R, n) => {
     race.sync(R, n);
+    if (R.final && watch.n) watchCar(null);
     if (R.final && R.kind === 'cruise') {
       note('The drive is over');
       setTimeout(() => {
@@ -2309,10 +2320,7 @@ const online = createOnline({
       }
       note(R.kind === 'last' ? 'No lives left: you are out' : 'You were last: you are out');
       audio.beep(220, 0.6);
-      if (!R.final)
-        after(2, () => {
-          if (online.live) showOnlineResults();
-        });
+      if (!R.final) after(2, afterMine);
     }
     if (R.final && !resultsOpen && !later)
       after(0.8, () => {
@@ -2375,6 +2383,10 @@ const battle = createBattle(scene, track, world.info, {
   send: (a) => {
     if (online.live) online.act(a);
   },
+  sendAs: (n, a) => {
+    if (online.live) online.net.sendBotAct(n, [online.room.race.id, ...a]);
+  },
+  botHit: (n, seconds) => bots.hit(n, seconds),
   myN: () => (online.live ? online.net.n : 0),
   inside: () => cameraMode !== 0 && !menuOpen && !replay.playing,
   mark: (f) => replay.mark(f),
@@ -2394,6 +2406,115 @@ const battle = createBattle(scene, track, world.info, {
     el('useTouch').classList.toggle('full', !!p);
   },
 });
+// ---------- computer drivers in an online room: only the host drives them ----------
+const bots = createBots({ track, info: world.info, slot: race.slot });
+function botsBegin(R) {
+  bots.stop();
+  if (!online.net.host || !R.cars.some((c) => c.bot)) return;
+  bots.begin({
+    cars: R.cars,
+    laps: R.laps,
+    level: R.bots,
+    time: online.time(),
+    ghosts: R.kind === 'trial',
+    endless: !kindOf(R.kind).laps,
+    handling: (k) => CARS[k].handling,
+    pull: (k) => powertrain(CARS[k].handling),
+  });
+  for (const r of race.rivals) r.bot = bots.list.some((b) => b.n === r.n); // this computer decides what happens to them
+}
+// ten times a second, by the clock and not by the picture: the others see them drive on while the host looks away
+setInterval(() => {
+  const R = online.room?.race;
+  if (!bots.list.length) return;
+  if (!online.live || !R || R.final) {
+    bots.stop();
+    return;
+  }
+  if (!R.at) return;
+  for (const n of R.out) bots.drop(n);
+  const near = race.rivals.map((r) => ({ n: r.n, prog: r.prog, lat: r.lat, v: r.v }));
+  if (!race.mine.done)
+    near.push({ n: online.net.n, prog: race.mine.prog, lat: car.state.lat, v: Math.abs(car.state.speed) });
+  const rival = (n) => race.rivals.find((r) => r.n === n);
+  bots.run(online.time(), near, (n) => {
+    const r = battle.on ? rival(n) : null;
+    return r ? battle.guide(r) : undefined;
+  });
+  for (const b of [...bots.list]) {
+    const r = rival(b.n);
+    online.net.sendBot(b.n, bots.packet(b, R.id, online.net.now(), r ? battle.flagsOf(r) : 0));
+    if (b.done && R.done[b.n] === undefined) online.net.botHome(b.n, b.done, b.best || undefined);
+  }
+}, 100);
+
+// ---------- watching the others once you are home, or out ----------
+const watch = { n: 0, yaw: null };
+const watchable = () => {
+  const on = race.rivals.filter((r) => r.mesh.visible && r.net);
+  const still = on.filter((r) => !r.done);
+  return still.length ? still : on;
+};
+const watched = () => (watch.n ? race.rivals.find((r) => r.n === watch.n) : null);
+const canWatch = () => online.live && !!online.room?.race && !online.room.race.final && watchable().length > 0;
+function watchCar(r) {
+  watch.n = r?.n ?? 0;
+  watch.yaw = null;
+  document.body.classList.toggle('watching', !!r);
+  if (r) el('watchName').textContent = r.name;
+  else camReady = false;
+}
+function watchStart() {
+  if (!canWatch()) return false;
+  if (resultsOpen) showResults(false);
+  // the leader first: that is where the race is won
+  watchCar(watchable().reduce((a, b) => (b.prog > a.prog ? b : a)));
+  return true;
+}
+function watchMove(by) {
+  const all = watchable().sort((a, b) => b.prog - a.prog);
+  if (!all.length) return;
+  const k = all.findIndex((r) => r.n === watch.n);
+  watchCar(all[(k + by + all.length) % all.length]);
+}
+function watchEnd() {
+  watchCar(null);
+  if (online.live) showOnlineResults();
+}
+// home or out in an online race: watch if there is anything to see, or go straight to the results
+function afterMine() {
+  if (online.live && !resultsOpen && !menuOpen && !watchStart()) showOnlineResults();
+}
+el('watchPrev').addEventListener('click', () => watchMove(-1));
+el('watchNext').addEventListener('click', () => watchMove(1));
+el('watchEnd').addEventListener('click', watchEnd);
+el('resWatch').addEventListener('click', watchStart);
+function watchCamera(dt) {
+  let r = watched();
+  if (!r || (r.done && watchable().some((o) => !o.done))) {
+    // it has left the road, or is home while others are not: on to the next
+    const next = watchable()[0];
+    if (!next) {
+      watchEnd();
+      return;
+    }
+    watchCar(next);
+    r = next;
+  }
+  const p = r.mesh.position;
+  let d = r.yaw - (watch.yaw ?? r.yaw);
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  watch.yaw = r.yaw - d * Math.exp(-4 * dt);
+  const fx = Math.sin(watch.yaw),
+    fz = Math.cos(watch.yaw);
+  camera.position.set(p.x - fx * 7.2, p.y + 2.7, p.z - fz * 7.2);
+  camera.position.y = Math.max(camera.position.y, track.groundHeight(camera.position.x, camera.position.z) + 0.9);
+  camera.lookAt(p.x + fx * 4, p.y + 1, p.z + fz * 4);
+  if (camera.fov !== 60) {
+    camera.fov = 60;
+    camera.updateProjectionMatrix();
+  }
+}
 const battlePay = () => (battle.on ? Math.min(500, battle.hits * 50) : 0),
   battleLine = () =>
     battle.on ? ` · ${battle.hits} hit${battle.hits === 1 ? '' : 's'} landed, ${battle.taken} taken` : '';
@@ -2541,6 +2662,8 @@ function offRoad() {
   later = null;
   battle.stop();
   race.stop();
+  bots.stop();
+  watchCar(null);
   tuneCar();
   const own = savedInt(CAR_KEY, 0, CARS.length - 1, 0);
   if (car.index !== own || ownPaint !== null) {
@@ -2592,6 +2715,8 @@ function showOnlineResults() {
   const t = online.table(),
     R = online.room?.race;
   if (!R || !t.length) return;
+  if (watch.n) watchCar(null);
+  el('resWatch').style.display = canWatch() ? '' : 'none';
   const mine = t.find((e) => e.you),
     box = el('resTable');
   if (menuOpen) setMenu(false);
@@ -2964,6 +3089,7 @@ function showResults(open) {
   audio.setPaused(open || menuOpen);
   el('results').classList.toggle('show', open);
   el('resReplay').style.display = '';
+  el('resWatch').style.display = 'none';
   el('resMenu').style.display = '';
   if (!open || !race.results) return;
   const res = race.results,
@@ -3438,9 +3564,7 @@ function tick(dt, inp) {
       online.finished(race.mine.time + race.mine.pen, race.mine.best || undefined);
       audio.beep(990, 0.6);
       audio.shot('cheer', 0.8);
-      after(1.6, () => {
-        if (online.live) showOnlineResults();
-      });
+      after(1.6, afterMine);
     }
   }
   if (race.state === 'racing') replay.record();
@@ -3971,12 +4095,13 @@ function frame(now) {
   car.showCockpit(cameraMode === 2 && !menuOpen && !replay.playing && !photo.on && !(ending && !ending.away));
   ghostDelta = ghost.update();
   updateEffects((menuOpen && !online.live) || replay.playing ? 0 : dt, inp);
-  if (!replay.playing && !cinema.on) updateCamera(dt);
+  if (watch.n && !menuOpen) watchCamera(dt);
+  else if (!replay.playing && !cinema.on) updateCamera(dt);
   rainFx.update(dt, camera, car.state.vx, car.state.vz);
   snowFx.update(dt, camera, renderer.domElement.height);
   if (!menuOpen && !resultsOpen && !photo.on && !replay.playing) storm.update(dt, look.rain, camera);
   crowd?.userData.update(Math.min(dt, 0.05), car.mesh.position);
-  world.follow(car.mesh.position);
+  world.follow((watched() ?? car).mesh.position);
   updateHud();
   draw();
 }
@@ -4075,6 +4200,9 @@ window.__game = {
   },
   battle,
   cinema,
+  bots,
+  watch,
+  watchMove,
   audio,
   slow,
   showPodium,

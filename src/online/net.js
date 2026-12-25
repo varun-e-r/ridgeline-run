@@ -5,8 +5,9 @@
 // Nothing that arrives from another player is trusted: it is all checked and trimmed before use.
 
 import { cleanLooks } from '../vehicles/looks.js';
+import { FIRST_BOT, BOT_NAMES } from './bots.js';
 import { kindOf, placings, backmost, CUP, KNOCK_FIRST, KNOCK_EVERY, LAST_TIME } from './kinds.js';
-const VERSION = 6,
+const VERSION = 7,
   PREFIX = 'ridgeline-run-v1-',
   STORE = 'ridgeline-run.room';
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -99,6 +100,7 @@ export function createNet(limits, on) {
       teams: s.teams === true && ['race', 'battle', 'cup'].includes(kind.id),
       battle: !!kind.battle,
       chase: kind.id === 'chase',
+      bots: ['chase', 'cruise'].includes(kind.id) ? 0 : int(s.bots, 0, 3), // computer drivers: none, easy, normal, hard
     };
   };
   const look = (p = {}) => ({
@@ -160,11 +162,27 @@ export function createNet(limits, on) {
         settings: room.settings,
         cup: room.cup,
         people: [...people],
+        bots: room.players.filter((p) => p.bot),
         nextN,
         banned: [...banned],
       });
   }
+  const humans = () => room.players.filter((p) => !p.bot);
+  // computer drivers take the places nobody else has
+  function seatBots() {
+    const people = humans(),
+      want = room.settings.bots ? MAX_PLAYERS - people.length : 0,
+      bots = room.players.filter((p) => p.bot).slice(0, Math.max(0, want));
+    for (let k = 0; bots.length < want; k++) {
+      if (bots.some((b) => b.n === FIRST_BOT + k)) continue;
+      const looks = cleanLooks([(k * 2 + 1) % 5, k % 3, 11 + k * 13, k % 4, k % 5]);
+      const own = { car: (k + 1) % limits.cars, paint: (k + 2) % limits.paints, looks };
+      bots.push({ n: FIRST_BOT + k, name: BOT_NAMES[k], ...own, ready: true, bot: true, pts: 0 });
+    }
+    room.players = [...people, ...bots];
+  }
   function tell() {
+    seatBots();
     save();
     for (const g of guests.values()) if (g.n) post(g.ctl, { t: 'room', room: publicRoom(), you: g.n });
     on.change(room);
@@ -276,7 +294,21 @@ export function createNet(limits, on) {
         }
       }
     if (referee(R)) changed = true;
-    const left = R.cars.filter((c) => R.done[c.n] === undefined && !R.out.includes(c.n));
+    let left = R.cars.filter((c) => R.done[c.n] === undefined && !R.out.includes(c.n));
+    const late = firstHome < 0 || (firstHome && performance.now() - firstHome > FINISH_WAIT);
+    if (left.some((c) => c.bot) && R.at && (late || left.every((c) => c.bot))) {
+      // only computer drivers are left, or time is up: they are given the time they were on their way to
+      if (kindOf(R.kind).rule) crown(R);
+      else
+        for (const c of left)
+          if (c.bot) {
+            const r = on.botResult(c.n);
+            if (!r) continue;
+            R.done[c.n] = Math.round(r.time * 1000) / 1000;
+            if (R.kind === 'trial') R.best[c.n] = Math.round(r.best * 1000) / 1000;
+          }
+      left = R.cars.filter((c) => R.done[c.n] === undefined && !R.out.includes(c.n));
+    }
     const chaseOver = R.chase && left.every((c) => c.n === policeOf(R)); // only the police car is still out there
     if (
       left.length &&
@@ -296,7 +328,9 @@ export function createNet(limits, on) {
       for (const p of people.values()) if (p.n === n) p.pts += POINTS[i] || 0;
     });
     if (R.round && room.cup && order.length) room.cup.round = R.round; // a round nobody finished is driven again
-    for (const p of room.players) p.pts = [...people.values()].find((q) => q.n === p.n)?.pts ?? 0;
+    for (const p of room.players)
+      if (p.bot) p.pts += POINTS[order.indexOf(p.n)] || 0;
+      else p.pts = [...people.values()].find((q) => q.n === p.n)?.pts ?? 0;
     return true;
   }
   // the lights only start once everyone's computer has the road on its screen (or has had long enough)
@@ -305,7 +339,7 @@ export function createNet(limits, on) {
     if (!R || R.at || R.final) return false;
     if (
       performance.now() - calledAt < 15000 &&
-      R.cars.some((c) => !set.has(c.n) && !R.out.includes(c.n) && !away.has(c.n))
+      R.cars.some((c) => !c.bot && !set.has(c.n) && !R.out.includes(c.n) && !away.has(c.n))
     )
       return false;
     R.at = Math.round(performance.now() + 3400);
@@ -321,7 +355,7 @@ export function createNet(limits, on) {
     R.done[n] = Math.round(time * 1000) / 1000;
     if (R.kind === 'trial')
       R.best[n] = Number.isFinite(best) && best >= limits.minLap ? Math.round(best * 1000) / 1000 : R.done[n];
-    if (!firstHome) {
+    if (!firstHome && n < FIRST_BOT) {
       firstHome = performance.now();
       R.wait = R.at + ran * 1000 + FINISH_WAIT;
     }
@@ -357,7 +391,7 @@ export function createNet(limits, on) {
       }
       const was = people.get(k);
       if (was) for (const [oid, o] of guests) if (o.n === was.n) drop(oid, o, 'You joined again from another tab.');
-      if (room.players.length >= MAX_PLAYERS) {
+      if (humans().length >= MAX_PLAYERS) {
         drop(id, g, `This room is full (${MAX_PLAYERS} players).`);
         return;
       }
@@ -522,7 +556,16 @@ export function createNet(limits, on) {
         room = {
           code,
           settings: cleanSettings(saved?.settings || limits.settings()),
-          players: [{ n: 1, ...look(me), ready: true, host: true, pts: people.get(key)?.pts || 0 }],
+          players: [
+            { n: 1, ...look(me), ready: true, host: true, pts: people.get(key)?.pts || 0 },
+            ...(Array.isArray(saved?.bots) ? saved.bots : []).slice(0, MAX_PLAYERS - 1).map((b) => ({
+              n: int(b.n, FIRST_BOT, FIRST_BOT + 99),
+              ...look(b),
+              ready: true,
+              bot: true,
+              pts: int(b.pts, 0, 1e6),
+            })),
+          ],
           race: null,
           cup: saved?.cup ? { round: int(saved.cup.round, 0, CUP.length) } : null,
         };
@@ -605,7 +648,14 @@ export function createNet(limits, on) {
     const players = (Array.isArray(r?.players) ? r.players : [])
       .filter(real)
       .slice(0, MAX_PLAYERS)
-      .map((p) => ({ n: int(p.n, 1, 1e6), ...look(p), ready: !!p.ready, host: !!p.host, pts: int(p.pts, 0, 1e6) }));
+      .map((p) => ({
+        n: int(p.n, 1, 1e6),
+        ...look(p),
+        ready: !!p.ready,
+        host: !!p.host,
+        bot: !!p.bot,
+        pts: int(p.pts, 0, 1e6),
+      }));
     let race = null;
     if (r?.race && Array.isArray(r.race.cars)) {
       const q = r.race,
@@ -613,7 +663,7 @@ export function createNet(limits, on) {
       const cars = q.cars
         .filter(real)
         .slice(0, MAX_PLAYERS)
-        .map((c) => ({ n: int(c.n, 1, 1e6), ...look(c), team: int(c.team, 0, 1) }));
+        .map((c) => ({ n: int(c.n, 1, 1e6), ...look(c), team: int(c.team, 0, 1), bot: !!c.bot }));
       for (const c of cars) if (Number.isFinite(q.done?.[c.n])) done[c.n] = q.done[c.n];
       race = {
         id: int(q.id, 1, 1e9),
@@ -945,6 +995,7 @@ export function createNet(limits, on) {
           car: room.settings.same ? car : p.car,
           paint: p.paint,
           looks: p.looks,
+          bot: !!p.bot,
           team: k % 2,
         })),
         done: {},
@@ -952,7 +1003,7 @@ export function createNet(limits, on) {
         final: false,
         wait: 0,
       };
-      for (const p of room.players) p.ready = !!p.host;
+      for (const p of room.players) p.ready = !!p.host || !!p.bot;
       tell();
       return true;
     },
@@ -986,6 +1037,19 @@ export function createNet(limits, on) {
         if (room?.race?.id === p[0]) seen(1, p);
         for (const g of guests.values()) if (g.n) post(g.fast?.open ? g.fast : g.ctl, { t: 'p', n: 1, p });
       } else post(fast?.open ? fast : ctl, { t: 'p', p });
+    },
+    // host: what the computer drivers do, passed on like anyone else's
+    sendBot(n, p) {
+      if (!host || room?.race?.id !== p[0]) return;
+      seen(n, p);
+      on.position(n, p);
+      for (const g of guests.values()) if (g.n) post(g.fast?.open ? g.fast : g.ctl, { t: 'p', n, p });
+    },
+    sendBotAct(n, a) {
+      if (host) for (const g of guests.values()) if (g.n) post(g.ctl, { t: 'act', n, a });
+    },
+    botHome(n, time, best) {
+      if (host) home(n, time, best);
     },
     sendEmo(e) {
       e = int(e, 0, EMOJI.length - 1, -1);
