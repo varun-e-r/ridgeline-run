@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.1 – 2026-12-25
+
+- The camera sweep down the grid now also opens online races: the first one of each kind on a route.
+
 ## 1.6.0 – 2026-12-25
 
 - Computer drivers in online rooms: the host can fill the empty places with easy, normal or hard ones. They race, fight in battle races, score points in a championship, and can be knocked out. Even one person can start a room race now.

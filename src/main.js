@@ -741,11 +741,12 @@ function caption(title, text) {
   el('filmSkip').textContent = isTouch() ? 'Tap to skip' : 'Any key to skip';
 }
 let seenGrid = ''; // the same race again: straight to the lights
+let filmedRace = 0; // online: the last race that was given its film, or was too late for one
 function showGrid(live) {
   const what = [route, mode, ruleNow(), battle.on].join();
   if (!live && what === seenGrid) return;
   seenGrid = what;
-  const long = live ? Math.min(4.2, -race.clock - 3.4) : 4.2;
+  const long = live ? Math.min(4.2, -online.time() - 3) : 4.2;
   if (long < 2) return;
   caption(ROUTES[route].name, `${race.rivals.length + 1} cars on the grid`);
   cinema.grid({
@@ -2217,7 +2218,7 @@ function startSession(on = null) {
   slow.t = 0;
   raceTune++;
   setMenu(!!on && upright());
-  if (race.state === 'countdown' && !menuOpen && !duel.on) showGrid(!!on);
+  if (race.state === 'countdown' && !menuOpen && !duel.on && !on) showGrid(false);
   if (careerOn && !on)
     note(
       career.event.story
@@ -2300,6 +2301,11 @@ const online = createOnline({
   stop: () => offRoad(),
   sync: (R, n) => {
     race.sync(R, n);
+    if (R.at && filmedRace !== R.id) {
+      // everybody is here and the start time is known
+      filmedRace = R.id;
+      if (race.state === 'countdown' && !menuOpen) showGrid(true);
+    }
     if (R.final && watch.n) watchCar(null);
     if (R.final && R.kind === 'cruise') {
       note('The drive is over');
