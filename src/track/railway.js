@@ -3,7 +3,7 @@
 // (a city metro, and the real MRTS line in Chennai, from the map). Trains run along them now and then.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ROAD_HALF, ROUTES, WORLD_RADIUS, REAL } from './track.js';
+import { ROAD_HALF, ROUTES, WORLD_RADIUS, REAL, smoothstep } from './track.js';
 
 const GRADE = 0.022; // a railway climbs at most about 1 in 45
 const GAUGE = 0.84; // half the distance between the rails (Indian broad gauge is 1.676 m)
@@ -379,10 +379,21 @@ export function buildRailway(track, info, colliders, routeIndex) {
             beam(x0 + lx * o, y[k] - 0.05, z0 + lz * o, x1 + lx * o, y[k + 1] - 0.05, z1 + lz * o, 0.2, 1.05),
           );
       }
-      for (const o of [-GAUGE, GAUGE])
-        parts.rail.push(
-          beam(x0 + lx * o, y[k] + 0.12, z0 + lz * o, x1 + lx * o, y[k + 1] + 0.12, z1 + lz * o, 0.08, 0.14),
-        );
+      // over the road the rails lie flush in the tarmac, so they are laid in short pieces that follow it
+      const pieces = onRoad ? Math.ceil(len / 0.8) : 1;
+      for (const o of [-GAUGE, GAUGE]) {
+        const railAt = (f) => {
+          const x = x0 + dx * f + lx * o,
+            z = z0 + dz * f + lz * o,
+            line = y[k] + (y[k + 1] - y[k]) * f + 0.12;
+          if (!onRoad) return [x, line, z];
+          track.nearest(x, z, nearRoad[k].i, n);
+          const away = smoothstep(ROAD_HALF + 0.4, ROAD_HALF + 4, n.d);
+          return [x, (n.y - 0.085) * (1 - away) + line * away, z];
+        };
+        for (let c = 0; c < pieces; c++)
+          parts.rail.push(beam(...railAt(c / pieces), ...railAt((c + 1) / pieces), 0.08, 0.14));
+      }
       if (!onRoad)
         for (let t = 0; t < len; t += 0.7) {
           const f = t / len;
@@ -633,7 +644,9 @@ export function buildRailway(track, info, colliders, routeIndex) {
     }
   }
   if (segs.length) {
-    track.addBed((x, z, h) => {
+    track.addBed((x, z, h, road) => {
+      const free = smoothstep(ROAD_HALF + 1, ROAD_HALF + 5, road); // the road itself goes straight over the line
+      if (!free) return h;
       const list = grid.get(Math.floor(x / CELL) * 65536 + Math.floor(z / CELL));
       if (!list) return h;
       let out = h,
@@ -648,7 +661,7 @@ export function buildRailway(track, info, colliders, routeIndex) {
         const yb = q[4] + (q[5] - q[4]) * t;
         const reach = 3 + Math.min(23, Math.abs(h - yb) * 1.6); // side slopes of about 1 in 1.6
         const w = d <= 3 ? 1 : d >= reach ? 0 : 1 - (d - 3) / (reach - 3);
-        const v = h + (yb - h) * w;
+        const v = h + (yb - h) * w * free;
         if (w > 0 && d < best) {
           best = d;
           out = v;

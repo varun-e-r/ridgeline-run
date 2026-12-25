@@ -49,6 +49,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
   const mesh = new THREE.Group(); // holder that moves; the visible model sits inside it
   mesh.rotation.order = 'YXZ';
   let wheels = [],
+    axles = [], // what each wheel hangs on, and how high it sits on a flat road
     pivots = [],
     lights = null,
     model = null,
@@ -102,6 +103,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     model.rotation.set(0, 0, 0);
     wheels = built.wheels;
     pivots = built.pivots;
+    axles = wheels.map((w) => ({ hub: w.parent, y: w.parent.position.y }));
     lights = built.lights;
     bodyG = splitBody(built);
     paintMats = built.paintMats || [];
@@ -273,6 +275,33 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     impact: 0, // how hard the car hit something this step (m/s), 0 if nothing
   };
 
+  // How the ground under the car slopes, from four points around it.
+  // Uses the same global lookup as the terrain mesh, so the car and the ground always agree,
+  // even off-road inside a hairpin where two arms of the road are close.
+  function slopeHere() {
+    const fx = Math.sin(s.yaw),
+      fz = Math.cos(s.yaw),
+      hw = H.wheelbase / 2,
+      ht = TRACK_W / 2;
+    const g = (f, r) => track.groundHeight(s.x + fx * f - fz * r, s.z + fz * f + fx * r);
+    return {
+      pitch: Math.atan2(g(hw, 0) - g(-hw, 0), H.wheelbase),
+      roll: Math.atan2(g(0, ht) - g(0, -ht), TRACK_W),
+    };
+  }
+
+  // Each wheel moves up and down by itself to stay on the ground, as far as real springs let it.
+  // Works from where the car is drawn, so it holds in replays too.
+  const hubAt = new THREE.Vector3();
+  function settleWheels() {
+    mesh.updateMatrix();
+    for (const { hub, y } of axles) {
+      hubAt.set(hub.position.x, 0, hub.position.z).applyMatrix4(mesh.matrix);
+      const gap = track.groundHeight(hubAt.x, hubAt.z) + ROAD_LIFT - hubAt.y;
+      hub.position.y = y + clamp(gap, -0.07, 0.14);
+    }
+  }
+
   // i: road sample; side: metres to the right of the centre line (used for the starting grid)
   function placeOnRoad(i, side = 0) {
     const { N, px, pz } = track;
@@ -285,7 +314,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     s.speed = 0;
     s.steer = 0;
     s.idx = i;
-    s.pitch = s.roll = 0;
+    Object.assign(s, slopeHere()); // stand with the slope, not flat: the start may be on a hill
     s.lat = 0;
     s.impact = 0;
     s.air = s.rise = s.landed = 0;
@@ -540,10 +569,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     s.speed = s.vx * fx + s.vz * fz;
     wearTyres(dt, vf, vl, yawRate, off);
 
-    // Sit on the ground: height from the centre, tilt from four points around the car.
-    // Uses the same global lookup as the terrain mesh, so the car and the ground always agree,
-    // even off-road inside a hairpin where two arms of the road are close.
-    const g = (dx, dz) => track.groundHeight(s.x + dx, s.z + dz);
+    // Sit on the ground: height from the centre, tilt from the slope.
     const hw = H.wheelbase / 2,
       ht = TRACK_W / 2;
     // in the air after a jump: nothing to steer or drive with until the wheels are down again
@@ -556,9 +582,8 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
         B.vh -= 0.5;
       }
     }
-    s.y = g(0, 0) + s.air;
-    const pitch = Math.atan2(g(fx * hw, fz * hw) - g(-fx * hw, -fz * hw), H.wheelbase);
-    const roll = Math.atan2(g(rx * ht, rz * ht) - g(-rx * ht, -rz * ht), TRACK_W);
+    s.y = track.groundHeight(s.x, s.z) + s.air;
+    const { pitch, roll } = slopeHere();
     const k = 1 - Math.exp(-12 * dt);
     s.pitch += (pitch - s.pitch) * k;
     s.roll += (roll - s.roll) * k;
@@ -729,7 +754,8 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     view.roll = mix(prev.roll, s.roll);
     mesh.position.set(view.x, view.y + ROAD_LIFT + api.lift - 0.045 * api.tyres.flat, view.z);
     mesh.rotation.set(-view.pitch, view.yaw + api.whirl, -view.roll);
-    // the body moves on its springs; the wheels stay on the road
+    settleWheels();
+    // the body moves on its springs
     view.bodyRoll = mix(B0.roll, B.roll);
     view.bodyPitch = mix(B0.pitch, B.pitch);
     view.bodyHeave = mix(B0.heave, B.heave);
@@ -1073,6 +1099,7 @@ export function createCar(track, envMap, startIndex = 0, colliders = null) {
     dentFrom,
     repairBody,
     nitro: 1,
+    settleWheels,
     spinWheels(dist, steer = 0) {
       for (const w of wheels) w.rotation.x += dist / spec.wheelR;
       for (const p of pivots) p.rotation.y = -steer;

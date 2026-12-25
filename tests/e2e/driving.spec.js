@@ -54,3 +54,35 @@ test('every car plays its own real engine, and none is heard in the menu', async
   await game.page.keyboard.press('Escape');
   await expect.poll(() => game.page.evaluate(() => window.__game.audio.debug.master.gain.value)).toBeLessThan(0.01);
 });
+
+for (const [name, route] of [
+  ['Frostpass, which starts on a hill', 4],
+  ['Lakeside, which has a railway crossing', 1],
+]) {
+  test(`every wheel stands on the road on ${name}`, async ({ game }) => {
+    await game.open({ route: String(route) });
+    const off = await game.page.evaluate(() => {
+      const { car, track } = window.__game,
+        at = car.mesh.position.clone(),
+        found = [];
+      const check = (where) => {
+        car.present(1);
+        car.mesh.updateMatrixWorld(true);
+        for (const w of car.wheels) {
+          w.getWorldPosition(at);
+          const gap = at.y - car.spec.wheelR - track.groundHeight(at.x, at.z) - 0.045;
+          if (Math.abs(gap) > 0.03) found.push(`${where}: ${gap.toFixed(3)} m`);
+        }
+      };
+      check('on the grid');
+      for (let i = 0; i < track.N; i += 5) {
+        if (Math.abs(track.py[i] - track.groundHeight(track.px[i], track.pz[i])) > 0.02)
+          found.push(`road sunk at ${i}`);
+        car.placeOnRoad(i);
+        check(`at ${i}`);
+      }
+      return found.slice(0, 5);
+    });
+    expect(off).toEqual([]);
+  });
+}

@@ -599,7 +599,7 @@ export function buildTrack(route = 0, real = null) {
   const beds = [];
   function heightFrom(n, x, z) {
     let h = heightFrom0(n, x, z);
-    for (const b of beds) h = b(x, z, h);
+    for (const b of beds) h = b(x, z, h, n.d);
     return h;
   }
   function heightFrom0(n, x, z) {

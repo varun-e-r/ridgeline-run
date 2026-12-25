@@ -103,6 +103,7 @@ export function createReplay({ track, camera, car, race, wreck, audio, battle, o
         yaw = turn(3);
       car.mesh.position.set(x, y + 0.045, z);
       car.mesh.rotation.set(-mix(4), yaw, -mix(5));
+      car.settleWheels();
       // the wheels roll by the distance covered, and the engine is heard as it was
       const e = a.length - TAIL,
         back = (b[0] - a[0]) * Math.sin(yaw) + (b[2] - a[2]) * Math.cos(yaw) < 0 ? -1 : 1;

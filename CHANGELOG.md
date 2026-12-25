@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1 – 2026-12-25
+
+- The front wheels no longer sink into the road when the start is on a hill.
+- The road stays level over railway crossings; cars used to drop almost half a metre into it.
+- The rails lie flush in the road at crossings instead of floating above it.
+- Each wheel follows the road by itself, over dips, crests and speed humps, and in replays.
+
 ## 1.1.0 – 2026-12-25
 
 - New start menu: five tabs with short groups instead of one long list. Nothing scrolls sideways, and the start button is always on the screen.
