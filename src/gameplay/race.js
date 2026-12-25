@@ -215,9 +215,23 @@ export function createRace(scene, track, info, envMap) {
   }
   // cars: [{ n, name, car, paint }] in grid order. myN: which of them is you. time(): seconds since the green light.
   // chase: the police car's number in a pursuit. The police has no finish line to reach.
-  function startOnline({ laps: n = 1, cars, myN, time, from = null, teams = false, chase = 0 }) {
+  // rule: cars go out one by one, and next() says when. ghosts: cars pass through each other. endless: no finish line.
+  function startOnline({
+    laps: n = 1,
+    cars,
+    myN,
+    time,
+    from = null,
+    teams = false,
+    chase = 0,
+    rule: how = null,
+    next = null,
+    ghosts = false,
+    endless = false,
+  }) {
     clear();
-    laps = CB ? 0 : chase && chase === myN ? 99 : n;
+    rule = how;
+    laps = CB ? 0 : how || endless || (chase && chase === myN) ? 99 : n;
     let mine = cars.length - 1;
     me.team = teams ? (cars.find((c) => c.n === myN)?.team ?? 0) : undefined;
     cars.forEach((c, k) => {
@@ -252,6 +266,7 @@ export function createRace(scene, track, info, envMap) {
         turn: 0,
         trouble: null,
         out: false,
+        ko: null,
         wide: 0,
         braking: false,
         u: N - back,
@@ -274,7 +289,7 @@ export function createRace(scene, track, info, envMap) {
       cast.push(r);
       pose(r, true);
     });
-    online = { time };
+    online = { time, next, ghosts };
     setLights(lit, envLevel);
     const [back, lat] = slot(mine);
     me.pen = 0;
@@ -282,6 +297,8 @@ export function createRace(scene, track, info, envMap) {
     me.lap = -1;
     me.done = false;
     me.time = 0;
+    me.ko = null;
+    me.best = me.lapAt = me.lapPen = me.top = 0;
     me.prog = -back;
     waitT = 0;
     state = 'countdown';
@@ -293,6 +310,10 @@ export function createRace(scene, track, info, envMap) {
       me.lap = Math.floor(from.prog / N);
       me.prog = from.prog;
       me.pen = from.pen;
+      me.best = from.best > 0 ? from.best : 0;
+      me.lapAt = from.lapAt > 0 ? from.lapAt : 0;
+      me.lapPen = from.lapPen > 0 ? from.lapPen : 0;
+      me.top = Math.max(0, me.lap);
       return { index: from.prog - me.lap * N, side: from.lat };
     }
     return { index: N - back, side: lat };
@@ -330,7 +351,7 @@ export function createRace(scene, track, info, envMap) {
       vz: lim(p[6], 120),
       yr: lim(p[7], 4),
       v: lim(p[8], 120),
-      prog: Math.min(lim(p[9], N * 12), (Math.max(0, t) * 95) / ds), // nobody is further on than a car can go
+      prog: Math.min(lim(p[9], N * 99), (Math.max(0, t) * 95) / ds), // nobody is further on than a car can go
       steer: lim(p[10], 1),
       flags: p[11] | 0,
     };
@@ -637,6 +658,10 @@ export function createRace(scene, track, info, envMap) {
     if (who === me) {
       me.done = true;
       me.time = clock;
+      if (online) {
+        state = 'finished'; // the host sees that no lives are left, and works out the places
+        return true;
+      }
     } else {
       who.turn = 0;
       who.trouble = { kind: 'crash', retire: true, t: 0, side: who.lat < 0 ? -1 : 1, hit: false, held: 0, from: 0 };
@@ -720,6 +745,16 @@ export function createRace(scene, track, info, envMap) {
     // your own lap count: the road index wraps round at the start line
     if (me.lastIdx > N * 0.9 && s.idx < N * 0.1) {
       me.lap++;
+      if (online && !me.done) {
+        // the best lap, for a time trial with friends
+        const took = clock - me.lapAt + me.pen - me.lapPen;
+        if (me.lap > me.top) {
+          me.top = me.lap;
+          me.best = me.best ? Math.min(me.best, took) : took;
+        }
+        me.lapAt = clock;
+        me.lapPen = me.pen;
+      }
       if (laps > 1 && me.lap === laps - 1) out.finalLap = true;
     } else if (me.lastIdx < N * 0.1 && s.idx > N * 0.9) me.lap--;
     me.lastIdx = s.idx;
@@ -744,7 +779,7 @@ export function createRace(scene, track, info, envMap) {
     if (online) {
       for (const r of rivals) {
         follow(r, dt);
-        if (r.net && !r.stale && !r.done && !me.done) {
+        if (!online.ghosts && r.net && !r.stale && !r.done && !me.done) {
           const hit = touch(car, r);
           out.impact = Math.max(out.impact, hit);
           if (hit) api.onTouch?.(r, hit);
@@ -1110,7 +1145,7 @@ export function createRace(scene, track, info, envMap) {
       return rule;
     },
     get next() {
-      return Math.max(0, ruleT);
+      return online ? Math.max(0, (online.next?.() ?? 0) - clock) : Math.max(0, ruleT);
     },
     get hunted() {
       return running().map((r) => ({
@@ -1164,7 +1199,9 @@ export function createRace(scene, track, info, envMap) {
       return rule
         ? state === 'finished' && results
           ? results.find((e) => e.you).place
-          : 1 + running().filter((r) => r.prog > me.prog).length
+          : me.ko !== null
+            ? running().length + 1
+            : 1 + running().filter((r) => r.prog > me.prog).length
         : standings().findIndex((e) => e.you) + 1;
     },
     get total() {

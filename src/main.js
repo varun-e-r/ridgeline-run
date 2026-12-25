@@ -26,7 +26,9 @@ import { createPads } from './ui/pads.js';
 import { createOfficers } from './people/officers.js';
 import { makeRng } from './world/scenery.js';
 import { createOnline } from './online/online.js';
-import { createBattle, POWERS, LIVES } from './gameplay/battle.js';
+import { createBattle, POWERS } from './gameplay/battle.js';
+import { createDuel } from './gameplay/duel.js';
+import { KINDS, kindOf, CUP, LIVES } from './online/kinds.js';
 import { createCareer, UPGRADES, GOALS, EVENTS, TOP } from './gameplay/career.js';
 import { createStyle } from './gameplay/style.js';
 import { packChallenge, unpackChallenge } from './gameplay/challenge.js';
@@ -316,6 +318,7 @@ const GAME_KEYS = new Set([
   'KeyZ',
   'Slash',
   'Period',
+  'Comma',
 ]);
 let cameraMode = 0; // 0 chase, 1 bonnet
 window.addEventListener('keydown', (e) => {
@@ -373,6 +376,8 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') shiftQueue = 1;
   if (e.code === 'KeyQ' || e.code === 'ControlLeft') shiftQueue = -1;
   if (e.code === 'KeyZ') battle.use();
+  if (duel.on && e.code === 'Comma') duel.usePower();
+  if (duel.on && e.code === 'Enter') duel.reset();
   if (e.code === 'KeyT') setGearbox(!car.manual);
   if (e.code === 'KeyF') {
     if (online.live) note('No photos during an online race');
@@ -653,7 +658,7 @@ function readInput() {
     input2.steer = k('ArrowRight') - k('ArrowLeft');
     input2.handbrake = keys.has('Period');
     input2.boost = keys.has('Slash');
-    if (!menuOpen && !resultsOpen) pads.readSecond(input2);
+    if (!menuOpen && !resultsOpen) pads.readSecond(input2, duel.usePower);
   } else {
     input.throttle = k('KeyW', 'ArrowUp');
     input.brake = k('KeyS', 'ArrowDown');
@@ -952,21 +957,27 @@ function updateHud() {
   if (race.active) {
     const p = race.position;
     el('posText').textContent = `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
+    const friends = online.live ? online.room?.race?.kind : null; // which kind of race with friends
     el('posOf').textContent = `of ${race.rule && race.state === 'racing' ? race.left : race.total}`;
+    if (friends === 'cruise' || friends === 'trial') el('posText').textContent = el('posOf').textContent = '';
     el('raceLap').textContent =
       chase.on && online.live
         ? chaseLine()
-        : race.rule === 'hunt'
-          ? huntLine()
-          : race.rule === 'last'
-            ? `${'♥'.repeat(battle.lives)}${'♡'.repeat(Math.max(0, LIVES - battle.lives))} · ${race.left} car${race.left === 1 ? '' : 's'} left`
-            : race.rule
-              ? race.state === 'finished'
-                ? 'Knockout over'
-                : `Last place out in ${Math.ceil(race.next)} s`
-              : CLIMB
-                ? `Hill climb · ${race.mine.done ? 'at the top' : `${(((CLIMB.samples - climbed(car.state.idx)) * track.spacing) / 1000).toFixed(1)} km to go`} · ${fmt(race.time)}`
-                : `Lap ${race.lap} / ${race.laps} · ${fmt(race.time)}`;
+        : friends === 'cruise'
+          ? `Driving together · ${race.total} cars`
+          : friends === 'trial'
+            ? `Time trial · best ${race.mine.best ? fmt(race.mine.best) : '–'} · lap ${race.lap} / ${race.laps} · ${fmt(race.time)}`
+            : race.rule === 'hunt'
+              ? huntLine()
+              : race.rule === 'last'
+                ? `${'♥'.repeat(battle.lives)}${'♡'.repeat(Math.max(0, LIVES - battle.lives))} · ${race.left} car${race.left === 1 ? '' : 's'} left`
+                : race.rule
+                  ? race.state === 'finished'
+                    ? 'Knockout over'
+                    : `Last place out in ${Math.ceil(race.next)} s`
+                  : CLIMB
+                    ? `Hill climb · ${race.mine.done ? 'at the top' : `${(((CLIMB.samples - climbed(car.state.idx)) * track.spacing) / 1000).toFixed(1)} km to go`} · ${fmt(race.time)}`
+                    : `Lap ${race.lap} / ${race.laps} · ${fmt(race.time)}`;
   }
   const c = race.count,
     countEl = el('count');
@@ -1006,7 +1017,7 @@ const wantLook = new THREE.Vector3();
 let camReady = false;
 function updateCamera(dt) {
   placeCamera(dt);
-  placeCam2(dt);
+  duel.placeCamera(dt);
   police.clearView(camera.position);
 }
 function placeCamera(dt) {
@@ -1389,14 +1400,11 @@ const ruleNow = () => (CLIMB ? null : careerOn ? (career.event.rule ?? null) : m
 const fights = () => (ruleNow() === 'hunt' ? false : ruleNow() ? true : careerOn ? !!career.event.battle : battleOn),
   rivalLevel = () => (careerOn ? (career.event.level ?? 1) : level);
 // ---------- two players on one screen ----------
-// Player 1 drives the usual car in the top half; player 2 a second car in the bottom half. No rivals:
-// the two race each other for the laps set in the menu.
+// See gameplay/duel.js.
 let twoOn = localStorage.getItem('ridgeline-run.two') === '1';
-let car2 = null,
-  cam2 = null,
-  p2Car = savedInt('ridgeline-run.p2car', 0, CARS.length - 1, 1);
+let p2Car = savedInt('ridgeline-run.p2car', 0, CARS.length - 1, 1);
+let friendKind = kindOf(localStorage.getItem('ridgeline-run.kind')).id; // the kind of race with friends: online, or two on this screen
 const input2 = { throttle: 0, brake: 0, steer: 0, handbrake: false, boost: false };
-const duel = { on: false, hold: false, count: 0, t: 0, laps: 3, over: false, wait: 0, p: [] };
 const ownedCar = (i) => !!profile.cars[i];
 function nextP2(step = 1) {
   for (let k = 1; k <= CARS.length; k++) {
@@ -1409,214 +1417,46 @@ function nextP2(step = 1) {
   localStorage.setItem('ridgeline-run.p2car', String(p2Car));
   syncMenu();
 }
-function duelStart(laps) {
-  if (!ownedCar(p2Car)) p2Car = 0;
-  if (!car2) {
-    car2 = createCar(track, world.envMap, p2Car, world.colliders);
-    scene.add(car2.mesh);
-    cam2 = camera.clone();
-  }
-  if (car2.index !== p2Car) car2.setCar(p2Car);
-  car2.paint = (car.paint + 4) % PAINTS.length || 2;
-  car2.setCar(p2Car);
-  car2.mesh.visible = true;
-  car2.damage = 0;
-  car2.repairBody();
-  car2.fuel = 1;
-  car2.freshTyres(78);
-  car2.tyres.rate = 0;
-  car2.nitro = 1;
-  car.placeOnRoad(HOME, -1.9);
-  car2.placeOnRoad(HOME, 1.9);
-  car2.present(1);
-  duel.on = true;
-  duel.hold = true;
-  duel.count = 3.4;
-  duel.t = 0;
-  duel.laps = laps;
-  duel.over = false;
-  duel.wait = 0;
-  if (CLIMB) duel.laps = 1; // a hill climb: first to the top
-  duel.p = [car, car2].map((c) => ({
-    c,
-    lap: 0,
-    last: c.state.idx,
-    time: 0,
-    done: 0,
-    best: 0,
-    lapT: 0,
-    armed: !!CLIMB,
-  }));
-  pads.split = true;
-  document.body.classList.add('duel');
-  lap.running = false;
-}
-function duelStop() {
-  if (!duel.on && !car2?.mesh.visible) return;
-  duel.on = false;
-  duel.hold = false;
-  pads.split = false;
-  document.body.classList.remove('duel');
-  if (car2) car2.mesh.visible = false;
-  resize();
-}
-// whereabouts on the course, in road samples, for who is ahead
-const duelProg = (q) => q.lap * track.N + (q.armed ? q.c.state.idx : q.c.state.idx - track.N);
-function duelStep(dt) {
-  if (duel.count > 0) {
-    const was = duel.count;
-    duel.count -= dt;
-    for (const k of [3, 2, 1])
-      if (was > k && duel.count <= k) {
-        audio.beep(520, 0.18);
-        note(String(k));
-      }
-    if (duel.count <= 0) {
-      duel.hold = false;
-      audio.beep(1040, 0.5);
-      showFlag('green', 'Go!', 1.5);
-    }
-  }
-  const h = duel.hold || duel.over;
-  input2.hold = h;
-  input2.shiftUp = input2.shiftDown = false;
-  car2.step(dt, input2);
-  if (duel.count <= 0) duel.t += dt;
-  // the two cars push each other apart
-  const a = car.state,
-    b = car2.state,
-    dx = a.x - b.x,
-    dz = a.z - b.z,
-    d = Math.hypot(dx, dz);
-  if (d < 3.4 && d > 1e-3 && Math.abs(a.y - b.y) < 2) {
-    const nx = dx / d,
-      nz = dz / d,
-      over = 3.4 - d;
-    a.x += (nx * over) / 2;
-    a.z += (nz * over) / 2;
-    b.x -= (nx * over) / 2;
-    b.z -= (nz * over) / 2;
-    const closing = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz;
-    if (closing < 0) {
-      const j = closing * 0.55;
-      a.vx -= j * nx;
-      a.vz -= j * nz;
-      b.vx += j * nx;
-      b.vz += j * nz;
-      if (-closing > 2) audio.impact(-closing * 0.5);
-    }
-    car.keepInRail?.();
-    car2.keepInRail?.();
-  }
-  const N = track.N;
-  duel.p.forEach((q, k) => {
-    const i = q.c.state.idx;
-    if (q.last > N * 0.9 && i < N * 0.1 && q.c.state.speed > 0) {
-      if (!q.armed) q.armed = true;
-      else if (!q.done) {
-        q.best = q.best ? Math.min(q.best, q.lapT) : q.lapT;
-        q.lap++;
-        q.lapT = 0;
-        if (q.lap >= duel.laps) {
-          q.done = duel.t;
-          note(`Player ${k + 1} is home in ${fmt(q.done)}`);
-          audio.beep(990, 0.4);
-          if (!duel.wait) duel.wait = 25;
-        } else if (q.lap === duel.laps - 1) showFlag('white', `Player ${k + 1}: final lap`, 2);
-      }
-    } else if (q.last < N * 0.1 && i > N * 0.9 && q.armed && !q.done) q.lap--; // went back over the line
-    q.last = i;
-    if (duel.count <= 0 && !q.done) q.lapT += dt;
-  });
-  if (duel.wait && !duel.over) {
-    duel.wait -= dt;
-    if (duel.p.every((q) => q.done) || duel.wait <= 0) duelEnd();
-  }
-}
-function duelEnd() {
-  duel.over = true;
-  const order = [...duel.p]
-    .map((q, k) => ({ ...q, k }))
-    .sort((x, y) => (x.done || 1e9) - (y.done || 1e9) || duelProg(y) - duelProg(x));
-  after(1.4, () => {
-    if (!duel.on) return;
+const duel = createDuel({
+  scene,
+  track,
+  envMap: world.envMap,
+  colliders: world.colliders,
+  car,
+  camera,
+  renderer,
+  race,
+  hill: CLIMB,
+  home: HOME,
+  battle: () => battle,
+  pads,
+  fmt,
+  note,
+  flag: showFlag,
+  beep: (hz, t) => audio.beep(hz, t),
+  thump: (v) => audio.impact(v),
+  lightBar,
+  flash: flashBars,
+  after,
+  resize,
+  results({ title, about, rows, again: next }) {
     resultsOpen = true;
     document.body.classList.add('results');
     audio.setPaused(true);
     el('results').classList.add('show');
     keys.clear();
     el('resReplay').style.display = 'none';
-    el('resTitle').textContent = `Player ${order[0].k + 1} wins!`;
-    el('resSub').textContent =
-      `${ROUTES[route].name} · ${duel.laps} lap${duel.laps > 1 ? 's' : ''} · ${CARS[car.index].name} v ${CARS[car2.index].name}`;
-    el('resTable').innerHTML = order
+    el('resTitle').textContent = title;
+    el('resSub').textContent = `${ROUTES[route].name} · ${about}`;
+    el('resTable').innerHTML = rows
       .map(
-        (q, i) =>
-          `<tr><td>${i + 1}</td><td>Player ${q.k + 1} <small style="opacity:.6">${q.c.spec.name}</small></td><td>${q.done ? fmt(q.done) : 'Did not finish'}</td><td><small>best lap ${fmt(q.best)}</small></td></tr>`,
+        (r) =>
+          `<tr><td>${r.place}</td><td>${r.name} <small style="opacity:.6">${r.car}</small></td><td>${r.a}</td><td><small>${r.b}</small></td></tr>`,
       )
       .join('');
-    el('resAgain').textContent = 'Race again';
-  });
-}
-function duelHud() {
-  if (!duel.on) return;
-  const [p1, p2] = duel.p,
-    lead = duelProg(p1) >= duelProg(p2) ? 0 : 1;
-  duel.p.forEach((q, k) => {
-    const pos = q.done
-      ? duel.p[1 - k].done && duel.p[1 - k].done < q.done
-        ? 2
-        : 1
-      : duel.p[1 - k].done
-        ? 2
-        : lead === k
-          ? 1
-          : 2;
-    el(`duel${k + 1}`).innerHTML =
-      `<b>${Math.round(Math.abs(q.c.state.speed) * 3.6)}</b>km/h · P${k + 1} · ${pos === 1 ? '1st' : '2nd'} · Lap ${Math.min(duel.laps, q.lap + 1)}/${duel.laps}${q.done ? ' · home' : ` · ${fmt(q.lapT)}`}`;
-  });
-}
-// the second view follows player 2 from behind, a little smoothed
-const c2at = new THREE.Vector3(),
-  c2look = new THREE.Vector3();
-function placeCam2(dt) {
-  if (!duel.on) return;
-  const s = car2.view,
-    fx = Math.sin(s.yaw),
-    fz = Math.cos(s.yaw),
-    v = Math.abs(car2.state.speed);
-  const back = 6.2 + Math.min(1.4, v / 40),
-    up = 2.1;
-  const want = c2at.set(s.x - fx * back, s.y + up, s.z - fz * back),
-    k = 1 - Math.exp(-dt * 9);
-  if (cam2.position.distanceTo(want) > 30) cam2.position.copy(want);
-  else cam2.position.lerp(want, k);
-  c2look.set(s.x + fx * 3, s.y + 0.9, s.z + fz * 3);
-  cam2.lookAt(c2look);
-  cam2.fov = 60 + Math.min(10, v / 6);
-  cam2.near = camera.near;
-  cam2.far = camera.far;
-}
-function drawDuel() {
-  const w = window.innerWidth,
-    h = window.innerHeight,
-    half = Math.floor(h / 2);
-  renderer.setScissorTest(true);
-  for (const [cam, y] of [
-    [camera, h - half],
-    [cam2, 0],
-  ]) {
-    cam.aspect = w / half;
-    cam.updateProjectionMatrix();
-    renderer.setViewport(0, y, w, half);
-    renderer.setScissor(0, y, w, half);
-    renderer.render(scene, cam);
-  }
-  renderer.setScissorTest(false);
-  renderer.setViewport(0, 0, w, h);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
-}
+    el('resAgain').textContent = next;
+  },
+});
 el('p2Car').addEventListener('click', () => {
   audio.start();
   nextP2();
@@ -1862,6 +1702,23 @@ wire('modeRow', (v) => {
   ghost.load();
   syncMenu();
 });
+// ----- races with friends: the same kinds online and for two on one screen -----
+for (const k of KINDS) {
+  const b = document.createElement('button');
+  b.dataset.v = k.id;
+  b.textContent = k.name;
+  el('kindRow').append(b);
+}
+el('kindRow').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  audio.start();
+  friendKind = b.dataset.v;
+  localStorage.setItem('ridgeline-run.kind', friendKind);
+  if (mode !== 5) dirty = true;
+  syncMenu();
+  online.draw();
+});
 wire('lapsRow', (v) => {
   raceLaps = v;
   localStorage.setItem('ridgeline-run.laps', String(v));
@@ -2015,6 +1872,10 @@ function startSession(on = null) {
     L = R;
     laps = R.laps;
   }
+  if (twoOn && mode === 2 && !careerOn && !on) {
+    const sky = duel.sky(friendKind);
+    if (sky) L = cond = sky; // a round of a championship
+  }
   if (on) {
     L = on;
     laps = on.laps;
@@ -2032,7 +1893,7 @@ function startSession(on = null) {
   pace.uneven = 0;
   pace.settle = 30; // each event gets a fresh chance at the screen's full speed
   loadTraffic(world.envMap).then((t) => world.roadside.userData.park(t)); // in case they did not arrive the first time
-  if (!(twoOn && mode === 2 && !careerOn && !on)) duelStop();
+  if (!(twoOn && mode === 2 && !careerOn && !on)) duel.stop();
   patrolBar(false);
   battle.stop();
   traffic.stop();
@@ -2059,9 +1920,16 @@ function startSession(on = null) {
       from: online.where(track.N),
       teams: !!on.teams && !on.chase,
       chase: on.chase ? on.cars[on.cars.length - 1].n : 0,
+      rule: kindOf(on.kind).rule ?? null,
+      next: () => online.room?.race?.next ?? 0,
+      ghosts: on.kind === 'trial',
+      endless: !kindOf(on.kind).laps,
     });
     car.placeOnRoad(slot.index, slot.side);
-    if (on.battle && !on.chase) battle.start(1);
+    if (on.battle) {
+      battle.start(1);
+      battle.lives = online.where(track.N)?.lives;
+    }
     chaseStart(on);
   } else if (mode < 2) {
     const slot = race.start({
@@ -2078,7 +1946,8 @@ function startSession(on = null) {
   } else {
     race.stop();
     car.placeOnRoad(HOME);
-    if (twoOn && mode === 2 && !careerOn) duelStart(raceLaps);
+    if (twoOn && mode === 2 && !careerOn)
+      duel.start({ id: friendKind, laps: raceLaps, carIndex: ownedCar(p2Car) ? p2Car : 0 });
     if (CLIMB && mode >= 3) note('On the hill climb it is just you and the mountain road');
     else if (mode === 3) traffic.start(12, track.N - 14);
     if (mode === 4 && !CLIMB)
@@ -2105,9 +1974,17 @@ let resultsOpen = false;
 // ---------- online races ----------
 const ORD = ['Day', 'Evening', 'Night', 'Dusk falls'],
   WEA = ['Clear', 'Rain', 'Fog', 'Changeable', 'Snow', 'Monsoon'];
+const HILLS = ROUTES.map((q, i) => (q.real === 'ponmudi' ? i : -1)).filter((i) => i >= 0); // routes that go to the top once, without laps
 const online = createOnline({
   route,
-  limits: { routes: ROUTES.length, cars: CARS.length, paints: PAINTS.length, minLap: track.length / 95 },
+  limits: {
+    routes: ROUTES.length,
+    cars: CARS.length,
+    paints: PAINTS.length,
+    minLap: track.length / 95,
+    samples: track.N,
+    hills: HILLS,
+  },
   names: {
     routes: ROUTES.map((q) => q.name),
     cars: CARS.map((q) => q.name),
@@ -2116,7 +1993,7 @@ const online = createOnline({
     weathers: WEA,
   },
   look: () => ({ car: savedInt(CAR_KEY, 0, CARS.length - 1, 0), paint: ownPaint ?? car.paint, looks }),
-  settings: () => ({ route, time, weather, laps: raceLaps }),
+  settings: () => ({ route, time, weather, laps: raceLaps, kind: friendKind }),
   begin(R, myN) {
     mode = 5;
     careerOn = false;
@@ -2124,12 +2001,37 @@ const online = createOnline({
     onlinePaid = false;
     startSession({ ...R, myN, car: mine.car, paint: mine.paint });
     note(
-      `${R.battle ? 'Battle race on ' : ''}${ROUTES[route].name} — ${R.laps} lap${R.laps > 1 ? 's' : ''}, ${R.cars.length} drivers`,
+      `${kindOf(R.kind).name}${R.round ? `, round ${R.round} of ${CUP.length}` : ''}: ${ROUTES[route].name}${kindOf(R.kind).laps ? `, ${R.laps} lap${R.laps > 1 ? 's' : ''}` : ''}, ${R.cars.length} drivers`,
     );
+    toldOut = new Set(Object.keys(R.ko).map(Number)); // back after a reload: old news
   },
   stop: () => offRoad(),
   sync: (R, n) => {
     race.sync(R, n);
+    if (R.final && R.kind === 'cruise') {
+      note('The drive is over');
+      setTimeout(() => {
+        if (online.live) toRoom();
+      }, 0);
+      return;
+    }
+    // cars that have been put out
+    for (const c of R.cars) {
+      if (R.ko[c.n] === undefined || toldOut.has(c.n)) continue;
+      toldOut.add(c.n);
+      const left = R.cars.length - R.out.length;
+      if (c.n !== n) {
+        note(`${c.name} is out — ${left} left`);
+        audio.beep(700, 0.4);
+        continue;
+      }
+      note(R.kind === 'last' ? 'No lives left: you are out' : 'You were last: you are out');
+      audio.beep(220, 0.6);
+      if (!R.final)
+        after(2, () => {
+          if (online.live) showOnlineResults();
+        });
+    }
     if (R.final && !resultsOpen && !later)
       after(0.8, () => {
         if (online.live) showOnlineResults();
@@ -2177,15 +2079,16 @@ const style = createStyle({
 // ---------- battle races ----------
 const battle = createBattle(scene, track, world.info, {
   car,
-  race,
+  race: duel.arena,
   note,
   fx: (kind, loud) => audio.fx(kind, loud),
   emit: (...a) => effects.emit(...a),
   shake: (k) => {
     shake = Math.min(1.5, shake + k);
   },
-  blind: (k) => {
+  blind: (k, second) => {
     el('blind').style.opacity = String(Math.round(k * 92) / 100);
+    if (duel.on || !second) el('blind2').style.opacity = String(Math.round(second * 92) / 100);
   },
   send: (a) => {
     if (online.live) online.act(a);
@@ -2263,13 +2166,15 @@ function lightBar(mesh, top) {
   mesh.add(g);
   return g;
 }
-function chaseFlash() {
-  const k = Math.floor(performance.now() / 110) % 4,
-    on = race.state === 'racing' || race.state === 'countdown';
-  for (const g of chase.bars)
+function flashBars(bars, on) {
+  const k = Math.floor(performance.now() / 110) % 4;
+  for (const g of bars)
     g.children.forEach((c, i) => {
       if (c.isSprite) c.visible = on && (i === 0 ? k === 0 || k === 1 : k === 2 || k === 3) && k % 2 === 0;
     });
+}
+function chaseFlash() {
+  flashBars(chase.bars, race.state === 'racing' || race.state === 'countdown');
 }
 function chaseActed(n) {
   if (!chase.on || chase.busted.has(n)) return;
@@ -2342,12 +2247,13 @@ function chaseLine() {
     : `Police ${chase.dist < 2000 ? `${Math.round(chase.dist)} m away` : 'out of sight'} · get away in ${t}`;
 }
 
-let onlinePaid = false,
+let toldOut = new Set(), // cars the players have been told are out
+  onlinePaid = false,
   ownPaint = null; // in an online race your car can be given another colour, so no two look alike
 // the race is over, or the room is: the car goes back to the start line behind the menu
 function offRoad() {
   patrolBar(false);
-  duelStop();
+  duel.stop();
   cond = null;
   skyRnd = Math.random;
   later = null;
@@ -2380,6 +2286,26 @@ function toRoom() {
   offRoad();
   online.draw();
 }
+// how it went for one car in the kinds of race that are not decided by the finishing time
+function ranLine(K, e) {
+  if (K.rule)
+    return e.state === 0
+      ? 'last one running'
+      : e.state === 1
+        ? 'still in'
+        : e.ko === undefined
+          ? 'left the race'
+          : `out at ${fmt(e.ko)}`;
+  if (K.id === 'trial' && e.state === 0) return `best lap ${fmt(e.best ?? e.time)}`;
+  return null;
+}
+// the end of a championship: the points of all four rounds decide
+function champion(t) {
+  const best = Math.max(...t.map((e) => e.pts ?? 0)),
+    top = t.filter((e) => e.pts === best);
+  if (top.some((e) => e.you)) return top.length > 1 ? 'Champion, shared!' : 'Champion!';
+  return `${top.map((e) => e.name).join(' and ')} ${top.length > 1 ? 'are the champions' : 'is the champion'}`;
+}
 function showOnlineResults() {
   const t = online.table(),
     R = online.room?.race;
@@ -2396,9 +2322,12 @@ function showOnlineResults() {
   }
   if (R.final && !onlinePaid) {
     onlinePaid = true;
-    if (mine?.state === 0) {
+    if (mine?.place) {
       styleBest();
-      const prize = [1000, 700, 450, 300, 200, 150][mine.place - 1] * R.laps + battlePay() + style.pay;
+      const prize =
+        [1000, 700, 450, 300, 200, 150][mine.place - 1] * (kindOf(R.kind).laps ? R.laps : 1.5) +
+        battlePay() +
+        style.pay;
       profile.credits += prize;
       saveProfile();
       const R0 = online.room.race;
@@ -2407,7 +2336,8 @@ function showOnlineResults() {
         kind: 'race',
         place: mine.place,
         level: 1,
-        laps: R0.laps,
+        laps: kindOf(R0.kind).laps ? R0.laps : 0,
+        rule: kindOf(R0.kind).rule ?? null,
         time: R0.time,
         weather: R0.weather,
         battle: battle.on,
@@ -2430,16 +2360,21 @@ function showOnlineResults() {
         : mine?.state === 0
           ? 'You got away!'
           : 'Police pursuit'
-    : !mine || mine.state === 2
-      ? 'Race over'
-      : mine.state === 1
-        ? 'Race'
+    : R.final && R.round === CUP.length && t.some((e) => e.place)
+      ? champion(t)
+      : !mine || !mine.place
+        ? mine?.state === 1 && !R.final
+          ? 'Race'
+          : 'Race over'
         : mine.place === 1
           ? 'You won!'
           : `You finished ${nth(mine.place)}`;
+  const K = kindOf(R.kind);
   el('resSub').textContent = R.final
-    ? `${ROUTES[route].name} · ${R.laps} lap${R.laps > 1 ? 's' : ''}${settled}${battleLine()}`
-    : 'Waiting for the others to finish…';
+    ? `${K.name}${R.round ? `, round ${R.round} of ${CUP.length}` : ''} · ${ROUTES[route].name}${K.laps ? ` · ${R.laps} lap${R.laps > 1 ? 's' : ''}` : ''}${settled}${battleLine()}`
+    : K.rule
+      ? 'The others are still fighting it out…'
+      : 'Waiting for the others to finish…';
   box.textContent = '';
   for (const e of t) {
     // names come from other people: they are only ever put in as plain text
@@ -2456,11 +2391,11 @@ function showOnlineResults() {
               ? 'still running'
               : chase.busted.has(e.n)
                 ? 'busted'
-                : 'left the race';
+                : 'did not finish';
     for (const v of [
-      R.chase ? (pol ? '🚓' : e.state === 0 ? '✓' : '–') : e.state === 0 ? String(e.place) : '–',
+      R.chase ? (pol ? '🚓' : e.state === 0 ? '✓' : '–') : e.place ? String(e.place) : '–',
       e.name,
-      how ?? (e.state === 0 ? fmt(e.time) : e.state === 1 ? 'still racing' : 'did not finish'),
+      how ?? ranLine(K, e) ?? (e.state === 0 ? fmt(e.time) : e.state === 1 ? 'still racing' : 'did not finish'),
       R.final && e.pts !== undefined ? `${e.pts} pts` : '',
     ]) {
       const td = document.createElement('td');
@@ -2850,7 +2785,16 @@ function syncMenu() {
     weather: [ORD[time], WEA[weather]],
     settings: [LANGS.find(([code]) => code === lang.lang)[1]],
   });
-  document.body.classList.toggle('two', twoOn && mode === 2 && !careerOn);
+  const two = twoOn && mode === 2 && !careerOn,
+    kind = kindOf(friendKind, !!CLIMB);
+  document.body.classList.toggle('two', two);
+  el('kindBox').style.display = two || mode === 5 ? '' : 'none';
+  el('kindTip').textContent = (two && kind.two) || kind.tip;
+  for (const b of el('kindRow').children) {
+    b.disabled = !!CLIMB && !kindOf(b.dataset.v).hill;
+    b.title = b.disabled ? 'Not on a hill climb' : '';
+    b.classList.toggle('on', b.dataset.v === kind.id);
+  }
   el('p2Car').textContent = `Player 2 drives: ${CARS[ownedCar(p2Car) ? p2Car : 0].name} (change)`;
   document.body.classList.toggle('online', mode === 5);
   document.body.classList.toggle('onrace', online.live);
@@ -2878,10 +2822,12 @@ function syncMenu() {
       `<div class="${career.has(g.id) ? 'got' : ''}"><span>${g.text}</span><b>${career.has(g.id) ? 'Done' : `${g.pay} credits`}</b></div>`,
   ).join('');
   document.body.classList.toggle('career', careerOn);
-  el('raceOpts').style.display = !careerOn && (mode < 2 || mode === 5) ? '' : 'none';
-  el('levelRow').style.display = mode === 5 ? 'none' : '';
-  el('raceOptsName').textContent = mode === 5 ? 'Laps' : 'Rivals';
-  el('lapsRow').style.display = (mode === 0 && !rule) || mode === 5 ? '' : 'none';
+  el('raceOpts').style.display = !careerOn && (mode < 2 || mode === 5 || two) ? '' : 'none';
+  el('levelRow').style.display = mode === 5 || two ? 'none' : '';
+  el('raceOptsName').textContent = mode === 5 || two ? 'Laps' : 'Rivals';
+  const byLaps = !CLIMB && kind.laps && !(two && kind.id === 'chase'); // races with friends that go by laps
+  if (mode === 5 || two) el('raceOpts').style.display = byLaps ? '' : 'none';
+  el('lapsRow').style.display = (mode === 0 && !rule) || ((mode === 5 || two) && byLaps) ? '' : 'none';
   el('rivalRow').style.display = mode === 0 ? '' : 'none';
   online.push();
   el('credits').textContent = `${profile.credits} credits`;
@@ -2935,7 +2881,7 @@ function syncMenu() {
                       : `${ROUTES[route].name}, ${km} km. Beat three rivals to the flag and earn credits.`,
               `Four rounds on the first three routes: ${ROUNDS.map((r) => r.name).join('; ')}.`,
               twoOn
-                ? `${ROUTES[route].name}, ${km} km. Two players, one screen: first home after ${raceLaps} lap${raceLaps > 1 ? 's' : ''} wins.`
+                ? `${ROUTES[route].name}, ${km} km. Two players, one screen.`
                 : dailyOn
                   ? `Today: ${dailyText()}`
                   : chOn()
@@ -3062,7 +3008,7 @@ function tick(dt, inp) {
   inp.shiftUp = shiftQueue > 0;
   inp.shiftDown = shiftQueue < 0;
   shiftQueue = 0;
-  inp.hold = race.count > 0 || pitBox.hold(inp) || (duel.on && (duel.hold || duel.over));
+  inp.hold = race.count > 0 || pitBox.hold(inp) || duel.held(0);
   if (online.live && (race.mine.done || menuOpen || resultsOpen))
     inp = race.mine.done
       ? { ...inp, ...autopilot(0.4, 22), handbrake: false, boost: false, hold: false }
@@ -3074,7 +3020,7 @@ function tick(dt, inp) {
     inp = { ...inp, throttle: 0, brake: 0.8, handbrake: Math.abs(car.state.speed) < 5, boost: false }; // at the top of the hill climb: pull up
   inp = battle.input(inp);
   car.step(dt, inp);
-  if (duel.on) duelStep(dt);
+  if (duel.on) duel.step(dt, input2);
   const r = race.update(dt, car);
   battle.update(dt);
   if (r.bust) {
@@ -3194,14 +3140,15 @@ function tick(dt, inp) {
   if (online.live) {
     chaseStep(dt);
     if (tellSkip++ % 3 === 0)
-      online.tell(
-        car.state,
-        race.mine.prog,
-        (inp.brake > 0.1 ? 1 : 0) | (car.state.boost ? 2 : 0) | battle.flags,
-        race.mine.pen,
-      );
+      online.tell(car.state, race.mine.prog, (inp.brake > 0.1 ? 1 : 0) | (car.state.boost ? 2 : 0) | battle.flags, {
+        pen: race.mine.pen,
+        best: race.mine.best,
+        lapAt: race.mine.lapAt,
+        lapPen: race.mine.lapPen,
+        lives: battle.lives,
+      });
     if (r.finished && !chase.caught) {
-      online.finished(race.mine.time + race.mine.pen);
+      online.finished(race.mine.time + race.mine.pen, race.mine.best || undefined);
       audio.beep(990, 0.6);
       audio.shot('cheer', 0.8);
       after(1.6, () => {
@@ -3552,8 +3499,10 @@ function updateMirror() {
 // Draws the picture. On Ultra quality it goes through the glow and speed-blur step.
 function draw() {
   if (duel.on) {
-    duelHud();
-    drawDuel();
+    duel.hud((k, html) => {
+      el(`duel${k + 1}`).innerHTML = html;
+    });
+    duel.draw();
     return;
   }
   updateMirror();
@@ -3655,7 +3604,7 @@ function frame(now) {
     }
     battle.draw(dt);
     car.present(acc / STEP);
-    if (duel.on) car2.present(acc / STEP);
+    if (duel.on) duel.car2.present(acc / STEP);
     race.present(acc / STEP);
     traffic.present(acc / STEP);
     police.present(acc / STEP);
@@ -3698,10 +3647,10 @@ function frame(now) {
       sea: world.seaAt(cs.idx),
       calm: Math.max(0, 1 - Math.abs(cs.speed) / 14),
     });
-    const c2 = duel.on && car2?.mesh.visible ? car2.state : null; // split screen: player 2's engine too
+    const c2 = duel.on ? duel.car2.state : null; // split screen: player 2's engine too
     audio.engine2(
       c2 && !menuOpen && !resultsOpen
-        ? { rpm: c2.rpm, throttle: c2.thr, car: car2.index, limiter: c2.limiter, shifting: c2.shifting }
+        ? { rpm: c2.rpm, throttle: c2.thr, car: duel.car2.index, limiter: c2.limiter, shifting: c2.shifting }
         : null,
     );
     audio.siren(
@@ -3864,10 +3813,11 @@ window.__game = {
     return { ...car.state };
   },
   pilot: autopilot,
-  duel,
+  duel: duel.state,
+  split: duel,
   input2,
   get car2() {
-    return car2;
+    return duel.car2;
   },
   set two(v) {
     twoOn = v;

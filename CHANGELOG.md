@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 – 2026-12-25
+
+- Every kind of race can be driven with friends, online and with two players on one screen: race, battle race, knockout, last car running, police pursuit, championship, time trial, and driving together.
+- The kind is chosen from one clear list, before or after a room is opened. In a room, the host chooses.
+- Two players: crates and powers for both, turns at being the police, and a choice of laps. Player 2 can also get back on the road with Enter.
+- Online: the start button stays in sight in a room, the quick messages no longer cover the power, and the host can stop a police pursuit.
+- Everyone in a room needs this version: reload the page if a room says the versions differ.
+
 ## 1.1.1 – 2026-12-25
 
 - The front wheels no longer sink into the road when the start is on a hill.

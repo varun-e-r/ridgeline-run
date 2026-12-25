@@ -534,3 +534,55 @@ body.menu #menu {
     line-clamp: 1;
   }
 }
+
+/* races with friends have the most to choose from: on low screens the headings and small print make room */
+body.touch #twoBox .onKeys,
+body:not(.touch) #twoBox .onTouch,
+body.two #raceOptsName {
+  display: none;
+}
+body.two #lapsRow {
+  margin-top: 10px;
+}
+@media (max-height: 700px) {
+  body.two #kindBox h2,
+  body.two #modeRow small,
+  body.online #kindBox h2,
+  body.online #modeRow small {
+    display: none;
+  }
+}
+@media (max-height: 480px) {
+  body.two #kindTip,
+  body.online #kindTip,
+  body.online #onlineBox h2,
+  body.two #twoBox .small {
+    display: none;
+  }
+  body.online:not(.inroom) #onOut {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  body.online #kindRow,
+  body.two #kindRow {
+    margin-top: 6px;
+  }
+  body.online #kindRow button,
+  body.two #kindRow button,
+  body.two #lapsRow button,
+  body.two #p2Car {
+    padding-block: 4px;
+  }
+}
+
+/* the number of laps can wait until there is a room */
+body.online:not(.inroom) #raceOpts {
+  display: none !important;
+}
+
+/* the list of drivers scrolls behind the start button, so the button must not be see-through */
+body.inroom #onlineBox #onGo:disabled {
+  background: #2b333b;
+  opacity: 1;
+}

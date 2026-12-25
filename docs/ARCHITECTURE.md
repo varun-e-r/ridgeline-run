@@ -31,6 +31,8 @@ If drawing gets slow, the game lowers its own graphics quality.
 | Progress         | `gameplay/progress.js`, `gameplay/career.js`  | Prices, credits, what you own, the career                                                        |
 | Online play      | `online/net.js`, `online/online.js`           | Browser to browser with PeerJS. The host's browser runs the room                                 |
 | Challenge links  | `gameplay/challenge.js`                       | A whole lap packed into a link                                                                   |
+| Kinds of race    | `online/kinds.js`                             | What can be driven with friends, and who came where. Shared by online play and split screen      |
+| Two players      | `gameplay/duel.js`                            | Split screen. Its `arena` lets the battle code see the two players as it sees any race           |
 | Start menu       | `index.html`, `ui/menu.js`, `styles/menu.css` | Five tabs, each split into short groups with `data-part`. Every group must fit without scrolling |
 | Offline play     | `public/sw.js`, `ui/offline.js`               | The build writes the list of files into `sw.js`                                                  |
 

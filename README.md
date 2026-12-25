@@ -10,7 +10,7 @@ An original 3D driving game that runs in the browser: six cars and 21 routes, 15
 
 - **Real roads:** Kovalam, Munnar, Kochi, Ooty, Jaipur, New Delhi, Bengaluru and more, built from OpenStreetMap data.
 - **Ways to play:** time trial against your own ghost, races, battle races, a police chase, a taxi mode, a career and a daily challenge.
-- **With friends:** online rooms for up to six players, two players on one screen, and challenge links with a QR code.
+- **With friends:** online rooms for up to six players, or two players on one screen, with eight kinds of race: race, battle, knockout, last car running, police pursuit, championship, time trial and driving together. Also challenge links with a QR code.
 - **Weather and time of day:** rain, snow, storms, night driving and Indian festivals.
 - **Four menu languages:** English, Malayalam, Tamil and Hindi.
 - **Any device:** keyboard, touch, game controller or steering wheel. It can be installed as an app and played offline.

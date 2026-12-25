@@ -1,5 +1,6 @@
 // The online part of the menu, and the link between a room (net.js) and the race on the road.
 import { createNet, cleanName, cleanCode, MAX_PLAYERS, EMOJI } from './net.js';
+import { kindOf, placings, CUP } from './kinds.js';
 
 const NAME_KEY = 'ridgeline-run.name',
   WHERE_KEY = 'ridgeline-run.where';
@@ -7,6 +8,7 @@ const NAME_KEY = 'ridgeline-run.name',
 export function createOnline(game) {
   const el = (id) => document.getElementById(id);
   let tells = 0,
+    keptLives = 0,
     setFor = 0,
     even = 0; // which race this screen has reported ready for
   let live = 0,
@@ -15,9 +17,7 @@ export function createOnline(game) {
     message = '',
     bad = false,
     same = true,
-    battle = false,
     teams = false,
-    chase = false,
     emoAt = 0,
     reported = 0;
   const ready = () => {
@@ -33,7 +33,7 @@ export function createOnline(game) {
   const players = new Map(); // who is here, to say who comes and goes
 
   const net = createNet(
-    { ...game.limits, route: game.route, settings: () => ({ ...game.settings(), same, battle, teams, chase }) },
+    { ...game.limits, route: game.route, settings: () => ({ ...game.settings(), same, teams }) },
     {
       change(room) {
         const before = new Map(players);
@@ -48,9 +48,7 @@ export function createOnline(game) {
           for (const [n, name] of before) if (!players.has(n) && n !== net.n) game.note(`${name} has left`);
         }
         same = room.settings.same;
-        battle = room.settings.battle;
         teams = room.settings.teams;
-        chase = room.settings.chase;
         const R = room.race;
         const inIt = R && R.cars.some((c) => c.n === net.n);
         if (R && inIt && !R.final && !R.out.includes(net.n) && R.done[net.n] === undefined && ran !== R.id) {
@@ -159,14 +157,6 @@ export function createOnline(game) {
       draw();
     }
   });
-  el('onChase').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (b) {
-      chase = b.dataset.v === '1';
-      push();
-      draw();
-    }
-  });
   el('onTeams').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (b) {
@@ -196,14 +186,6 @@ export function createOnline(game) {
     game.say(net.n, 'You', EMOJI[i]);
     return true;
   }
-  el('onBattle').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (b) {
-      battle = b.dataset.v === '1';
-      push();
-      draw();
-    }
-  });
   const link = () => `${location.origin}${location.pathname}?room=${net.room.code}`;
   el('onShare').addEventListener('click', async () => {
     if (!net.room) return;
@@ -245,7 +227,7 @@ export function createOnline(game) {
   function push() {
     if (!net.room) return;
     net.setMe({ ...game.look(), name: cleanName(nameBox.value) || net.mine?.name });
-    if (net.host && !live) net.setSettings({ ...game.settings(), same, battle, teams, chase });
+    if (net.host && !live) net.setSettings({ ...game.settings(), same, teams });
   }
 
   const racing = () => {
@@ -268,7 +250,8 @@ export function createOnline(game) {
     el('onMsg').textContent = message;
     el('onMsg').className = bad ? 'bad' : '';
     el('onMsg').style.display = message ? '' : 'none';
-    document.body.classList.toggle('guest', !(room && net.host)); // only the host chooses laps, route and weather
+    document.body.classList.toggle('inroom', !!room);
+    document.body.classList.toggle('guest', !!room && !net.host); // in a room, only the host chooses the race, laps, route and weather
     if (room) {
       el('onRoom').textContent = room.code;
       const list = el('onList');
@@ -304,11 +287,10 @@ export function createOnline(game) {
       const free = MAX_PLAYERS - room.players.length;
       list.append(text('div', free ? `${free} more can join` : 'The room is full', 'free'));
       el('onPlan').textContent =
-        `${S.chase ? 'Police pursuit · ' : S.teams ? 'Red v blue · ' : ''}${S.battle && !S.chase ? 'Battle race · ' : ''}${N.routes[S.route]} · ${S.laps} lap${S.laps > 1 ? 's' : ''} · ${N.times[S.time]} · ${N.weathers[S.weather]}${net.host ? '' : ' (the host chooses)'}`;
-      el('onSame').style.display = el('onBattle').style.display = el('onTeams').style.display = net.host ? '' : 'none';
-      for (const b of el('onBattle').children) b.classList.toggle('on', (b.dataset.v === '1') === S.battle);
+        `${S.teams ? 'Red v blue · ' : ''}${kindOf(S.kind).name}${S.kind === 'cup' ? ` round ${((room.cup?.round ?? 0) % CUP.length) + 1} of ${CUP.length}` : ''} · ${N.routes[S.route]}${kindOf(S.kind).laps ? ` · ${S.laps} lap${S.laps > 1 ? 's' : ''}` : ''}${S.kind === 'cup' ? '' : ` · ${N.times[S.time]} · ${N.weathers[S.weather]}`}${net.host ? '' : ' (the host chooses)'}`;
+      el('onSame').style.display = net.host ? '' : 'none';
+      el('onTeams').style.display = net.host && ['race', 'battle', 'cup'].includes(S.kind) ? '' : 'none';
       for (const b of el('onTeams').children) b.classList.toggle('on', (b.dataset.v === '1') === S.teams);
-      for (const b of el('onChase').children) b.classList.toggle('on', (b.dataset.v === '1') === S.chase);
       for (const b of el('onSame').children) b.classList.toggle('on', (b.dataset.v === '1') === S.same);
       el('onEnd').style.display = net.host && racing() ? '' : 'none';
     }
@@ -318,6 +300,7 @@ export function createOnline(game) {
       room?.race?.done,
       room?.race?.out,
       room?.race?.final,
+      room?.race?.ko,
       room?.players?.map((p) => [p.n, p.pts]),
     ]);
     if (key !== shown) {
@@ -375,10 +358,10 @@ export function createOnline(game) {
       if (net.host) net.start();
       else net.ready(!net.mine?.ready);
     },
-    finished(time) {
+    finished(time, best) {
       if (reported !== live) {
         reported = live;
-        net.finished(time);
+        net.finished(time, best);
       }
     },
     back() {
@@ -389,13 +372,15 @@ export function createOnline(game) {
       if (live && net.room?.race?.at) net.sendAct([live, ...a]);
     },
     // twenty times a second while racing
-    tell(s, prog, flags, pen) {
+    // more: what else to remember if the page is loaded again: penalty, best lap, hits left
+    tell(s, prog, flags, more) {
       if (!live || !net.room?.race?.at) return;
-      if (tells++ % 10 === 0) {
+      if (tells++ % 10 === 0 || more.lives !== keptLives) {
+        keptLives = more.lives; // a lost life is kept at once: loading the page again must not give it back
         try {
           sessionStorage.setItem(
             WHERE_KEY,
-            JSON.stringify({ id: live, prog: Math.round(prog), pen, lat: Math.max(-3, Math.min(3, s.lat)) }),
+            JSON.stringify({ ...more, id: live, prog: Math.round(prog), lat: Math.max(-3, Math.min(3, s.lat)) }),
           );
         } catch {
           /* not kept */
@@ -428,7 +413,7 @@ export function createOnline(game) {
         w.id === live &&
         Number.isInteger(w.prog) &&
         w.prog > -60 &&
-        w.prog < N * 9 &&
+        w.prog < N * 99 &&
         Number.isFinite(w.lat) &&
         Number.isFinite(w.pen)
         ? w
@@ -438,16 +423,28 @@ export function createOnline(game) {
     table() {
       const R = net.room?.race;
       if (!R) return [];
+      const order = placings(
+        R.kind,
+        R.cars.map((c) => c.n),
+        R,
+      );
       const rank = (c) => (R.done[c.n] !== undefined ? 0 : R.out.includes(c.n) ? 2 : 1);
       const pts = new Map(net.room.players.map((p) => [p.n, p.pts]));
+      const at = (c) => {
+        const k = order.indexOf(c.n);
+        return R.final || rank(c) === 0 ? (k < 0 ? 99 : k) : rank(c) === 1 ? 40 : k < 0 ? 99 : 50 + k;
+      }; // while it is still on: those home, those on the road, those who are out
       return [...R.cars]
-        .sort((a, b) => rank(a) - rank(b) || (R.done[a.n] ?? 0) - (R.done[b.n] ?? 0))
-        .map((c, i) => ({
-          place: i + 1,
+        .sort((a, b) => at(a) - at(b))
+        .map((c) => ({
+          // a place is only certain once the race is over, or for a car that is home in a plain race
+          place: order.includes(c.n) ? order.indexOf(c.n) + 1 + (rank(c) === 2 && !R.final ? stillOn(R) : 0) : 0,
           name: c.name,
           you: c.n === net.n,
           car: N_(c.car),
           time: R.done[c.n],
+          best: R.best[c.n],
+          ko: R.ko[c.n],
           state: rank(c),
           pts: pts.get(c.n),
           team: R.teams ? c.team : undefined,
@@ -484,6 +481,9 @@ export function createOnline(game) {
       return back;
     },
   };
+  function stillOn(R) {
+    return R.cars.filter((c) => R.done[c.n] === undefined && !R.out.includes(c.n)).length;
+  }
   function N_(i) {
     return game.names.cars[i];
   }

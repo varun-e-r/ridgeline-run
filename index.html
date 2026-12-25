@@ -183,19 +183,25 @@
                 Police chase<small>Lose the patrol cars before they box you in</small>
               </button>
               <button data-v="12" data-part="friends" data-name="Two players">
-                Two players<small>Split screen on one computer: keyboard or two controllers</small>
+                Two players<small>Every kind of race on one screen: keyboard or two controllers</small>
               </button>
               <button data-v="5" data-part="friends" data-name="Race friends online">
-                Race friends online<small>Up to six players, live. Send them a link</small>
+                Race friends online<small>Every kind of race, up to six players. Send a link</small>
               </button>
             </div>
             <div id="modeOpts">
+              <div id="kindBox" class="hostOnly">
+                <h2>Kind of race</h2>
+                <div class="row c4" id="kindRow"></div>
+                <p class="small" id="kindTip"></p>
+              </div>
               <div id="twoBox">
                 <button id="p2Car" class="wide"></button>
-                <p class="small">
-                  Player 1 (top): W A S D, Space handbrake, X nitro. Player 2 (bottom): arrow keys, full stop handbrake,
-                  slash nitro. Or a controller each.
+                <p class="small onKeys">
+                  Player 1 (top): W A S D · Space handbrake · X nitro · Z power<br />Player 2 (bottom): arrows · full
+                  stop handbrake · slash nitro · comma power · Enter back on the road
                 </p>
+                <p class="small onTouch">Needs a keyboard, or a controller for each player.</p>
               </div>
               <div id="onlineBox">
                 <h2>Online room</h2>
@@ -228,16 +234,6 @@
                   <div class="row" id="onSame">
                     <button data-v="1">Same car for all<small>Everyone drives the host's car</small></button
                     ><button data-v="0">Any car<small>Each player picks</small></button>
-                  </div>
-                  <div class="row" id="onBattle">
-                    <button data-v="0">Classic race<small>Only driving counts</small></button
-                    ><button data-v="1">Battle race<small>Shockwaves, oil, shields</small></button>
-                  </div>
-                  <div class="row" id="onChase">
-                    <button data-v="0">Race</button
-                    ><button data-v="1">
-                      Police pursuit<small>The last car on the grid is the police: get caught and you are out</small>
-                    </button>
                   </div>
                   <div class="row" id="onTeams">
                     <button data-v="0">Every driver for themselves</button
@@ -481,6 +477,7 @@
     </div>
 
     <div id="blind"></div>
+    <div id="blind2"></div>
     <div id="power" class="panel hud">
       <svg viewBox="0 0 24 24" aria-hidden="true"></svg>
       <div>

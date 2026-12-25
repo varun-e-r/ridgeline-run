@@ -5,7 +5,8 @@
 // Nothing that arrives from another player is trusted: it is all checked and trimmed before use.
 
 import { cleanLooks } from '../vehicles/looks.js';
-const VERSION = 5,
+import { kindOf, placings, backmost, CUP, KNOCK_FIRST, KNOCK_EVERY, LAST_TIME } from './kinds.js';
+const VERSION = 6,
   PREFIX = 'ridgeline-run-v1-',
   STORE = 'ridgeline-run.room';
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -54,7 +55,7 @@ const keep = {
   },
 };
 
-// limits: { routes, cars, paints, minLap } · on: { change(room), status(text, bad), closed(why), position(p), route(v), act(n, a) }
+// limits: { routes, cars, paints, minLap, samples, hills } · on: { change(room), status(text, bad), closed(why), position(p), route(v), act(n, a) }
 export function createNet(limits, on) {
   let Peer = null,
     peer = null,
@@ -78,22 +79,28 @@ export function createNet(limits, on) {
     samples = [],
     timer = 0,
     pingAt = 0; // guest
+  let far = new Map(); // host: how far each car has come, and the hits it can still take
   let deadline = 0,
     retry = 0,
     life = 0,
     busy = false; // life: goes up each time we leave or connect afresh
 
   const now = () => performance.now() + (host ? 0 : offset);
-  const cleanSettings = (s = {}) => ({
-    route: int(s.route, 0, limits.routes - 1),
-    time: int(s.time, 0, 3),
-    weather: int(s.weather, 0, 5),
-    laps: int(s.laps, 1, 8),
-    same: s.same !== false,
-    battle: s.battle === true,
-    teams: s.teams === true,
-    chase: s.chase === true,
-  });
+  const cleanSettings = (s = {}) => {
+    const route = int(s.route, 0, limits.routes - 1),
+      kind = kindOf(s.kind, limits.hills?.includes(route));
+    return {
+      route,
+      time: int(s.time, 0, 3),
+      weather: int(s.weather, 0, 5),
+      laps: int(s.laps, 1, 8),
+      same: s.same !== false,
+      kind: kind.id,
+      teams: s.teams === true && ['race', 'battle', 'cup'].includes(kind.id),
+      battle: !!kind.battle,
+      chase: kind.id === 'chase',
+    };
+  };
   const look = (p = {}) => ({
     name: cleanName(p.name) || 'Driver',
     car: int(p.car, 0, limits.cars - 1),
@@ -151,6 +158,7 @@ export function createNet(limits, on) {
         key,
         me,
         settings: room.settings,
+        cup: room.cup,
         people: [...people],
         nextN,
         banned: [...banned],
@@ -216,6 +224,45 @@ export function createNet(limits, on) {
     settle();
     tell();
   }
+  const running = (R) => R.cars.map((c) => c.n).filter((n) => R.done[n] === undefined && !R.out.includes(n));
+  function putOut(R, n) {
+    R.out.push(n);
+    R.ko[n] = Math.max(0, Math.round(performance.now() - R.at) / 1000);
+  }
+  // only one can win: the best placed of the cars still running does, and the rest go out in order
+  function crown(R) {
+    const order = backmost(running(R), far, R.kind === 'last');
+    const winner = order.pop();
+    for (const n of order) putOut(R, n);
+    if (winner !== undefined) R.done[winner] = Math.max(0, Math.round(performance.now() - R.at) / 1000);
+  }
+  // a car has taken its last hit
+  function beaten(n) {
+    const R = room?.race;
+    if (!R || R.final || !R.at || R.kind !== 'last' || !running(R).includes(n)) return;
+    putOut(R, n);
+    settle();
+    tell();
+  }
+  // the races in which cars go out one by one. Returns true if something changed
+  function referee(R) {
+    if (!kindOf(R.kind).rule || !R.at) return false;
+    const secs = (performance.now() - R.at) / 1000;
+    let changed = false;
+    if (firstHome < 0 || (R.kind === 'last' && secs >= R.next)) {
+      crown(R); // the host has ended it, or time is up
+      changed = true;
+    } else if (R.kind === 'knockout' && secs >= R.next && running(R).length > 1) {
+      putOut(R, backmost(running(R), far)[0]);
+      R.next = Math.round(secs) + KNOCK_EVERY;
+      changed = true;
+    }
+    if (running(R).length === 1) {
+      crown(R);
+      changed = true;
+    }
+    return changed;
+  }
   function settle() {
     const R = room?.race;
     if (!R || R.final) return false;
@@ -228,16 +275,27 @@ export function createNet(limits, on) {
           changed = true;
         }
       }
+    if (referee(R)) changed = true;
     const left = R.cars.filter((c) => R.done[c.n] === undefined && !R.out.includes(c.n));
     const chaseOver = R.chase && left.every((c) => c.n === policeOf(R)); // only the police car is still out there
-    if (left.length && !chaseOver && (R.chase || !(firstHome && performance.now() - firstHome > FINISH_WAIT)))
+    if (
+      left.length &&
+      !chaseOver &&
+      firstHome >= 0 &&
+      (R.chase || !(firstHome && performance.now() - firstHome > FINISH_WAIT))
+    )
       return changed;
     for (const c of left) R.out.push(c.n);
     R.final = true;
-    const order = R.cars.filter((c) => R.done[c.n] !== undefined).sort((a, b) => R.done[a.n] - R.done[b.n]);
-    order.forEach((c, i) => {
-      for (const p of people.values()) if (p.n === c.n) p.pts += POINTS[i] || 0;
+    const order = placings(
+      R.kind,
+      R.cars.map((c) => c.n),
+      R,
+    );
+    order.forEach((n, i) => {
+      for (const p of people.values()) if (p.n === n) p.pts += POINTS[i] || 0;
     });
+    if (R.round && room.cup && order.length) room.cup.round = R.round; // a round nobody finished is driven again
     for (const p of room.players) p.pts = [...people.values()].find((q) => q.n === p.n)?.pts ?? 0;
     return true;
   }
@@ -253,13 +311,16 @@ export function createNet(limits, on) {
     R.at = Math.round(performance.now() + 3400);
     return true;
   }
-  function home(n, time) {
+  function home(n, time, best) {
     const R = room?.race;
     if (!R || !R.at || R.final || R.done[n] !== undefined || R.out.includes(n) || !R.cars.some((c) => c.n === n))
       return;
+    if (!kindOf(R.kind).laps) return; // there is no finish line in these
     const ran = (performance.now() - R.at) / 1000;
     if (!Number.isFinite(time) || time < R.laps * limits.minLap || ran < R.laps * limits.minLap) return; // nobody is that quick
     R.done[n] = Math.round(time * 1000) / 1000;
+    if (R.kind === 'trial')
+      R.best[n] = Number.isFinite(best) && best >= limits.minLap ? Math.round(best * 1000) / 1000 : R.done[n];
     if (!firstHome) {
       firstHome = performance.now();
       R.wait = R.at + ran * 1000 + FINISH_WAIT;
@@ -321,7 +382,7 @@ export function createNet(limits, on) {
     } else if (m.t === 'set') {
       set.add(g.n);
       if (green()) tell();
-    } else if (m.t === 'done') home(g.n, m.time);
+    } else if (m.t === 'done') home(g.n, m.time, m.best);
     else if (m.t === 'p') relay(g, m.p);
     else if (m.t === 'act') {
       if (goodAct(m.a) && mayAct(g)) pass(g, m.a);
@@ -357,6 +418,15 @@ export function createNet(limits, on) {
     }
     return order.map((p) => ({ ...p, paint: own.get(p.n) }));
   }
+  // host: what the referee goes by. Nobody is further on than a car can go
+  function seen(n, p) {
+    const R = room?.race;
+    if (!R?.at || !kindOf(R.kind).rule) return;
+    const most = ((performance.now() - R.at) / 1000 / limits.minLap) * limits.samples;
+    const lives = (p[11] >> 3) & 7;
+    far.set(n, { prog: Math.min(p[9], most), lives });
+    if (R.kind === 'last' && !lives) beaten(n);
+  }
   // positions: [race, time, x, z, yaw, vx, vz, turning, speed, progress, steering, flags]
   function goodPos(p) {
     return Array.isArray(p) && p.length === 12 && p.every((v) => Number.isFinite(v) && Math.abs(v) < 1e10);
@@ -367,6 +437,7 @@ export function createNet(limits, on) {
     const R = room?.race;
     if (!R || R.id !== p[0] || !R.cars.some((c) => c.n === g.n)) return;
     p[1] = Math.min(p[1], performance.now()); // never from the future
+    seen(g.n, p);
     on.position(g.n, p);
     for (const o of guests.values()) if (o !== g && o.n) post(o.fast?.open ? o.fast : o.ctl, { t: 'p', n: g.n, p });
   }
@@ -453,6 +524,7 @@ export function createNet(limits, on) {
           settings: cleanSettings(saved?.settings || limits.settings()),
           players: [{ n: 1, ...look(me), ready: true, host: true, pts: people.get(key)?.pts || 0 }],
           race: null,
+          cup: saved?.cup ? { round: int(saved.cup.round, 0, CUP.length) } : null,
         };
         if (saved) room.settings.route = limits.route;
       }
@@ -525,6 +597,8 @@ export function createNet(limits, on) {
   }
 
   // ---------- guest ----------
+  const numbers = (o, cars) =>
+    Object.fromEntries(cars.filter((c) => Number.isFinite(o?.[c.n])).map((c) => [c.n, o[c.n]]));
   function cleanRoom(r) {
     const settings = cleanSettings(r?.settings);
     const real = (p) => p && typeof p === 'object';
@@ -549,11 +623,16 @@ export function createNet(limits, on) {
         cars,
         done,
         out: cars.map((c) => c.n).filter((n) => q.out?.includes?.(n)),
+        ko: numbers(q.ko, cars),
+        best: numbers(q.best, cars),
+        next: Number(q.next) || 0,
+        round: int(q.round, 0, CUP.length),
         final: !!q.final,
         wait: Number(q.wait) || 0,
       };
     }
-    return { code: cleanCode(r?.code), settings, players, race };
+    const cup = r?.cup ? { round: int(r.cup.round, 0, CUP.length) } : null;
+    return { code: cleanCode(r?.code), settings, players, race, cup };
   }
   function ping() {
     if (ctl?.open) {
@@ -821,6 +900,7 @@ export function createNet(limits, on) {
       if (!host || !room) return;
       const c = cleanSettings(s);
       if (JSON.stringify(c) === JSON.stringify(room.settings)) return;
+      if (c.kind !== 'cup') room.cup = null;
       room.settings = c;
       tell();
     },
@@ -835,6 +915,15 @@ export function createNet(limits, on) {
     start() {
       if (!host || !room || room.players.length < 2 || (room.race && !room.race.final)) return false;
       firstHome = 0;
+      far = new Map();
+      const S = room.settings,
+        kind = kindOf(S.kind);
+      if (kind.id !== 'cup') room.cup = null;
+      else if (!room.cup || room.cup.round >= CUP.length) {
+        // a new championship: everyone starts from nothing
+        room.cup = { round: 0 };
+        for (const p of [...people.values(), ...room.players]) p.pts = 0;
+      }
       away.clear();
       set = new Set();
       calledAt = performance.now();
@@ -844,7 +933,12 @@ export function createNet(limits, on) {
         id: 1 + Math.floor(Math.random() * 999999998),
         at: 0,
         seed: Math.floor(Math.random() * 2 ** 30),
-        ...room.settings,
+        ...S,
+        ...(room.cup ? CUP[room.cup.round] : {}),
+        round: room.cup ? room.cup.round + 1 : 0,
+        next: kind.rule === 'knockout' ? KNOCK_FIRST : kind.rule === 'last' ? LAST_TIME : 0,
+        ko: {},
+        best: {},
         cars: colours(order).map((p, k) => ({
           n: p.n,
           name: p.name,
@@ -875,9 +969,9 @@ export function createNet(limits, on) {
         if (green()) tell();
       } else post(ctl, { t: 'set' });
     },
-    finished(time) {
-      if (host) home(1, time);
-      else post(ctl, { t: 'done', time });
+    finished(time, best) {
+      if (host) home(1, time, best);
+      else post(ctl, { t: 'done', time, best });
     },
     retire() {
       const R = room?.race;
@@ -889,6 +983,7 @@ export function createNet(limits, on) {
     },
     sendPos(p) {
       if (host) {
+        if (room?.race?.id === p[0]) seen(1, p);
         for (const g of guests.values()) if (g.n) post(g.fast?.open ? g.fast : g.ctl, { t: 'p', n: 1, p });
       } else post(fast?.open ? fast : ctl, { t: 'p', p });
     },

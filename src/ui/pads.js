@@ -387,7 +387,8 @@ export function createPads({ key, onFound, onLost, onWizard, menuRoot }) {
       split = !!v;
     },
     // player 2: the second controller (or the only one, if a wheel is player 1's), driving only
-    readSecond(input) {
+    // use: what to do when the gear-up button is pressed, which fires a power
+    readSecond(input, use) {
       const all = list(),
         ps = players(all),
         p = bind && find(all, bind.steer) ? ps[0] : ps[1];
@@ -402,6 +403,7 @@ export function createPads({ key, onFound, onLost, onWizard, menuRoot }) {
       input.brake = Math.max(input.brake, V(6));
       input.handbrake = input.handbrake || B(0);
       input.boost = input.boost || B(2);
+      if (pressed('p2-use', B(5))) use?.();
     },
     skip() {
       if (wiz && wiz.step >= 5) next();
